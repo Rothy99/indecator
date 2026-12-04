@@ -416,6 +416,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <button onclick="toggleChartStyle()" id="toggleChartStyleBtn" class="px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-white text-slate-900 border border-slate-300 shadow-sm transition hover:bg-slate-100" title="Switch between Clean White Institutional SMC Chart and Dark Pro Theme">
                 🤍 Clean SMC
               </button>
+              <button onclick="reanalyzeLockedEntry()" id="reanalyzeEntryBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 transition hover:bg-indigo-500/30" title="Unlock and run fresh structural SMC entry analysis">
+                🔄 Re-Analyze
+              </button>
 
               <!-- Feature Toggles -->
               <button onclick="toggleVolume()" id="toggleVolumeBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700" title="Toggle Institutional Volume Sub-Pane">
@@ -2322,6 +2325,17 @@ TELEGRAM_MIN_SCORE=90</pre>
       showToast(isClean ? '🤍 Clean White Institutional SMC Chart Activated' : '🌙 Dark Pro Terminal Chart Activated');
     }
 
+    async function reanalyzeLockedEntry() {
+      try {
+        await fetch('/api/reset-entry?symbol=' + encodeURIComponent(currentSymbol) + '&tf=' + encodeURIComponent(currentTf), { method: 'POST' });
+        selectedRRSetup = null;
+        showToast('🔄 Re-analyzing locked structural SMC entry...');
+        await loadSignalData();
+      } catch (e) {
+        console.warn('reanalyzeLockedEntry failed:', e);
+      }
+    }
+
     function initCharts() {
       const priceEl = document.getElementById('priceChart');
       if (!priceEl) return;
@@ -3372,100 +3386,156 @@ TELEGRAM_MIN_SCORE=90</pre>
               }
             }
 
-            // --- LAYER 5 & 6: Grey POI Zone + Flat Two-Tone R:R Boxes + Projected Path Arrow ---
+            // --- LAYER 5 & 6: LOCKED Structural POI Zone + Non-Dynamic R:R Box + Exact Levels ---
+            const lz = setup && setup.lockedZone ? setup.lockedZone : null;
             if (showRRBox && setup) {
-              const curPrice = (typeof lastKnownBid === 'number' && lastKnownBid > 0) ? lastKnownBid : lastV.close;
-              const rawEntry = Number((setup.entryPrice != null ? setup.entryPrice : (lc ? lc.entryPrice : setup.entry)) || curPrice);
-              const rawSl = Number((setup.stopLoss != null ? setup.stopLoss : (lc ? lc.stopLoss : setup.stopLoss)) || 0);
-              const rawTp = Number((setup.tp2 != null ? setup.tp2 : (lc ? lc.tp2 : (setup.tp1 || 0))) || 0);
+              const dec = currentSymbol === 'XAUUSD' ? 2 : 2;
+              const entryPrice = Number(lz ? lz.entry : (setup.entryPrice != null ? setup.entryPrice : (lc ? lc.entryPrice : setup.entry)) || 0);
+              const stopLoss = Number(lz ? lz.stopLoss : (setup.stopLoss != null ? setup.stopLoss : (lc ? lc.stopLoss : setup.stopLoss)) || 0);
+              const tp1Price = Number(lz ? lz.tp1 : (setup.tp1 || 0));
+              const tp2Price = Number(lz ? lz.tp2 : (setup.tp2 || setup.tp1 || 0));
+              const isSetupLong = lz ? (lz.direction === 'LONG') : isLong;
+              const statusStr = lz ? lz.status : (lc && lc.isActivated ? 'ACTIVE' : 'PENDING');
+              const zoneLabel = lz ? lz.zoneType : 'POI';
 
-              if (rawEntry > 0 && rawSl > 0 && rawTp > 0) {
-                const yCur = resolveY(curPrice);
-                const optimalPoi = (et && et.waitPullbackEntry) ? Number(et.waitPullbackEntry) : rawEntry;
-                const poiPrice = isLong
-                  ? Math.min(curPrice - priceSpan * 0.14, Math.max(visMin + priceSpan * 0.20, optimalPoi))
-                  : Math.max(curPrice + priceSpan * 0.14, Math.min(visMax - priceSpan * 0.20, optimalPoi));
+              if (entryPrice > 0 && stopLoss > 0 && tp2Price > 0) {
+                const yEntry = resolveY(entryPrice);
+                const ySl = resolveY(stopLoss);
+                const yTp1 = tp1Price > 0 ? resolveY(tp1Price) : null;
+                const yTp2 = resolveY(tp2Price);
 
-                const riskSpan = Math.max(priceSpan * 0.10, Math.abs(rawEntry - rawSl));
-                const rewardSpan = Math.max(priceSpan * 0.38, Math.abs(rawTp - rawEntry));
+                // Fixed horizontal anchor: locked to the origin candle timestamp (NOT sliding with live ticks!)
+                const anchorXRaw = (lz && lz.anchorTime) ? resolveX(lz.anchorTime) : null;
+                const xZoneStart = anchorXRaw !== null ? Math.max(8, anchorXRaw) : Math.max(20, lastV.x - barStep * 14);
+                const fixedBoxW = Math.max(110, Math.min(210, barStep * 24));
+                // Position the R:R box starting cleanly at the activation/origin edge without drifting on every tick
+                const actXRaw = (lz && lz.activatedTime) ? resolveX(lz.activatedTime) : null;
+                let xBoxStart = actXRaw !== null ? actXRaw : Math.max(xZoneStart, lastV.x - barStep * 2);
+                if (xBoxStart > plotWidth - 95) xBoxStart = plotWidth - 95;
+                const xBoxEnd = Math.min(plotWidth - 8, xBoxStart + fixedBoxW);
+                const boxW = Math.max(60, xBoxEnd - xBoxStart);
 
-                const mainEntry = poiPrice;
-                const mainSl = isLong ? (mainEntry - riskSpan * 0.85) : (mainEntry + riskSpan * 0.85);
-                const mainTp = isLong ? (mainEntry + rewardSpan) : (mainEntry - rewardSpan);
+                if (yEntry !== null) {
+                  // 5A. Exact Structural POI Zone (anchored strictly to real zoneTop / zoneBottom prices!)
+                  const zTopP = (lz && lz.zoneTop) ? lz.zoneTop : (entryPrice + Math.abs(entryPrice - stopLoss) * 0.25);
+                  const zBotP = (lz && lz.zoneBottom) ? lz.zoneBottom : (entryPrice - Math.abs(entryPrice - stopLoss) * 0.25);
+                  const yZt = resolveY(Math.max(zTopP, zBotP));
+                  const yZb = resolveY(Math.min(zTopP, zBotP));
+                  if (yZt !== null && yZb !== null) {
+                    const poiTop = Math.min(yZt, yZb);
+                    const poiH = Math.max(10, Math.abs(yZb - yZt));
+                    const grayX2 = Math.min(plotWidth - 4, xBoxEnd + 8);
+                    ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+                    ctx.fillRect(xZoneStart, poiTop, Math.max(28, grayX2 - xZoneStart), poiH);
+                    if (xBoxStart - xZoneStart > 55) {
+                      drawCleanTag('POI · ' + zoneLabel, xZoneStart + 6, poiTop + poiH / 2 + 3, '#334155', 'left', true, true, 'rgba(255,255,255,0.78)');
+                    } else {
+                      drawCleanTag('POI · ' + zoneLabel, xBoxStart - 6, poiTop + poiH / 2 + 3, '#334155', 'right', true, true, 'rgba(255,255,255,0.82)');
+                    }
+                  }
 
-                const yPoi = resolveY(mainEntry);
-                const yMainSl = resolveY(mainSl);
-                const yMainTp = resolveY(mainTp);
+                  // 5B. Exact Locked Two-Tone Position R:R Box (Exact Entry, Exact SL, Exact TP1/TP2 — ZERO distortion!)
+                  const clampedTp2 = yTp2 !== null ? Math.max(6, Math.min(plotHeight - 6, yTp2)) : (isSetupLong ? 10 : plotHeight - 10);
+                  const clampedSl = ySl !== null ? Math.max(6, Math.min(plotHeight - 6, ySl)) : (isSetupLong ? plotHeight - 10 : 10);
 
-                const futureSpace = Math.max(95, plotWidth - lastV.x - 14);
-                const xNow = lastV.x + 2;
-                const xPullEnd = Math.min(plotWidth - 55, xNow + futureSpace * 0.56);
-                const xMainStart = Math.max(xNow + 24, xPullEnd - futureSpace * 0.16);
-                const xMainEnd = Math.min(plotWidth - 10, xNow + futureSpace * 0.96);
+                  // Profit Zone (Mint-Teal: Exact Entry -> Exact TP2)
+                  ctx.fillStyle = 'rgba(72, 200, 174, 0.26)';
+                  ctx.fillRect(xBoxStart, Math.min(clampedTp2, yEntry), boxW, Math.max(4, Math.abs(yEntry - clampedTp2)));
 
-                if (yCur !== null && yPoi !== null) {
-                  // 5A. Neutral Gray POI / Equilibrium Box
-                  const poiHalfH = Math.max(16, Math.min(34, plotHeight * 0.065));
-                  const grayX1 = Math.max(vis[0].x, lastV.x - barStep * 6);
-                  const grayX2 = Math.min(plotWidth - 4, xMainEnd + 14);
-                  ctx.fillStyle = 'rgba(156, 163, 175, 0.24)';
-                  ctx.fillRect(grayX1, yPoi - poiHalfH * 0.75, grayX2 - grayX1, poiHalfH * 1.45);
-                  drawCleanTag('POI', grayX2 - 5, yPoi + 3, '#475569', 'right', true, true);
+                  // Risk Zone (Dusty Rose: Exact Entry -> Exact SL)
+                  ctx.fillStyle = 'rgba(208, 114, 128, 0.26)';
+                  ctx.fillRect(xBoxStart, Math.min(yEntry, clampedSl), boxW, Math.max(4, Math.abs(clampedSl - yEntry)));
 
-                  // 5B. Counter-Move Pullback R:R Box
-                  const pullStopY = isLong
-                    ? Math.max(10, yCur - Math.max(18, plotHeight * 0.055))
-                    : Math.min(plotHeight - 10, yCur + Math.max(18, plotHeight * 0.055));
-
-                  ctx.fillStyle = 'rgba(176, 94, 108, 0.34)';
-                  ctx.fillRect(xNow, Math.min(pullStopY, yCur), Math.max(30, xPullEnd - xNow), Math.max(6, Math.abs(yCur - pullStopY)));
-
-                  ctx.fillStyle = 'rgba(86, 206, 180, 0.26)';
-                  ctx.fillRect(xNow, Math.min(yCur, yPoi), Math.max(30, xPullEnd - xNow), Math.max(10, Math.abs(yPoi - yCur)));
-
-                  // 5C. Main Continuation Position R:R Box
-                  const clampedMainTp = yMainTp !== null ? Math.max(6, Math.min(plotHeight - 6, yMainTp)) : (isLong ? 12 : plotHeight - 12);
-                  const clampedMainSl = yMainSl !== null ? Math.max(6, Math.min(plotHeight - 6, yMainSl)) : (isLong ? Math.min(plotHeight - 10, yPoi + 42) : Math.max(10, yPoi - 42));
-
-                  ctx.fillStyle = 'rgba(86, 206, 180, 0.28)';
-                  ctx.fillRect(xMainStart, Math.min(clampedMainTp, yPoi), Math.max(34, xMainEnd - xMainStart), Math.max(16, Math.abs(yPoi - clampedMainTp)));
-
-                  ctx.fillStyle = 'rgba(208, 120, 134, 0.24)';
-                  ctx.fillRect(xMainStart, Math.min(yPoi, clampedMainSl), Math.max(34, xMainEnd - xMainStart), Math.max(10, Math.abs(clampedMainSl - yPoi)));
-
-                  // Clean subtle TP / SL micro-tags on the R:R box edge
-                  drawCleanTag('TP', xMainEnd - 4, isLong ? clampedMainTp + 12 : clampedMainTp - 4, '#0f766e', 'right', false, true);
-                  drawCleanTag('SL', xMainEnd - 4, isLong ? clampedMainSl - 4 : clampedMainSl + 11, '#9f1239', 'right', false, true);
-
-                  // 5D. Projected Price Path Zig-Zag Vector Arrow
-                  const p0x = xNow + 4;
-                  const p0y = yCur;
-                  const pullW = Math.max(36, xMainStart + 10 - p0x);
-                  const dirSign = isLong ? 1 : -1;
-
-                  const p1x = p0x + pullW * 0.22;
-                  const p1y = p0y - dirSign * Math.min(14, Math.abs(yPoi - p0y) * 0.14);
-                  const p2x = p0x + pullW * 0.44;
-                  const p2y = p0y + (yPoi - p0y) * 0.48;
-                  const p3x = p0x + pullW * 0.62;
-                  const p3y = p0y + (yPoi - p0y) * 0.28;
-                  const p4x = xMainStart + Math.min(18, (xMainEnd - xMainStart) * 0.14);
-                  const p4y = yPoi;
-                  const p5x = xMainStart + (xMainEnd - xMainStart) * 0.66;
-                  const p5y = clampedMainTp + (isLong ? 14 : -14);
-
-                  ctx.strokeStyle = 'rgba(30, 41, 59, 0.84)';
-                  ctx.lineWidth = 1.05;
-                  ctx.lineJoin = 'miter';
+                  // Exact Entry Divider Line (Crisp Dark Slate)
+                  const yEntSnap = Math.round(yEntry) + 0.5;
+                  ctx.strokeStyle = '#0f172a';
+                  ctx.lineWidth = 1.1;
+                  ctx.setLineDash([4, 3]);
                   ctx.beginPath();
-                  ctx.moveTo(p0x, p0y);
-                  ctx.lineTo(p1x, p1y);
-                  ctx.lineTo(p2x, p2y);
-                  ctx.lineTo(p3x, p3y);
-                  ctx.lineTo(p4x, p4y);
-                  ctx.lineTo(p5x, p5y);
+                  ctx.moveTo(xBoxStart, yEntSnap);
+                  ctx.lineTo(xBoxEnd, yEntSnap);
                   ctx.stroke();
-                  drawOpenArrowHead(p4x, p4y, p5x, p5y, 7);
+                  ctx.setLineDash([]);
+
+                  // Exact TP1 Intermediate Target Dotted Line
+                  if (yTp1 !== null && yTp1 > 10 && yTp1 < plotHeight - 10 && Math.abs(yTp1 - yEntry) > 12 && Math.abs(yTp1 - clampedTp2) > 12) {
+                    const yT1Snap = Math.round(yTp1) + 0.5;
+                    ctx.strokeStyle = 'rgba(13, 148, 136, 0.65)';
+                    ctx.lineWidth = 0.9;
+                    ctx.setLineDash([3, 3]);
+                    ctx.beginPath();
+                    ctx.moveTo(xBoxStart, yT1Snap);
+                    ctx.lineTo(xBoxEnd, yT1Snap);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    drawCleanTag('TP1 ' + tp1Price.toFixed(dec), xBoxEnd - 4, yT1Snap - 3, '#0f766e', 'right', false, true, 'rgba(255,255,255,0.78)');
+                  }
+
+                  // Exact Price Tags cleanly placed on right edge of Locked Box (TP, TP1, Entry, SL — zero collision!)
+                  const rrStr = (Math.abs(tp2Price - entryPrice) / Math.max(0.01, Math.abs(entryPrice - stopLoss))).toFixed(1);
+                  drawCleanTag('TP ' + tp2Price.toFixed(dec) + ' (1:' + rrStr + ')', xBoxEnd - 4, isSetupLong ? clampedTp2 + 12 : clampedTp2 - 4, '#065f46', 'right', false, true, 'rgba(255,255,255,0.86)');
+
+                  const dirWord = isSetupLong ? 'BUY' : 'SELL';
+                  const stLabel = statusStr === 'PENDING' ? 'LIMIT' : statusStr.replace('_', ' ');
+                  const entBadgeColor = statusStr === 'SL_HIT' ? '#be123c' : (statusStr === 'TP2_HIT' || statusStr === 'TP1_HIT' ? '#047857' : '#0f172a');
+                  drawCleanTag(dirWord + ' ' + stLabel + ' ' + entryPrice.toFixed(dec), xBoxEnd - 4, yEntSnap - 4, entBadgeColor, 'right', false, true, 'rgba(255,255,255,0.92)');
+
+                  const slLabelY = isSetupLong ? Math.min(plotHeight - 6, clampedSl + 12) : Math.max(26, clampedSl - 4);
+                  drawCleanTag('SL ' + stopLoss.toFixed(dec), xBoxEnd - 4, slLabelY, '#9f1239', 'right', false, true, 'rgba(255,255,255,0.90)');
+
+                  // 5C. Accurate Projected Path Arrow (ONLY guides from live candle into exact locked Entry -> exact TP2!)
+                  const curPrice = (typeof lastKnownBid === 'number' && lastKnownBid > 0) ? lastKnownBid : lastV.close;
+                  const yCur = resolveY(curPrice);
+                  if (yCur !== null && statusStr === 'PENDING') {
+                    const p0x = lastV.x + 3;
+                    const p0y = yCur;
+                    const pMidX = xBoxStart + boxW * 0.28;
+                    const pMidY = yEntry;
+                    const pEndX = xBoxStart + boxW * 0.68;
+                    const pEndY = clampedTp2 + (isSetupLong ? 12 : -12);
+
+                    ctx.strokeStyle = 'rgba(30, 41, 59, 0.80)';
+                    ctx.lineWidth = 1.05;
+                    ctx.beginPath();
+                    ctx.moveTo(p0x, p0y);
+                    // Clean 2-leg pullback into exact locked entry, then straight to TP
+                    if (Math.abs(pMidY - p0y) > 16) {
+                      const z1x = p0x + (pMidX - p0x) * 0.45;
+                      const z1y = p0y + (pMidY - p0y) * 0.55;
+                      const z2x = p0x + (pMidX - p0x) * 0.65;
+                      const z2y = p0y + (pMidY - p0y) * 0.35;
+                      ctx.lineTo(z1x, z1y);
+                      ctx.lineTo(z2x, z2y);
+                    }
+                    ctx.lineTo(pMidX, pMidY);
+                    ctx.lineTo(pEndX, pEndY);
+                    ctx.stroke();
+                    drawOpenArrowHead(pMidX, pMidY, pEndX, pEndY, 7);
+                  } else if (yCur !== null && (statusStr === 'ACTIVE' || statusStr === 'TP1_HIT')) {
+                    const p0x = lastV.x + 3;
+                    const p0y = yCur;
+                    const pEndX = xBoxStart + boxW * 0.72;
+                    const pEndY = clampedTp2 + (isSetupLong ? 12 : -12);
+                    ctx.strokeStyle = 'rgba(15, 118, 110, 0.85)';
+                    ctx.lineWidth = 1.1;
+                    ctx.beginPath();
+                    ctx.moveTo(p0x, p0y);
+                    ctx.lineTo(pEndX, pEndY);
+                    ctx.stroke();
+                    drawOpenArrowHead(p0x, p0y, pEndX, pEndY, 7);
+                  } else if (statusStr === 'SL_HIT' || statusStr === 'TP2_HIT') {
+                    const resX = (lz && lz.resolvedTime && resolveX(lz.resolvedTime)) || lastV.x;
+                    const resY = statusStr === 'SL_HIT' ? clampedSl : clampedTp2;
+                    const lblX = Math.max(80, resX - 65);
+                    const lblY = Math.max(26, resY - 22);
+                    ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
+                    ctx.lineWidth = 0.95;
+                    ctx.beginPath();
+                    ctx.moveTo(lblX + 4, lblY + 2);
+                    ctx.lineTo(resX - 3, resY);
+                    ctx.stroke();
+                    drawCleanTag(statusStr === 'SL_HIT' ? 'SL 🎯 HIT' : 'TP 🎯 HIT', lblX, lblY + 4, statusStr === 'SL_HIT' ? '#be123c' : '#047857', 'right', false, true, 'rgba(255,255,255,0.85)');
+                  }
                 }
               }
             }
@@ -3475,6 +3545,7 @@ TELEGRAM_MIN_SCORE=90</pre>
             const legendParts = [
               { label: currentSymbol + ' · ' + String(currentTf || '15m').toUpperCase(), color: '#0f172a', bold: true },
               { label: isMt5Live ? '● MT5 LIVE' : '● SPOT', color: isMt5Live ? '#059669' : '#64748b', bold: true },
+              ...(lz ? [{ label: '🔒 ' + lz.direction + ' @ ' + lz.entry.toFixed(2) + ' (' + lz.zoneType + ')', color: '#1d3b8b', bold: true }] : []),
               { label: 'FVG (' + activeCounts.fvg + ')', color: '#0f766e', dot: 'rgba(62,198,170,0.85)' },
               { label: 'iFVG (' + activeCounts.ifvg + ')', color: '#312e81', dot: 'rgba(99,102,241,0.85)' },
               { label: 'OB (' + activeCounts.ob + ')', color: '#881337', dot: 'rgba(214,114,130,0.85)' },

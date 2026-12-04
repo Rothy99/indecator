@@ -251,6 +251,24 @@ export interface EntryTimingAnalysis {
   lifecycle: EntryLifecycleTracker;
 }
 
+export interface LockedChartSetup {
+  id: string;
+  direction: 'LONG' | 'SHORT';
+  entry: number;
+  stopLoss: number;
+  tp1: number;
+  tp2: number;
+  zoneTop: number;
+  zoneBottom: number;
+  zoneType: string;
+  anchorTime: number;
+  rrRatio: number;
+  status: 'PENDING' | 'ACTIVE' | 'TP1_HIT' | 'TP2_HIT' | 'SL_HIT';
+  activatedTime?: number;
+  resolvedTime?: number;
+  reason: string;
+}
+
 export interface TradeSetup {
   direction: 'LONG' | 'SHORT' | 'NONE';
   isActionable: boolean;
@@ -267,6 +285,7 @@ export interface TradeSetup {
   riskRewardTp2: string;
   atrValue: number;
   entryTiming: EntryTimingAnalysis;
+  lockedZone?: LockedChartSetup;
   v3Config?: {
     qualityScore: number;
     grade: SetupGrade;
@@ -2303,6 +2322,222 @@ export function deleteLockedActiveTrade(cleanSymbol: string, timeframe: string):
   }
 }
 
+// Non-Repainting Structural Chart Setup Lock (Fixed Entry / SL / TP anchored to closed SMC zones)
+const lockedChartSetupsByTf = new Map<string, LockedChartSetup>();
+
+export function clearLockedChartSetup(cleanSymbol: string, timeframe?: string): void {
+  if (timeframe) {
+    const tfKey = getCanonicalTfKey(cleanSymbol, timeframe);
+    lockedChartSetupsByTf.delete(tfKey);
+    return;
+  }
+  const prefix = `${(cleanSymbol || 'XAUUSD').replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}_`;
+  for (const k of Array.from(lockedChartSetupsByTf.keys())) {
+    if (k.startsWith(prefix)) lockedChartSetupsByTf.delete(k);
+  }
+}
+
+function resolveLockedChartSetup(params: {
+  cleanSymbol: string;
+  timeframe: string;
+  series: Candle[];
+  smartMoney: SmartMoneyStructure;
+  isLongBias: boolean;
+  atr: number;
+  currentPrice: number;
+  minSlDollars: number;
+  maxSlDollars: number;
+}): LockedChartSetup {
+  const { cleanSymbol, timeframe, series, smartMoney, isLongBias, atr, currentPrice, minSlDollars, maxSlDollars } = params;
+  const tfKey = getCanonicalTfKey(cleanSymbol, timeframe);
+  const roundSym = (n: number) => (cleanSymbol === 'XAUUSD' ? Math.round(n * 1000) / 1000 : roundPrice(n));
+  const cur = series[series.length - 1];
+  const closed = series.length > 2 ? series.slice(0, -1) : series;
+  const lastClosed = closed[closed.length - 1];
+
+  const existing = lockedChartSetupsByTf.get(tfKey);
+  if (existing) {
+    const isLong = existing.direction === 'LONG';
+    // Track live state transitions WITHOUT EVER moving entry / stopLoss / tp1 / tp2 / anchorTime
+    if (existing.status === 'PENDING') {
+      const tapped = isLong
+        ? (cur.low <= existing.entry || currentPrice <= existing.entry)
+        : (cur.high >= existing.entry || currentPrice >= existing.entry);
+      const invalidatedBeforeFill = isLong
+        ? (lastClosed.close < existing.stopLoss || lastClosed.close > existing.tp2 + atr * 1.5)
+        : (lastClosed.close > existing.stopLoss || lastClosed.close < existing.tp2 - atr * 1.5);
+
+      if (tapped && !invalidatedBeforeFill) {
+        existing.status = 'ACTIVE';
+        existing.activatedTime = cur.time;
+      } else if (invalidatedBeforeFill) {
+        lockedChartSetupsByTf.delete(tfKey);
+      } else {
+        return existing;
+      }
+    }
+
+    if (lockedChartSetupsByTf.has(tfKey)) {
+      if (existing.status === 'ACTIVE' || existing.status === 'TP1_HIT') {
+        const hitSl = isLong ? (cur.low <= existing.stopLoss || currentPrice <= existing.stopLoss) : (cur.high >= existing.stopLoss || currentPrice >= existing.stopLoss);
+        const hitTp2 = isLong ? (cur.high >= existing.tp2 || currentPrice >= existing.tp2) : (cur.low <= existing.tp2 || currentPrice <= existing.tp2);
+        const hitTp1 = isLong ? (cur.high >= existing.tp1 || currentPrice >= existing.tp1) : (cur.low <= existing.tp1 || currentPrice <= existing.tp1);
+
+        if (hitSl) {
+          existing.status = 'SL_HIT';
+          existing.resolvedTime = cur.time;
+        } else if (hitTp2) {
+          existing.status = 'TP2_HIT';
+          existing.resolvedTime = cur.time;
+        } else if (hitTp1 && existing.status === 'ACTIVE') {
+          existing.status = 'TP1_HIT';
+        }
+        return existing;
+      }
+
+      if (existing.status === 'SL_HIT' || existing.status === 'TP2_HIT') {
+        const barsSinceResolve = existing.resolvedTime
+          ? series.filter((b) => b.time > existing.resolvedTime!).length
+          : 3;
+        if (barsSinceResolve < 3) {
+          return existing;
+        }
+        lockedChartSetupsByTf.delete(tfKey);
+      }
+    }
+  }
+
+  // --- Analyze a NEW Locked Structural Entry from CLOSED Candles Only ---
+  const dir: 'LONG' | 'SHORT' = isLongBias ? 'LONG' : 'SHORT';
+  const refPrice = lastClosed.close;
+  const recentClosed = closed.slice(-50);
+
+  let swingHighBar = recentClosed[0];
+  let swingLowBar = recentClosed[0];
+  for (let i = 0; i < recentClosed.length; i++) {
+    if (recentClosed[i].high > swingHighBar.high) swingHighBar = recentClosed[i];
+    if (recentClosed[i].low < swingLowBar.low) swingLowBar = recentClosed[i];
+  }
+  const swingRange = Math.max(atr * 1.5, swingHighBar.high - swingLowBar.low);
+
+  let entry = 0;
+  let zoneTop = 0;
+  let zoneBottom = 0;
+  let zoneType = 'OTE 61.8%';
+  let anchorTime = isLongBias ? swingLowBar.time : swingHighBar.time;
+  let reason = '';
+
+  const pickBestZone = (list: SmartMoneyMarker[], maxAtrDist: number) => {
+    const dirKey = isLongBias ? 'BULL' : 'BEAR';
+    const candidates = list
+      .filter((z) => {
+        if (!String(z.direction || '').toUpperCase().includes(dirKey)) return false;
+        if (z.time >= cur.time) return false; // closed candles only
+        const ce = z.cePrice || (z.high + z.low) / 2;
+        const dist = isLongBias ? (refPrice - ce) : (ce - refPrice);
+        return dist >= -atr * 0.25 && dist <= atr * maxAtrDist;
+      })
+      .sort((a, b) => {
+        if (a.isMitigated !== b.isMitigated) return a.isMitigated ? 1 : -1;
+        return b.time - a.time;
+      });
+    return candidates[0] || null;
+  };
+
+  const bestFvg = pickBestZone(smartMoney.fvgs || [], 5.5);
+  const bestIfvg = pickBestZone(smartMoney.ifvgs || [], 5.5);
+  const bestOb = pickBestZone(smartMoney.orderBlocks || [], 6.5);
+
+  if (bestFvg) {
+    zoneTop = roundSym(Math.max(bestFvg.high, bestFvg.low));
+    zoneBottom = roundSym(Math.min(bestFvg.high, bestFvg.low));
+    entry = roundSym(bestFvg.cePrice || (zoneTop + zoneBottom) / 2);
+    zoneType = isLongBias ? '+FVG CE 50%' : '-FVG CE 50%';
+    anchorTime = bestFvg.time;
+    reason = `Locked ${dir} at unmitigated ${zoneType} (${zoneBottom.toFixed(2)} - ${zoneTop.toFixed(2)})`;
+  } else if (bestIfvg) {
+    zoneTop = roundSym(Math.max(bestIfvg.high, bestIfvg.low));
+    zoneBottom = roundSym(Math.min(bestIfvg.high, bestIfvg.low));
+    entry = roundSym(bestIfvg.cePrice || (zoneTop + zoneBottom) / 2);
+    zoneType = isLongBias ? '+iFVG' : '-iFVG';
+    anchorTime = bestIfvg.time;
+    reason = `Locked ${dir} at Inversion ${zoneType} (${zoneBottom.toFixed(2)} - ${zoneTop.toFixed(2)})`;
+  } else if (bestOb) {
+    zoneTop = roundSym(Math.max(bestOb.high, bestOb.low));
+    zoneBottom = roundSym(Math.min(bestOb.high, bestOb.low));
+    entry = roundSym(isLongBias ? (zoneBottom + (zoneTop - zoneBottom) * 0.65) : (zoneTop - (zoneTop - zoneBottom) * 0.65));
+    zoneType = isLongBias ? 'Bull OB' : 'Bear OB';
+    anchorTime = bestOb.time;
+    reason = `Locked ${dir} at institutional ${zoneType} (${zoneBottom.toFixed(2)} - ${zoneTop.toFixed(2)})`;
+  } else {
+    // Structural Fibonacci OTE 61.8% anchored strictly to closed Swing High & Swing Low
+    if (isLongBias) {
+      entry = roundSym(swingHighBar.high - swingRange * 0.618);
+      zoneTop = roundSym(swingHighBar.high - swingRange * 0.50);
+      zoneBottom = roundSym(swingHighBar.high - swingRange * 0.705);
+      anchorTime = swingLowBar.time;
+    } else {
+      entry = roundSym(swingLowBar.low + swingRange * 0.618);
+      zoneTop = roundSym(swingLowBar.low + swingRange * 0.705);
+      zoneBottom = roundSym(swingLowBar.low + swingRange * 0.50);
+      anchorTime = swingHighBar.time;
+    }
+    zoneType = 'OTE 61.8%';
+    reason = `Locked ${dir} at Structural OTE 61.8% (${zoneBottom.toFixed(2)} - ${zoneTop.toFixed(2)})`;
+  }
+
+  // Exact structural invalidation SL beyond zone extreme + 0.25x ATR buffer
+  const slBuf = Math.max(minSlDollars * 0.2, atr * 0.25);
+  const rawStructuralSl = isLongBias ? (zoneBottom - slBuf) : (zoneTop + slBuf);
+  const rawRisk = Math.abs(entry - rawStructuralSl);
+  const clampedRisk = Math.max(minSlDollars, Math.min(maxSlDollars * 2.5, rawRisk));
+  const stopLoss = roundSym(isLongBias ? entry - clampedRisk : entry + clampedRisk);
+
+  // Exact structural liquidity TP (targets external swing liquidity beyond current high/low)
+  const tp1Mult = timeframe === '1m' ? 2.0 : 1.5;
+  const tp2Mult = timeframe === '1m' ? 3.0 : 2.5;
+  let tp1 = roundSym(isLongBias ? entry + clampedRisk * tp1Mult : entry - clampedRisk * tp1Mult);
+  let tp2 = roundSym(isLongBias ? entry + clampedRisk * tp2Mult : entry - clampedRisk * tp2Mult);
+
+  const extHigh = Math.max(swingHighBar.high, cur.high);
+  const extLow = Math.min(swingLowBar.low, cur.low);
+  const liqTarget = isLongBias ? roundSym(extHigh + atr * 0.25) : roundSym(extLow - atr * 0.25);
+  const liqReward = isLongBias ? (liqTarget - entry) : (entry - liqTarget);
+  if (liqReward >= clampedRisk * 1.8 && liqReward <= clampedRisk * 5.0) {
+    tp2 = liqTarget;
+    tp1 = roundSym(isLongBias ? entry + liqReward * 0.55 : entry - liqReward * 0.55);
+  } else if (isLongBias && tp2 <= extHigh) {
+    tp2 = roundSym(extHigh + atr * 0.4);
+    tp1 = roundSym(entry + (tp2 - entry) * 0.55);
+  } else if (!isLongBias && tp2 >= extLow) {
+    tp2 = roundSym(extLow - atr * 0.4);
+    tp1 = roundSym(entry - (entry - tp2) * 0.55);
+  }
+
+  const rrRatio = Math.round((Math.abs(tp2 - entry) / Math.max(0.01, Math.abs(entry - stopLoss))) * 10) / 10;
+
+  const isAlreadyAtEntry = Math.abs(currentPrice - entry) <= atr * 0.15;
+  const created: LockedChartSetup = {
+    id: `LOCK_${tfKey}_${anchorTime}_${Math.round(entry * 10)}`,
+    direction: dir,
+    entry,
+    stopLoss,
+    tp1,
+    tp2,
+    zoneTop,
+    zoneBottom,
+    zoneType,
+    anchorTime,
+    rrRatio,
+    status: isAlreadyAtEntry ? 'ACTIVE' : 'PENDING',
+    activatedTime: isAlreadyAtEntry ? cur.time : undefined,
+    reason,
+  };
+
+  lockedChartSetupsByTf.set(tfKey, created);
+  return created;
+}
+
 export function getLockedClosedHistory(cleanSymbol: string, timeframe: string): HistoricalSignal[] {
   const tfKey = getCanonicalTfKey(cleanSymbol, timeframe);
   return lockedClosedHistoryByTf.get(tfKey) || (cleanSymbol === 'XAUUSD' ? lockedClosedHistoryByTf.get(timeframe.toLowerCase()) : undefined) || [];
@@ -3346,18 +3581,38 @@ export function analyzeGoldCandles(
 
   evalRes.quantitativeMatrix.accountRisk = accountRiskProfile;
 
-  // Always calculate entry dynamically following the LIVE price
-  let finalEntry = timingState === 'ENTER_NOW' ? currentPrice : recommendedEntry;
-  let finalDirection: TradeSetup['direction'] = isLongBias ? 'LONG' : 'SHORT';
-  let finalOrderType = recommendedOrderType;
+  // Accurate, Non-Dynamic Locked Structural Entry Analysis (anchored to closed SMC FVG/iFVG/OB/OTE)
+  const lockedChartSetup = resolveLockedChartSetup({
+    cleanSymbol,
+    timeframe,
+    series,
+    smartMoney,
+    isLongBias,
+    atr,
+    currentPrice,
+    minSlDollars,
+    maxSlDollars,
+  });
 
-  // Dynamic Stop-Loss and Take-Profit pegged directly to the LIVE entry price
-  let stopLoss = isLongBias
-    ? roundPrice(finalEntry - slDistance)
-    : roundPrice(finalEntry + slDistance + spreadBufferDollars);
-  let tp1 = isLongBias ? roundPrice(finalEntry + tp1Distance) : roundPrice(finalEntry - tp1Distance);
-  let tp2 = isLongBias ? roundPrice(finalEntry + tp2Distance) : roundPrice(finalEntry - tp2Distance);
-  let tp3 = isLongBias ? roundPrice(finalEntry + tp3Distance) : roundPrice(finalEntry - tp3Distance);
+  let finalDirection: TradeSetup['direction'] = lockedChartSetup.direction;
+  isLongBias = lockedChartSetup.direction === 'LONG';
+  let finalEntry = lockedChartSetup.entry;
+  waitPullbackEntry = lockedChartSetup.entry;
+  recommendedEntry = lockedChartSetup.entry;
+  let finalOrderType: EntryTimingAnalysis['recommendedOrderType'] =
+    lockedChartSetup.status === 'ACTIVE' || lockedChartSetup.status === 'TP1_HIT'
+      ? (isLongBias ? 'BUY MARKET' : 'SELL MARKET')
+      : (isLongBias ? 'BUY LIMIT (FVG/OB WAIT)' : 'SELL LIMIT (FVG/OB WAIT)');
+
+  // Locked Structural Stop-Loss & Take-Profit (never shifts dynamically with ticks!)
+  let stopLoss = lockedChartSetup.stopLoss;
+  let tp1 = lockedChartSetup.tp1;
+  let tp2 = lockedChartSetup.tp2;
+  const lockedRiskDist = Math.max(0.01, Math.abs(finalEntry - stopLoss));
+  slDistance = roundPrice(lockedRiskDist);
+  const lockedTp1Dist = Math.abs(tp1 - finalEntry);
+  const lockedTp2Dist = Math.abs(tp2 - finalEntry);
+  let tp3 = isLongBias ? roundPrice(finalEntry + lockedRiskDist * 3.5) : roundPrice(finalEntry - lockedRiskDist * 3.5);
 
   // Check if an active trade is already tracked for running position telemetry
   const lockedActive = getLockedActiveTrade(cleanSymbol, timeframe);
@@ -3646,12 +3901,13 @@ export function analyzeGoldCandles(
       tp2,
       tp3,
       riskPips: roundPrice(slDistance * pipMult),
-      rewardTp1Pips: roundPrice(tp1Distance * pipMult),
-      rewardTp2Pips: roundPrice(tp2Distance * pipMult),
-      rewardTp3Pips: roundPrice(tp3Distance * pipMult),
-      riskRewardTp2: '1 : 1.5 (50% Partial + SL→BE) → 1 : 2.5 Runner (+2.0R Net)',
+      rewardTp1Pips: roundPrice(lockedTp1Dist * pipMult),
+      rewardTp2Pips: roundPrice(lockedTp2Dist * pipMult),
+      rewardTp3Pips: roundPrice(lockedRiskDist * 3.5 * pipMult),
+      riskRewardTp2: `1 : ${lockedChartSetup.rrRatio.toFixed(1)} Locked Structural Setup (${lockedChartSetup.zoneType})`,
       atrValue: roundPrice(atr),
       entryTiming,
+      lockedZone: lockedChartSetup,
       v3Config: {
         qualityScore: evalRes.score,
         grade: evalRes.setupGrade,

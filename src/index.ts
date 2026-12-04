@@ -24,7 +24,7 @@ if (fs.existsSync('.env')) {
     console.warn('[Env] Failed to load .env:', err);
   }
 }
-import { analyzeGoldCandles, SignalDirection, getLockedClosedHistory } from './indicators.js';
+import { analyzeGoldCandles, SignalDirection, getLockedClosedHistory, clearLockedChartSetup } from './indicators.js';
 import {
   ALL_SYMBOLS,
   ALL_TIMEFRAMES,
@@ -113,6 +113,13 @@ const handleSignal = async (c: any) => {
 
 app.get('/api/signal', handleSignal);
 app.get('/signal', handleSignal);
+
+app.post('/api/reset-entry', (c: any) => {
+  const symbol = parseSymbol(c.req.query('symbol'));
+  const tf = c.req.query('tf') ? String(c.req.query('tf')).toLowerCase() : undefined;
+  clearLockedChartSetup(symbol, tf);
+  return c.json({ success: true, symbol, timeframe: tf || 'ALL', message: 'Locked structural entry cleared for fresh analysis' });
+});
 
 app.get('/api/scalp', async (c: any) => {
   const rawTf = (c.req.query('tf') || c.req.query('timeframe') || '1m').toLowerCase();
