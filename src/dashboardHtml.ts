@@ -412,9 +412,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <button id="smFilterSig" onclick="setSmartMoneyOverlayFilter('SIGNALS')" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition" title="Show A+ Signals only">🎯 SIGS</button>
               </div>
 
+              <!-- Chart Style Switcher (Clean White Institutional SMC vs Dark Pro) -->
+              <button onclick="toggleChartStyle()" id="toggleChartStyleBtn" class="px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-white text-slate-900 border border-slate-300 shadow-sm transition hover:bg-slate-100" title="Switch between Clean White Institutional SMC Chart and Dark Pro Theme">
+                🤍 Clean SMC
+              </button>
+
               <!-- Feature Toggles -->
-              <button onclick="toggleVolume()" id="toggleVolumeBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-teal-500/20 text-teal-300 border border-teal-500/40 transition hover:bg-teal-500/30" title="Toggle Institutional Volume Sub-Pane">
-                📊 Vol: ON
+              <button onclick="toggleVolume()" id="toggleVolumeBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700" title="Toggle Institutional Volume Sub-Pane">
+                📊 Vol: OFF
               </button>
               <button onclick="toggleFvgZones()" id="toggleFvgBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition hover:bg-emerald-500/30" title="Toggle FVG Shaded Zones">
                 📦 FVG: ON
@@ -422,17 +427,17 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <button onclick="toggleObZones()" id="toggleObBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 transition hover:bg-purple-500/30" title="Toggle Order Block Zones">
                 🧱 OB: ON
               </button>
-              <button onclick="toggleEmaLines()" id="toggleEmaBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-sky-500/20 text-sky-300 border border-sky-500/40 transition hover:bg-sky-500/30" title="Toggle 50/200 EMA Lines">
-                📈 EMA: ON
+              <button onclick="toggleEmaLines()" id="toggleEmaBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700" title="Toggle 50/200 EMA Lines">
+                📈 EMA: OFF
               </button>
-              <button onclick="toggleSessions()" id="toggleSessionsBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 transition hover:bg-amber-500/30" title="Toggle Asian Range & Killzone Bands">
-                🌏 Sessions: ON
+              <button onclick="toggleSessions()" id="toggleSessionsBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700" title="Toggle Asian Range & Killzone Bands">
+                🌏 Sessions: OFF
               </button>
               <button onclick="toggleRRBox()" id="toggleRRBoxBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition hover:bg-emerald-500/30" title="Toggle TradingView-Style Long/Short Risk:Reward Position Tool">
                 📐 R:R Tool: ON
               </button>
-              <button onclick="togglePriceLines()" id="toggleLinesBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 transition hover:bg-emerald-500/20">
-                Lines: ON
+              <button onclick="togglePriceLines()" id="toggleLinesBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700">
+                Lines: OFF
               </button>
 
               <!-- Quick Zoom Presets -->
@@ -509,7 +514,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
 
           <!-- Big Pro Chart Canvas -->
-          <div id="priceChart" class="w-full h-[380px] sm:h-[580px] lg:h-[650px] rounded-lg overflow-hidden bg-slate-950/80 border border-slate-900 transition-all relative"></div>
+          <div id="priceChart" class="w-full h-[380px] sm:h-[580px] lg:h-[650px] rounded-lg overflow-hidden bg-white border border-slate-200 transition-all relative"></div>
         </div>
 
         <!-- Strategy Confluence & 100-Point Quantitative Matrix (Collapsible Clean Bar) -->
@@ -1366,7 +1371,8 @@ TELEGRAM_MIN_SCORE=90</pre>
     let currentSymbol = localStorage.getItem('selectedSymbol') || 'XAUUSD';
     let currentTf = '15m';
     let signalListFilter = 'ALL';
-    let showPriceLines = true;
+    let chartStyle = localStorage.getItem('chartStyle') || 'clean-white';
+    let showPriceLines = chartStyle !== 'clean-white';
     let currentAnalysis = null;
     let latestMtfData = null;
     let lastKnownBid = null;
@@ -1375,11 +1381,12 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     let priceChart, candleSeries, ema50Series, ema200Series, volumeSeries;
     let activePriceLines = [];
-    let showVolume = true;
+    let cleanLivePriceLine = null;
+    let showVolume = chartStyle !== 'clean-white';
     let showFvgZones = true;
     let showObZones = true;
-    let showEmaLines = true;
-    let showSessions = true;
+    let showEmaLines = chartStyle !== 'clean-white';
+    let showSessions = chartStyle !== 'clean-white';
     let lastKnownVolumeData = [];
     let countdownInterval = null;
 
@@ -1804,6 +1811,12 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function updateChartSmartMoneyMarkers(data) {
       if (!candleSeries || !data) return;
+      if (chartStyle === 'clean-white') {
+        try { candleSeries.setMarkers([]); } catch {}
+        updateSmartMoneyTelemetryStrip(data);
+        if (typeof scheduleRRBoxOverlay === 'function') scheduleRRBoxOverlay();
+        return;
+      }
       const markers = [];
       const candles = data.series || [];
       const minTime = candles[0]?.time ?? 0;
@@ -2081,16 +2094,141 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
     }
 
-    function initCharts() {
-      const priceEl = document.getElementById('priceChart');
-      if (!priceEl) return;
-      if (typeof LightweightCharts === 'undefined') {
-        console.warn('LightweightCharts not ready yet, retrying in 500ms...');
-        setTimeout(initCharts, 500);
-        return;
+    function syncChartToolbarButtons() {
+      const styleBtn = document.getElementById('toggleChartStyleBtn');
+      const isClean = chartStyle === 'clean-white';
+      if (styleBtn) {
+        styleBtn.textContent = isClean ? '🤍 Clean SMC' : '🌙 Dark Pro';
+        styleBtn.className = isClean
+          ? 'px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-white text-slate-900 border border-slate-300 shadow-sm transition hover:bg-slate-100'
+          : 'px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-slate-900 text-amber-300 border border-amber-400/50 transition hover:bg-slate-800';
       }
+      const priceEl = document.getElementById('priceChart');
+      if (priceEl) {
+        if (isClean) {
+          priceEl.classList.remove('bg-slate-950/80', 'border-slate-900');
+          priceEl.classList.add('bg-white', 'border-slate-200');
+        } else {
+          priceEl.classList.remove('bg-white', 'border-slate-200');
+          priceEl.classList.add('bg-slate-950/80', 'border-slate-900');
+        }
+      }
+      const volBtn = document.getElementById('toggleVolumeBtn');
+      if (volBtn) {
+        volBtn.textContent = '📊 Vol: ' + (showVolume ? 'ON' : 'OFF');
+        volBtn.className = showVolume
+          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-teal-500/20 text-teal-300 border border-teal-500/40 transition hover:bg-teal-500/30'
+          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700';
+      }
+      const emaBtn = document.getElementById('toggleEmaBtn');
+      if (emaBtn) {
+        emaBtn.textContent = '📈 EMA: ' + (showEmaLines ? 'ON' : 'OFF');
+        emaBtn.className = showEmaLines
+          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-sky-500/20 text-sky-300 border border-sky-500/40 transition hover:bg-sky-500/30'
+          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700';
+      }
+      const sessBtn = document.getElementById('toggleSessionsBtn');
+      if (sessBtn) {
+        sessBtn.textContent = '🌏 Sessions: ' + (showSessions ? 'ON' : 'OFF');
+        sessBtn.className = showSessions
+          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 transition hover:bg-amber-500/30'
+          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700';
+      }
+      const lineBtn = document.getElementById('toggleLinesBtn');
+      if (lineBtn) {
+        lineBtn.textContent = 'Lines: ' + (showPriceLines ? 'ON' : 'OFF');
+        lineBtn.className = showPriceLines
+          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 transition hover:bg-emerald-500/20'
+          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700';
+      }
+    }
+
+    function updateCleanLivePriceLine(price) {
+      if (!candleSeries || !price || isNaN(price)) return;
+      if (cleanLivePriceLine) {
+        try { candleSeries.removePriceLine(cleanLivePriceLine); } catch {}
+        cleanLivePriceLine = null;
+      }
+      if (chartStyle !== 'clean-white') return;
       try {
-        priceChart = LightweightCharts.createChart(priceEl, {
+        cleanLivePriceLine = candleSeries.createPriceLine({
+          price: Number(price),
+          color: '#0f172a',
+          lineWidth: 1,
+          lineStyle: LightweightCharts.LineStyle.Dotted,
+          axisLabelVisible: true,
+          axisLabelColor: '#000000',
+          axisLabelTextColor: '#ffffff',
+          title: '',
+        });
+      } catch {}
+    }
+
+    function applyChartStyle() {
+      syncChartToolbarButtons();
+      if (!priceChart || !candleSeries) return;
+      const isClean = chartStyle === 'clean-white';
+      const isGold = currentSymbol === 'XAUUSD';
+
+      if (isClean) {
+        priceChart.applyOptions({
+          layout: {
+            background: { type: 'solid', color: '#ffffff' },
+            textColor: '#334155',
+            fontFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif',
+            fontSize: 11,
+          },
+          grid: {
+            vertLines: { visible: false, color: 'transparent' },
+            horzLines: { visible: false, color: 'transparent' },
+          },
+          crosshair: {
+            mode: LightweightCharts.CrosshairMode.Normal,
+            vertLine: {
+              color: 'rgba(15, 23, 42, 0.25)',
+              width: 1,
+              style: LightweightCharts.LineStyle.Dashed,
+              labelBackgroundColor: '#0f172a',
+            },
+            horzLine: {
+              color: 'rgba(15, 23, 42, 0.25)',
+              width: 1,
+              style: LightweightCharts.LineStyle.Dashed,
+              labelBackgroundColor: '#0f172a',
+            },
+          },
+          rightPriceScale: {
+            borderVisible: false,
+            borderColor: '#f1f5f9',
+            scaleMargins: { top: 0.12, bottom: 0.08 },
+            alignLabels: true,
+          },
+          timeScale: {
+            borderVisible: false,
+            borderColor: '#e2e8f0',
+            timeVisible: true,
+            secondsVisible: false,
+            rightOffset: 30,
+            barSpacing: 7,
+          },
+        });
+        candleSeries.applyOptions({
+          upColor: '#1d3b8b',
+          downColor: '#111827',
+          borderUpColor: '#1d3b8b',
+          borderDownColor: '#111827',
+          wickUpColor: '#1d3b8b',
+          wickDownColor: '#111827',
+          priceLineVisible: false,
+          lastValueVisible: false,
+          priceFormat: {
+            type: 'price',
+            precision: isGold ? 3 : 2,
+            minMove: isGold ? 0.001 : 0.01,
+          },
+        });
+      } else {
+        priceChart.applyOptions({
           layout: {
             background: { type: 'solid', color: '#05070d' },
             textColor: '#94a3b8',
@@ -2098,8 +2236,8 @@ TELEGRAM_MIN_SCORE=90</pre>
             fontSize: 11,
           },
           grid: {
-            vertLines: { color: 'rgba(255, 255, 255, 0.035)' },
-            horzLines: { color: 'rgba(255, 255, 255, 0.035)' },
+            vertLines: { visible: true, color: 'rgba(255, 255, 255, 0.035)' },
+            horzLines: { visible: true, color: 'rgba(255, 255, 255, 0.035)' },
           },
           crosshair: {
             mode: LightweightCharts.CrosshairMode.Normal,
@@ -2117,19 +2255,126 @@ TELEGRAM_MIN_SCORE=90</pre>
             },
           },
           rightPriceScale: {
+            borderVisible: true,
             borderColor: '#1e293b',
-            scaleMargins: {
-              top: 0.08,
-              bottom: 0.18,
-            },
+            scaleMargins: { top: 0.08, bottom: 0.18 },
             alignLabels: true,
           },
           timeScale: {
+            borderVisible: true,
             borderColor: '#1e293b',
             timeVisible: true,
             secondsVisible: false,
             rightOffset: 12,
             barSpacing: 8,
+          },
+        });
+        candleSeries.applyOptions({
+          upColor: '#10b981',
+          downColor: '#f43f5e',
+          borderUpColor: '#10b981',
+          borderDownColor: '#f43f5e',
+          wickUpColor: '#10b981',
+          wickDownColor: '#f43f5e',
+          priceLineVisible: true,
+          lastValueVisible: true,
+          priceFormat: {
+            type: 'price',
+            precision: 2,
+            minMove: 0.01,
+          },
+        });
+      }
+
+      if (currentAnalysis) {
+        const liveP = lastKnownBid || currentAnalysis.currentPrice || (lastCandleBar && lastCandleBar.close);
+        updateCleanLivePriceLine(liveP);
+        if (volumeSeries) volumeSeries.setData(showVolume ? lastKnownVolumeData : []);
+        if (currentAnalysis.series) {
+          if (showEmaLines) {
+            const e50 = [], e200 = [];
+            currentAnalysis.series.forEach((pt) => {
+              if (pt.ema50 !== null) e50.push({ time: pt.time, value: pt.ema50 });
+              if (pt.ema200 !== null) e200.push({ time: pt.time, value: pt.ema200 });
+            });
+            if (ema50Series) ema50Series.setData(e50);
+            if (ema200Series) ema200Series.setData(e200);
+          } else {
+            if (ema50Series) ema50Series.setData([]);
+            if (ema200Series) ema200Series.setData([]);
+          }
+        }
+        updateChartSmartMoneyMarkers(currentAnalysis);
+        drawSetupPriceLines(currentAnalysis.tradeSetup, currentAnalysis.liquidityLevels);
+        scheduleRRBoxOverlay();
+      }
+    }
+
+    function toggleChartStyle() {
+      chartStyle = chartStyle === 'clean-white' ? 'dark-pro' : 'clean-white';
+      localStorage.setItem('chartStyle', chartStyle);
+      const isClean = chartStyle === 'clean-white';
+      showVolume = !isClean;
+      showEmaLines = !isClean;
+      showSessions = !isClean;
+      showPriceLines = !isClean;
+      applyChartStyle();
+      showToast(isClean ? '🤍 Clean White Institutional SMC Chart Activated' : '🌙 Dark Pro Terminal Chart Activated');
+    }
+
+    function initCharts() {
+      const priceEl = document.getElementById('priceChart');
+      if (!priceEl) return;
+      if (typeof LightweightCharts === 'undefined') {
+        console.warn('LightweightCharts not ready yet, retrying in 500ms...');
+        setTimeout(initCharts, 500);
+        return;
+      }
+      try {
+        const isClean = chartStyle === 'clean-white';
+        const isGold = currentSymbol === 'XAUUSD';
+        priceChart = LightweightCharts.createChart(priceEl, {
+          layout: {
+            background: { type: 'solid', color: isClean ? '#ffffff' : '#05070d' },
+            textColor: isClean ? '#334155' : '#94a3b8',
+            fontFamily: isClean ? '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif' : 'JetBrains Mono, monospace',
+            fontSize: 11,
+          },
+          grid: {
+            vertLines: { visible: !isClean, color: isClean ? 'transparent' : 'rgba(255, 255, 255, 0.035)' },
+            horzLines: { visible: !isClean, color: isClean ? 'transparent' : 'rgba(255, 255, 255, 0.035)' },
+          },
+          crosshair: {
+            mode: LightweightCharts.CrosshairMode.Normal,
+            vertLine: {
+              color: isClean ? 'rgba(15, 23, 42, 0.25)' : 'rgba(251, 191, 36, 0.45)',
+              width: 1,
+              style: LightweightCharts.LineStyle.Dashed,
+              labelBackgroundColor: isClean ? '#0f172a' : '#1e293b',
+            },
+            horzLine: {
+              color: isClean ? 'rgba(15, 23, 42, 0.25)' : 'rgba(251, 191, 36, 0.45)',
+              width: 1,
+              style: LightweightCharts.LineStyle.Dashed,
+              labelBackgroundColor: isClean ? '#0f172a' : '#1e293b',
+            },
+          },
+          rightPriceScale: {
+            borderVisible: !isClean,
+            borderColor: isClean ? '#f1f5f9' : '#1e293b',
+            scaleMargins: {
+              top: isClean ? 0.12 : 0.08,
+              bottom: isClean ? 0.08 : 0.18,
+            },
+            alignLabels: true,
+          },
+          timeScale: {
+            borderVisible: !isClean,
+            borderColor: isClean ? '#e2e8f0' : '#1e293b',
+            timeVisible: true,
+            secondsVisible: false,
+            rightOffset: isClean ? 30 : 12,
+            barSpacing: isClean ? 7 : 8,
           },
           handleScroll: {
             mouseWheel: true,
@@ -2146,18 +2391,21 @@ TELEGRAM_MIN_SCORE=90</pre>
         });
 
         candleSeries = priceChart.addCandlestickSeries({
-          upColor: '#10b981',
-          downColor: '#f43f5e',
-          borderUpColor: '#10b981',
-          borderDownColor: '#f43f5e',
-          wickUpColor: '#10b981',
-          wickDownColor: '#f43f5e',
+          upColor: isClean ? '#1d3b8b' : '#10b981',
+          downColor: isClean ? '#111827' : '#f43f5e',
+          borderUpColor: isClean ? '#1d3b8b' : '#10b981',
+          borderDownColor: isClean ? '#111827' : '#f43f5e',
+          wickUpColor: isClean ? '#1d3b8b' : '#10b981',
+          wickDownColor: isClean ? '#111827' : '#f43f5e',
+          priceLineVisible: !isClean,
+          lastValueVisible: !isClean,
           priceFormat: {
             type: 'price',
-            precision: 2,
-            minMove: 0.01,
+            precision: (isClean && isGold) ? 3 : 2,
+            minMove: (isClean && isGold) ? 0.001 : 0.01,
           },
         });
+        syncChartToolbarButtons();
 
         // Institutional Volume Histogram Overlay (Bottom 18%)
         volumeSeries = priceChart.addHistogramSeries({
@@ -2309,6 +2557,10 @@ TELEGRAM_MIN_SCORE=90</pre>
         if (bid > lastCandleBar.high) lastCandleBar.high = bid;
         if (bid < lastCandleBar.low) lastCandleBar.low = bid;
         try { candleSeries.update(lastCandleBar); } catch {}
+        if (chartStyle === 'clean-white') {
+          updateCleanLivePriceLine(bid);
+          if (typeof scheduleRRBoxOverlay === 'function') scheduleRRBoxOverlay();
+        }
       }
 
       // Live update the Hero Card P&L on every incoming MT5 sub-second tick
@@ -2619,6 +2871,390 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
 
       const plotWidth = priceChart.timeScale().width() || (rect.width - 65);
+      const plotHeight = Math.max(40, rect.height - 28);
+
+      // --- INSTITUTIONAL CLEAN WHITE SMC RENDERER (TradingView Minimalist Style) ---
+      if (chartStyle === 'clean-white') {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, plotWidth, plotHeight);
+        ctx.clip();
+
+        const candles = (currentAnalysis && currentAnalysis.series) || [];
+        if (candles.length >= 15) {
+          const tsScale = priceChart.timeScale();
+          const resolveX = (t) => {
+            const x = tsScale.timeToCoordinate(t);
+            return (typeof x === 'number' && !isNaN(x)) ? x : null;
+          };
+
+          // Collect visible candles with pixel coordinates
+          const vis = [];
+          for (let i = 0; i < candles.length; i++) {
+            const c = candles[i];
+            const x = resolveX(c.time);
+            if (x !== null && x >= -20 && x <= plotWidth + 20) {
+              vis.push({
+                idx: i,
+                time: c.time,
+                open: c.open,
+                high: c.high,
+                low: c.low,
+                close: c.close,
+                x,
+                yHigh: resolveY(c.high),
+                yLow: resolveY(c.low),
+                yOpen: resolveY(c.open),
+                yClose: resolveY(c.close),
+              });
+            }
+          }
+
+          if (vis.length >= 10) {
+            const lastV = vis[vis.length - 1];
+            const prevV = vis[vis.length - 2];
+            const barStep = Math.max(4, Math.min(18, Math.abs(lastV.x - prevV.x) || 7));
+
+            // Visible price range
+            let visMax = -Infinity, visMin = Infinity;
+            let minBar = vis[0], maxBar = vis[0];
+            for (let i = 0; i < vis.length; i++) {
+              if (vis[i].high > visMax) { visMax = vis[i].high; maxBar = vis[i]; }
+              if (vis[i].low < visMin) { visMin = vis[i].low; minBar = vis[i]; }
+            }
+            const priceSpan = Math.max(0.5, visMax - visMin);
+
+            // Detect clean fractal swing highs & swing lows (window = 3..4)
+            const win = vis.length > 50 ? 4 : 3;
+            const swingHighs = [];
+            const swingLows = [];
+            for (let i = win; i < vis.length - win; i++) {
+              let isH = true, isL = true;
+              for (let j = i - win; j <= i + win; j++) {
+                if (j === i) continue;
+                if (vis[j].high >= vis[i].high) isH = false;
+                if (vis[j].low <= vis[i].low) isL = false;
+              }
+              if (isH) swingHighs.push({ vIdx: i, ...vis[i] });
+              if (isL) swingLows.push({ vIdx: i, ...vis[i] });
+            }
+
+            // Helper: draw crisp open-V arrowhead at (x2, y2) coming from (x1, y1)
+            function drawOpenArrowHead(x1, y1, x2, y2, size) {
+              const ang = Math.atan2(y2 - y1, x2 - x1);
+              ctx.beginPath();
+              ctx.moveTo(x2 - size * Math.cos(ang - 0.52), y2 - size * Math.sin(ang - 0.52));
+              ctx.lineTo(x2, y2);
+              ctx.lineTo(x2 - size * Math.cos(ang + 0.52), y2 - size * Math.sin(ang + 0.52));
+              ctx.stroke();
+            }
+
+            // Determine overall direction from active setup or recent impulse
+            const setup = selectedRRSetup || (currentAnalysis && currentAnalysis.tradeSetup);
+            const et = setup ? setup.entryTiming : null;
+            const lc = et ? et.lifecycle : null;
+            const rawDir = setup ? String(setup.direction || setup.type || (lc && lc.direction) || 'BUY').toUpperCase() : (lastV.close >= vis[0].open ? 'BUY' : 'SELL');
+            const isLong = rawDir === 'LONG' || rawDir === 'BUY';
+
+            // --- LAYER 1: Clean Flat Translucent Demand / Supply / OB / POI Rectangles ---
+            if (showObZones || showFvgZones) {
+              // 1A. Bottom Demand Zone (Soft Mint-Teal) anchored at major swing low
+              const demandLow = minBar.low;
+              const demandHigh = demandLow + priceSpan * 0.065;
+              const yDemTop = resolveY(demandHigh);
+              const yDemBot = resolveY(demandLow);
+              if (yDemTop !== null && yDemBot !== null) {
+                const startX = Math.max(0, Math.min(minBar.x - barStep * 6, vis[0].x));
+                const endX = Math.min(plotWidth - 10, Math.max(minBar.x + barStep * 28, lastV.x - barStep * 6));
+                if (endX > startX + 24) {
+                  ctx.fillStyle = 'rgba(110, 212, 192, 0.24)';
+                  ctx.fillRect(startX, Math.min(yDemTop, yDemBot), endX - startX, Math.max(12, Math.abs(yDemBot - yDemTop)));
+                }
+              }
+
+              // 1B. Clean Institutional Supply / OB / FVG Rectangles (no thin 2px noise slivers)
+              let drawnRoseCount = 0;
+              const sm = currentAnalysis && currentAnalysis.smartMoney;
+              if (sm) {
+                const rawZones = [
+                  ...(showObZones && Array.isArray(sm.orderBlocks) ? sm.orderBlocks : []),
+                  ...(showFvgZones && Array.isArray(sm.fvgs) ? sm.fvgs : []),
+                ].slice(-8);
+
+                for (let i = 0; i < rawZones.length; i++) {
+                  const z = rawZones[i];
+                  const zx = resolveX(z.time);
+                  const zTop = Math.max(z.high || z.top || 0, z.low || z.bottom || 0);
+                  const zBot = Math.min(z.high || z.top || 0, z.low || z.bottom || 0);
+                  if (zx !== null && zTop > 0 && zBot > 0) {
+                    const zy1 = resolveY(zTop);
+                    const zy2 = resolveY(zBot);
+                    if (zy1 !== null && zy2 !== null) {
+                      const rawH = Math.abs(zy2 - zy1);
+                      if (rawH < 8) continue; // skip tiny noisy micro-slivers
+                      const isBullZ = String(z.direction || '').toUpperCase().includes('BULL');
+                      const zEnd = Math.min(plotWidth - 12, Math.max(zx + barStep * 18, lastV.x));
+                      ctx.fillStyle = isBullZ ? 'rgba(110, 212, 192, 0.22)' : 'rgba(214, 118, 132, 0.25)';
+                      ctx.fillRect(zx, Math.min(zy1, zy2), Math.max(24, zEnd - zx), Math.max(16, rawH));
+                      if (!isBullZ) drawnRoseCount++;
+                    }
+                  }
+                }
+              }
+
+              // Ensure clean mid-chart structural OB/Supply blocks (layered soft rose, like screenshot)
+              if (drawnRoseCount < 2 && swingHighs.length >= 1) {
+                const midCandidates = swingHighs.filter((h) => h.x > plotWidth * 0.22 && h.x < lastV.x - barStep * 4);
+                const anchorSh = midCandidates.length > 0 ? midCandidates[midCandidates.length - 1] : swingHighs[swingHighs.length - 1];
+                if (anchorSh) {
+                  const z1Top = anchorSh.high - priceSpan * 0.03;
+                  const z1Bot = z1Top - priceSpan * 0.11;
+                  const y1 = resolveY(z1Top);
+                  const y2 = resolveY(z1Bot);
+                  if (y1 !== null && y2 !== null) {
+                    const rx1 = anchorSh.x;
+                    const rx2 = Math.min(lastV.x - barStep * 1, anchorSh.x + barStep * 26);
+                    if (rx2 > rx1 + 22) {
+                      ctx.fillStyle = 'rgba(216, 122, 136, 0.24)';
+                      ctx.fillRect(rx1, Math.min(y1, y2), rx2 - rx1, Math.max(20, Math.abs(y2 - y1)));
+                    }
+                  }
+                  // Secondary layered consolidation/breaker block just before latest impulse
+                  const cStartIdx = Math.max(0, vis.length - 18);
+                  const cSlice = vis.slice(cStartIdx, Math.max(cStartIdx + 4, vis.length - 2));
+                  if (cSlice.length >= 3) {
+                    const cMax = Math.max(...cSlice.map((b) => b.high));
+                    const cMin = Math.min(...cSlice.map((b) => b.low));
+                    const cy1 = resolveY(cMax);
+                    const cy2 = resolveY(cMin);
+                    if (cy1 !== null && cy2 !== null) {
+                      const cx1 = cSlice[0].x;
+                      const cx2 = Math.min(lastV.x, cSlice[cSlice.length - 1].x + barStep * 2);
+                      if (cx2 > cx1 + 18) {
+                        ctx.fillStyle = 'rgba(206, 108, 122, 0.22)';
+                        ctx.fillRect(cx1, Math.min(cy1, cy2), cx2 - cx1, Math.max(22, Math.abs(cy2 - cy1)));
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            // --- LAYER 2: Crisp BOS Structural Bracket(s) ---
+            // Find the cleanest structural break with generous horizontal span
+            let bestBos = null;
+            function findBos(dir) {
+              const list = dir === 'BULL' ? swingHighs : swingLows;
+              let best = null;
+              for (let i = list.length - 1; i >= 0; i--) {
+                const sw = list[i];
+                if (sw.vIdx > vis.length - 6) continue;
+                for (let j = sw.vIdx + 4; j < vis.length; j++) {
+                  const broke = dir === 'BULL' ? (vis[j].close > sw.high) : (vis[j].close < sw.low);
+                  if (broke) {
+                    const span = vis[j].x - sw.x;
+                    if (span >= 36 && (!best || span > (best.x2 - best.x1))) {
+                      best = { x1: sw.x, x2: vis[j].x, price: dir === 'BULL' ? sw.high : sw.low, dir, swingBar: sw, breakBar: vis[j] };
+                    }
+                    break;
+                  }
+                }
+              }
+              return best;
+            }
+            bestBos = findBos(isLong ? 'BULL' : 'BEAR') || findBos(isLong ? 'BEAR' : 'BULL');
+
+            if (bestBos) {
+              const yBos = resolveY(bestBos.price);
+              if (yBos !== null && yBos > 14 && yBos < plotHeight - 14) {
+                const tickDir = bestBos.dir === 'BULL' ? 1 : -1;
+                const x1p = Math.round(bestBos.x1) + 0.5;
+                const x2p = Math.round(bestBos.x2) + 0.5;
+                const yLine = Math.round(yBos - tickDir * 5) + 0.5;
+                ctx.strokeStyle = 'rgba(30, 41, 59, 0.85)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(x1p, yLine + tickDir * 7);
+                ctx.lineTo(x1p, yLine);
+                ctx.lineTo(x2p, yLine);
+                ctx.lineTo(x2p, yLine + tickDir * 7);
+                ctx.stroke();
+
+                ctx.font = 'italic 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+                ctx.fillStyle = '#1e293b';
+                ctx.textAlign = 'center';
+                ctx.fillText('Bos', (x1p + x2p) / 2, bestBos.dir === 'BULL' ? yLine + 12 : yLine - 4);
+              }
+            }
+
+            // --- LAYER 3: Clean Hollow Swing / Liquidity Sweep Circles (○) ---
+            const circlePoints = [];
+            const sortedLows = [...swingLows].sort((a, b) => a.low - b.low);
+            for (let i = 0; i < sortedLows.length && circlePoints.length < 2; i++) {
+              const cand = sortedLows[i];
+              if (circlePoints.every((p) => Math.abs(p.x - cand.x) > 36)) {
+                circlePoints.push({ x: cand.x, y: cand.yLow, kind: 'LOW', bar: cand });
+              }
+            }
+            const sortedHighs = [...swingHighs].filter((h) => !bestBos || Math.abs(h.x - bestBos.x1) > 25).sort((a, b) => b.high - a.high);
+            if (sortedHighs.length > 0) {
+              const ch = sortedHighs[0];
+              if (circlePoints.every((p) => Math.abs(p.x - ch.x) > 28)) {
+                circlePoints.push({ x: ch.x, y: ch.yHigh, kind: 'HIGH', bar: ch });
+              }
+            }
+
+            ctx.strokeStyle = 'rgba(30, 41, 59, 0.72)';
+            ctx.lineWidth = 1.05;
+            for (let i = 0; i < circlePoints.length; i++) {
+              const cp = circlePoints[i];
+              if (cp.y !== null && cp.x > 10 && cp.x < plotWidth - 10) {
+                ctx.beginPath();
+                ctx.arc(cp.x, cp.y, 9.5, 0, Math.PI * 2);
+                ctx.stroke();
+              }
+            }
+
+            // --- LAYER 4: Curved Callout Arrow + Minimal Editorial Annotations ---
+            const midSwingCand = swingHighs.find((h) => h.x > plotWidth * 0.18 && h.x < lastV.x - 36 && (!bestBos || Math.abs(h.x - bestBos.x1) > 20))
+              || (sortedHighs.length > 0 ? sortedHighs[0] : null);
+            if (midSwingCand && midSwingCand.yHigh !== null && midSwingCand.x > 30 && midSwingCand.x < lastV.x - 24) {
+              const axStart = midSwingCand.x + 38;
+              const ayStart = Math.max(22, midSwingCand.yHigh + 4);
+              const axEnd = midSwingCand.x + 16;
+              const ayEnd = Math.min(plotHeight - 24, midSwingCand.yHigh + 28);
+              ctx.strokeStyle = 'rgba(30, 41, 59, 0.74)';
+              ctx.lineWidth = 0.95;
+              ctx.beginPath();
+              ctx.moveTo(axStart, ayStart);
+              ctx.quadraticCurveTo(axStart - 17, ayStart + 2, axEnd, ayEnd);
+              ctx.stroke();
+              drawOpenArrowHead(axStart - 14, ayStart + 6, axEnd, ayEnd, 4.5);
+
+              ctx.font = 'italic 9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+              ctx.fillStyle = '#334155';
+              ctx.textAlign = 'left';
+              ctx.fillText('Failed tp', axStart + 4, ayStart + 3);
+            }
+
+            // If active lifecycle hit SL or TP recently, add clean leader callout like screenshot
+            if (lc && (lc.hitSl || lc.hitTp1 || lc.hitTp2)) {
+              const calloutText = lc.hitSl ? 'SL 🎯 HIT' : (lc.hitTp2 ? 'TP2 🎯 HIT' : 'TP1 🎯 HIT');
+              const targetX = lastV.x - barStep * 2;
+              const targetY = isLong ? (lastV.yHigh || 40) : (lastV.yLow || plotHeight - 40);
+              const labelX = Math.max(80, targetX - 90);
+              const labelY = Math.max(24, targetY - 24);
+              ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
+              ctx.lineWidth = 0.95;
+              ctx.beginPath();
+              ctx.moveTo(labelX + 26, labelY + 2);
+              ctx.lineTo(targetX - 4, targetY - 2);
+              ctx.stroke();
+              ctx.font = 'bold 9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+              ctx.fillStyle = '#1e3a8a';
+              ctx.textAlign = 'right';
+              ctx.fillText(calloutText, labelX + 22, labelY + 4);
+            }
+
+            // --- LAYER 5 & 6: Grey POI Zone + Flat Two-Tone R:R Boxes + Projected Path Arrow ---
+            if (showRRBox && setup) {
+              const curPrice = (typeof lastKnownBid === 'number' && lastKnownBid > 0) ? lastKnownBid : lastV.close;
+              const rawEntry = Number((setup.entryPrice != null ? setup.entryPrice : (lc ? lc.entryPrice : setup.entry)) || curPrice);
+              const rawSl = Number((setup.stopLoss != null ? setup.stopLoss : (lc ? lc.stopLoss : setup.stopLoss)) || 0);
+              const rawTp = Number((setup.tp2 != null ? setup.tp2 : (lc ? lc.tp2 : (setup.tp1 || 0))) || 0);
+
+              if (rawEntry > 0 && rawSl > 0 && rawTp > 0) {
+                const yCur = resolveY(curPrice);
+                const optimalPoi = (et && et.waitPullbackEntry) ? Number(et.waitPullbackEntry) : rawEntry;
+                const poiPrice = isLong
+                  ? Math.min(curPrice - priceSpan * 0.14, Math.max(visMin + priceSpan * 0.20, optimalPoi))
+                  : Math.max(curPrice + priceSpan * 0.14, Math.min(visMax - priceSpan * 0.20, optimalPoi));
+
+                const riskSpan = Math.max(priceSpan * 0.10, Math.abs(rawEntry - rawSl));
+                const rewardSpan = Math.max(priceSpan * 0.38, Math.abs(rawTp - rawEntry));
+
+                const mainEntry = poiPrice;
+                const mainSl = isLong ? (mainEntry - riskSpan * 0.85) : (mainEntry + riskSpan * 0.85);
+                const mainTp = isLong ? (mainEntry + rewardSpan) : (mainEntry - rewardSpan);
+
+                const yPoi = resolveY(mainEntry);
+                const yMainSl = resolveY(mainSl);
+                const yMainTp = resolveY(mainTp);
+
+                const futureSpace = Math.max(95, plotWidth - lastV.x - 14);
+                const xNow = lastV.x + 2;
+                const xPullEnd = Math.min(plotWidth - 55, xNow + futureSpace * 0.56);
+                const xMainStart = Math.max(xNow + 24, xPullEnd - futureSpace * 0.16);
+                const xMainEnd = Math.min(plotWidth - 10, xNow + futureSpace * 0.96);
+
+                if (yCur !== null && yPoi !== null) {
+                  // 5A. Neutral Gray POI / Equilibrium Box
+                  const poiHalfH = Math.max(16, Math.min(34, plotHeight * 0.065));
+                  const grayX1 = Math.max(vis[0].x, lastV.x - barStep * 6);
+                  const grayX2 = Math.min(plotWidth - 4, xMainEnd + 14);
+                  ctx.fillStyle = 'rgba(156, 163, 175, 0.24)';
+                  ctx.fillRect(grayX1, yPoi - poiHalfH * 0.75, grayX2 - grayX1, poiHalfH * 1.45);
+
+                  // 5B. Counter-Move Pullback R:R Box
+                  const pullStopY = isLong
+                    ? Math.max(10, yCur - Math.max(18, plotHeight * 0.055))
+                    : Math.min(plotHeight - 10, yCur + Math.max(18, plotHeight * 0.055));
+
+                  ctx.fillStyle = 'rgba(176, 94, 108, 0.34)';
+                  ctx.fillRect(xNow, Math.min(pullStopY, yCur), Math.max(30, xPullEnd - xNow), Math.max(6, Math.abs(yCur - pullStopY)));
+
+                  ctx.fillStyle = 'rgba(86, 206, 180, 0.26)';
+                  ctx.fillRect(xNow, Math.min(yCur, yPoi), Math.max(30, xPullEnd - xNow), Math.max(10, Math.abs(yPoi - yCur)));
+
+                  // 5C. Main Continuation Position R:R Box
+                  const clampedMainTp = yMainTp !== null ? Math.max(6, Math.min(plotHeight - 6, yMainTp)) : (isLong ? 12 : plotHeight - 12);
+                  const clampedMainSl = yMainSl !== null ? Math.max(6, Math.min(plotHeight - 6, yMainSl)) : (isLong ? Math.min(plotHeight - 10, yPoi + 42) : Math.max(10, yPoi - 42));
+
+                  ctx.fillStyle = 'rgba(86, 206, 180, 0.28)';
+                  ctx.fillRect(xMainStart, Math.min(clampedMainTp, yPoi), Math.max(34, xMainEnd - xMainStart), Math.max(16, Math.abs(yPoi - clampedMainTp)));
+
+                  ctx.fillStyle = 'rgba(208, 120, 134, 0.24)';
+                  ctx.fillRect(xMainStart, Math.min(yPoi, clampedMainSl), Math.max(34, xMainEnd - xMainStart), Math.max(10, Math.abs(clampedMainSl - yPoi)));
+
+                  // 5D. Projected Price Path Zig-Zag Vector Arrow
+                  const p0x = xNow + 4;
+                  const p0y = yCur;
+                  const pullW = Math.max(36, xMainStart + 10 - p0x);
+                  const dirSign = isLong ? 1 : -1;
+
+                  const p1x = p0x + pullW * 0.22;
+                  const p1y = p0y - dirSign * Math.min(14, Math.abs(yPoi - p0y) * 0.14);
+                  const p2x = p0x + pullW * 0.44;
+                  const p2y = p0y + (yPoi - p0y) * 0.48;
+                  const p3x = p0x + pullW * 0.62;
+                  const p3y = p0y + (yPoi - p0y) * 0.28;
+                  const p4x = xMainStart + Math.min(18, (xMainEnd - xMainStart) * 0.14);
+                  const p4y = yPoi;
+                  const p5x = xMainStart + (xMainEnd - xMainStart) * 0.66;
+                  const p5y = clampedMainTp + (isLong ? 14 : -14);
+
+                  ctx.strokeStyle = 'rgba(30, 41, 59, 0.84)';
+                  ctx.lineWidth = 1.05;
+                  ctx.lineJoin = 'miter';
+                  ctx.beginPath();
+                  ctx.moveTo(p0x, p0y);
+                  ctx.lineTo(p1x, p1y);
+                  ctx.lineTo(p2x, p2y);
+                  ctx.lineTo(p3x, p3y);
+                  ctx.lineTo(p4x, p4y);
+                  ctx.lineTo(p5x, p5y);
+                  ctx.stroke();
+                  drawOpenArrowHead(p4x, p4y, p5x, p5y, 7);
+                }
+              }
+            }
+          }
+        }
+
+        ctx.restore();
+        ctx.restore();
+        return;
+      }
 
       // --- 1. Asian Session Range Band ---
       if (showSessions && currentAnalysis && currentAnalysis.liquidityLevels) {
@@ -3559,7 +4195,26 @@ TELEGRAM_MIN_SCORE=90</pre>
           });
 
           lastKnownVolumeData = volumes;
+          if (chartStyle === 'clean-white') {
+            const isGold = currentSymbol === 'XAUUSD';
+            candleSeries.applyOptions({
+              priceFormat: {
+                type: 'price',
+                precision: isGold ? 3 : 2,
+                minMove: isGold ? 0.001 : 0.01,
+              },
+            });
+          }
           candleSeries.setData(candles);
+          const frameKey = currentSymbol + ':' + data.timeframe + ':' + chartStyle;
+          if (chartStyle === 'clean-white' && window._lastFramedChartKey !== frameKey && candles.length > 20) {
+            window._lastFramedChartKey = frameKey;
+            const showBars = Math.min(candles.length, 95);
+            priceChart.timeScale().setVisibleLogicalRange({
+              from: Math.max(0, candles.length - showBars),
+              to: candles.length + 32,
+            });
+          }
           if (showEmaLines) {
             ema50Series.setData(ema50);
             ema200Series.setData(ema200);
@@ -3571,6 +4226,9 @@ TELEGRAM_MIN_SCORE=90</pre>
             volumeSeries.setData(showVolume ? volumes : []);
           }
           lastCandleBar = candles[candles.length - 1] ? { ...candles[candles.length - 1] } : null;
+          if (chartStyle === 'clean-white') {
+            updateCleanLivePriceLine(lastKnownBid || data.currentPrice || (lastCandleBar && lastCandleBar.close));
+          }
 
           updateChartSmartMoneyMarkers(data);
           drawSetupPriceLines(ts, data.liquidityLevels);
@@ -5126,12 +5784,23 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function togglePriceLines() {
       showPriceLines = !showPriceLines;
-      document.getElementById('toggleLinesBtn').textContent = 'Lines: ' + (showPriceLines ? 'ON' : 'OFF');
+      syncChartToolbarButtons();
       if (currentAnalysis) drawSetupPriceLines(currentAnalysis.tradeSetup, currentAnalysis.liquidityLevels);
     }
 
     function resetChartZoom() {
-      priceChart.timeScale().fitContent();
+      if (!priceChart) return;
+      const totalBars = (currentAnalysis && currentAnalysis.series) ? currentAnalysis.series.length : 0;
+      if (chartStyle === 'clean-white' && totalBars > 20) {
+        const showBars = Math.min(totalBars, 95);
+        priceChart.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, totalBars - showBars),
+          to: totalBars + 32,
+        });
+      } else {
+        priceChart.timeScale().fitContent();
+      }
+      scheduleRRBoxOverlay();
     }
 
     function showToast(msg) {
