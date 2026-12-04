@@ -48,7 +48,29 @@ algo_status = "ENABLED (GREEN)" if term.trade_allowed else "DISABLED (PRESS CTRL
 print(f"[2/3] Algo Trading Status: {algo_status}")
 
 acc = mt5.account_info()
-print(f"[3/3] Account: {acc.login} | Balance: ${acc.balance:.2f} | Broker: {acc.company}")
+print(f"[3/4] Account: {acc.login} | Balance: ${acc.balance:.2f} | Broker: {acc.company}")
+
+# 4. Start MT5 Real-Time Chart Bridge (streams 200ms ticks + all timeframes to web chart)
+def is_bridge_running():
+    for p in psutil.process_iter(['name', 'cmdline']):
+        try:
+            cmd = ' '.join(p.info.get('cmdline') or [])
+            if 'mt5_bridge.py' in cmd:
+                return True
+        except Exception:
+            pass
+    return False
+
+if not is_bridge_running():
+    print("[4/4] Starting MT5 Real-Time Chart Bridge (200ms Live Sync)...")
+    subprocess.Popen(
+        [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mt5_bridge.py')],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+else:
+    print("[4/4] MT5 Real-Time Chart Bridge is already running.")
+
 print("=" * 65)
 print("  ⚡ SCALPER IS ACTIVE: Scanning 1M Gold (XAUUSDc)...")
 print("  🎯 Strategy: 1:2 R:R | Continuous Dynamic Trailing Ratchet")

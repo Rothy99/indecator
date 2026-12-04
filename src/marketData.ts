@@ -156,14 +156,14 @@ export function parseMt5Symbol(raw: any): SupportedSymbol {
 }
 
 export function parseMt5Timeframe(raw: any): SupportedTimeframe {
-  const s = String(raw || '15m').toUpperCase().trim();
-  if (s.includes('1M') || s.includes('M1') || s === '1' || s.endsWith('_M1')) return '1m';
-  if (s.includes('3M') || s.includes('M3') || s === '3' || s.endsWith('_M3')) return '3m';
-  if (s.includes('5M') || s.includes('M5') || s === '5' || s.endsWith('_M5')) return '5m';
-  if (s.includes('15M') || s.includes('M15') || s === '15' || s.endsWith('_M15')) return '15m';
-  if (s.includes('30M') || s.includes('M30') || s === '30' || s.endsWith('_M30')) return '30m';
-  if (s.includes('1H') || s.includes('H1') || s === '60' || s.endsWith('_H1')) return '1h';
-  if (s.includes('4H') || s.includes('H4') || s === '240' || s.endsWith('_H4')) return '4h';
+  const s = String(raw || '15m').toUpperCase().trim().replace(/^PERIOD_/, '');
+  if (s === '1M' || s === 'M1' || s === '1') return '1m';
+  if (s === '3M' || s === 'M3' || s === '3') return '3m';
+  if (s === '5M' || s === 'M5' || s === '5') return '5m';
+  if (s === '15M' || s === 'M15' || s === '15') return '15m';
+  if (s === '30M' || s === 'M30' || s === '30') return '30m';
+  if (s === '1H' || s === 'H1' || s === '60') return '1h';
+  if (s === '4H' || s === 'H4' || s === '240') return '4h';
   return '15m';
 }
 
@@ -188,11 +188,13 @@ export function ingestMt5Feed(payload: Mt5FeedPayload): { success: boolean; symb
     mt5Status.latencyMs = Math.max(1, Math.min(2500, now - tsMs));
   }
 
+  const roundSym = (n: number) => (symbol === 'XAUUSD' ? Math.round(n * 1000) / 1000 : round2(n));
+
   // 1. Process Real-Time Tick (Bid / Ask)
   if (typeof payload.bid === 'number' && payload.bid > 0) {
-    const bid = round2(payload.bid);
-    const ask = typeof payload.ask === 'number' && payload.ask > 0 ? round2(payload.ask) : round2(bid + (symbol === 'BTCUSD' ? 5 : 0.4));
-    const mid = round2((bid + ask) / 2);
+    const bid = roundSym(payload.bid);
+    const ask = typeof payload.ask === 'number' && payload.ask > 0 ? roundSym(payload.ask) : roundSym(bid + (symbol === 'BTCUSD' ? 5 : 0.2));
+    const mid = roundSym((bid + ask) / 2);
     const spreadPips = typeof payload.spread === 'number'
       ? round2(payload.spread)
       : round2((ask - bid) * (cfg.pipMultiplier || 10));
@@ -210,6 +212,38 @@ export function ingestMt5Feed(payload: Mt5FeedPayload): { success: boolean; symb
     quotesBySymbol[symbol] = quote;
     if (symbol === 'XAUUSD') latestSpotQuote = quote;
 
+    // Live-patch the active candle bar across all MT5-stored timeframes for sub-second sync
+    const tfSteps: Record<SupportedTimeframe, number> = {
+      '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400,
+    };
+    const nowSec = Math.floor(now / 1000);
+    for (const activeTf of ALL_TIMEFRAMES) {
+      const storeKey = `${symbol}_${activeTf}`;
+      const existing = rawStore.get(storeKey);
+      if (existing && existing.isMt5Direct && existing.rawCandles.length > 0) {
+        const lastBar = existing.rawCandles[existing.rawCandles.length - 1];
+        const step = tfSteps[activeTf];
+        const barBucket = Math.floor(nowSec / step) * step;
+        if (barBucket > lastBar.time && barBucket - lastBar.time <= step * 3) {
+          existing.rawCandles.push({
+            time: barBucket,
+            open: bid,
+            high: bid,
+            low: bid,
+            close: bid,
+            volume: 1,
+          });
+          if (existing.rawCandles.length > 260) existing.rawCandles.shift();
+        } else {
+          lastBar.close = bid;
+          if (bid > lastBar.high) lastBar.high = bid;
+          if (bid < lastBar.low) lastBar.low = bid;
+        }
+        existing.lastRawClose = bid;
+        existing.fetchedAt = now;
+      }
+    }
+
     tickListeners.forEach((cb) => {
       try {
         cb(quote);
@@ -221,10 +255,10 @@ export function ingestMt5Feed(payload: Mt5FeedPayload): { success: boolean; symb
   if (Array.isArray(payload.candles) && payload.candles.length > 0) {
     const cleanCandles: Candle[] = payload.candles.map((c) => ({
       time: c.time > 1e11 ? Math.floor(c.time / 1000) : c.time,
-      open: round2(c.open),
-      high: round2(c.high),
-      low: round2(c.low),
-      close: round2(c.close),
+      open: roundSym(c.open),
+      high: roundSym(c.high),
+      low: roundSym(c.low),
+      close: roundSym(c.close),
       volume: round2(c.volume || 100),
     })).sort((a, b) => a.time - b.time);
 
@@ -233,6 +267,7 @@ export function ingestMt5Feed(payload: Mt5FeedPayload): { success: boolean; symb
       lastRawClose: cleanCandles[cleanCandles.length - 1].close,
       calibratedBasis: 0,
       fetchedAt: now,
+      isMt5Direct: true,
     });
   }
 
@@ -248,6 +283,7 @@ interface RawTimeframeStore {
   lastRawClose: number;
   calibratedBasis: number;
   fetchedAt: number;
+  isMt5Direct?: boolean;
 }
 
 const quotesBySymbol: Record<SupportedSymbol, LiveSpotQuote> = {
@@ -518,6 +554,12 @@ async function pollKrakenCrypto(): Promise<void> {
  * Fetch raw OHLCV candles from Yahoo Finance for any symbol and timeframe
  */
 async function fetchYahooCandlesForSymbolTf(symbol: SupportedSymbol, tf: SupportedTimeframe): Promise<void> {
+  // Never overwrite active live direct MT5 broker candles with delayed Yahoo Finance data
+  const existingStore = rawStore.get(`${symbol}_${tf}`);
+  if (isMt5Connected() && existingStore?.isMt5Direct && Date.now() - existingStore.fetchedAt < 60000) {
+    return;
+  }
+
   const cfg = SYMBOL_CONFIGS[symbol];
   const queryInterval = tf === '4h' ? '1h' : tf;
   const range =
@@ -858,22 +900,26 @@ export async function getMarketCandles(
   const rawList = stored?.rawCandles ?? generateSimulatedCandles(symbol, timeframe, 240);
   const currentQuote = quotesBySymbol[symbol] || latestSpotQuote;
 
-  const basis =
-    stored && typeof stored.calibratedBasis === 'number' && stored.calibratedBasis !== 0
-      ? stored.calibratedBasis
-      : currentQuote.bid > 0
-      ? round2(currentQuote.bid - rawList[rawList.length - 1].close)
-      : (symbol === 'XAUUSD' ? basisOffset : 0);
+  const isDirectMt5 = Boolean(stored?.isMt5Direct && isMt5Connected());
+  const roundSym = (n: number) => (symbol === 'XAUUSD' ? Math.round(n * 1000) / 1000 : round2(n));
+
+  const basis = isDirectMt5
+    ? 0
+    : stored && typeof stored.calibratedBasis === 'number' && stored.calibratedBasis !== 0
+    ? stored.calibratedBasis
+    : currentQuote.bid > 0
+    ? round2(currentQuote.bid - rawList[rawList.length - 1].close)
+    : (symbol === 'XAUUSD' ? basisOffset : 0);
 
   const calibrated: Candle[] = rawList.map((c, idx) => {
     const isLast = idx === rawList.length - 1;
-    const open = round2(c.open + basis);
-    let close = round2(c.close + basis);
-    let high = round2(c.high + basis);
-    let low = round2(c.low + basis);
+    const open = isDirectMt5 ? roundSym(c.open) : round2(c.open + basis);
+    let close = isDirectMt5 ? roundSym(c.close) : round2(c.close + basis);
+    let high = isDirectMt5 ? roundSym(c.high) : round2(c.high + basis);
+    let low = isDirectMt5 ? roundSym(c.low) : round2(c.low + basis);
 
     if (isLast && currentQuote.bid > 0) {
-      close = currentQuote.bid;
+      close = isDirectMt5 ? roundSym(currentQuote.bid) : currentQuote.bid;
       if (close > high) high = close;
       if (close < low) low = close;
     }

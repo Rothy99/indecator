@@ -2516,8 +2516,10 @@ TELEGRAM_MIN_SCORE=90</pre>
       const spread = Number(quote.spreadPips);
       const uInfo = getAssetUnitInfo();
 
-      document.getElementById('livePrice').textContent = '$' + bid.toFixed(2);
-      document.getElementById('liveAsk').textContent = '$' + ask.toFixed(2);
+      window._isMt5LiveFeed = String(quote.source || '').includes('MT5 LIVE');
+      const liveDec = (currentSymbol === 'XAUUSD' && window._isMt5LiveFeed) ? 3 : 2;
+      document.getElementById('livePrice').textContent = '$' + bid.toFixed(liveDec);
+      document.getElementById('liveAsk').textContent = '$' + ask.toFixed(liveDec);
       const spreadPoints = (spread * uInfo.mult).toFixed(0);
       document.getElementById('liveSpread').textContent = spreadPoints + ' ' + uInfo.unit + ' (' + spread.toFixed(1) + ')';
       const spBadge = document.getElementById('spreadGuardBadge');
@@ -2553,9 +2555,28 @@ TELEGRAM_MIN_SCORE=90</pre>
       lastKnownBid = bid;
 
       if (lastCandleBar && candleSeries) {
-        lastCandleBar.close = bid;
-        if (bid > lastCandleBar.high) lastCandleBar.high = bid;
-        if (bid < lastCandleBar.low) lastCandleBar.low = bid;
+        const tfStepMap = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400 };
+        const stepSec = tfStepMap[currentTf] || 900;
+        const nowSec = Math.floor((quote.timestamp ? quote.timestamp / 1000 : Date.now() / 1000));
+        const bucketTime = Math.floor(nowSec / stepSec) * stepSec;
+        if (bucketTime > lastCandleBar.time && bucketTime - lastCandleBar.time <= stepSec * 4) {
+          lastCandleBar = { time: bucketTime, open: bid, high: bid, low: bid, close: bid };
+          if (currentAnalysis && Array.isArray(currentAnalysis.series)) {
+            currentAnalysis.series.push({ ...lastCandleBar, volume: 1 });
+          }
+        } else {
+          lastCandleBar.close = bid;
+          if (bid > lastCandleBar.high) lastCandleBar.high = bid;
+          if (bid < lastCandleBar.low) lastCandleBar.low = bid;
+          if (currentAnalysis && Array.isArray(currentAnalysis.series) && currentAnalysis.series.length > 0) {
+            const tail = currentAnalysis.series[currentAnalysis.series.length - 1];
+            if (tail.time === lastCandleBar.time) {
+              tail.close = lastCandleBar.close;
+              tail.high = lastCandleBar.high;
+              tail.low = lastCandleBar.low;
+            }
+          }
+        }
         try { candleSeries.update(lastCandleBar); } catch {}
         if (chartStyle === 'clean-white') {
           updateCleanLivePriceLine(bid);
@@ -3450,8 +3471,10 @@ TELEGRAM_MIN_SCORE=90</pre>
             }
 
             // --- LAYER 7: Crisp Top-Left TradingView Institutional SMC Header Strip ---
+            const isMt5Live = Boolean(window._isMt5LiveFeed || (currentAnalysis && String(currentAnalysis.dataSource || '').includes('MT5 LIVE')));
             const legendParts = [
               { label: currentSymbol + ' · ' + String(currentTf || '15m').toUpperCase(), color: '#0f172a', bold: true },
+              { label: isMt5Live ? '● MT5 LIVE' : '● SPOT', color: isMt5Live ? '#059669' : '#64748b', bold: true },
               { label: 'FVG (' + activeCounts.fvg + ')', color: '#0f766e', dot: 'rgba(62,198,170,0.85)' },
               { label: 'iFVG (' + activeCounts.ifvg + ')', color: '#312e81', dot: 'rgba(99,102,241,0.85)' },
               { label: 'OB (' + activeCounts.ob + ')', color: '#881337', dot: 'rgba(214,114,130,0.85)' },
