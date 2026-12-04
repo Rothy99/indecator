@@ -2949,145 +2949,340 @@ TELEGRAM_MIN_SCORE=90</pre>
               ctx.stroke();
             }
 
+            const usedLabels = [];
+            function canPlaceLabel(lx, ly, lw, lh) {
+              for (let k = 0; k < usedLabels.length; k++) {
+                const u = usedLabels[k];
+                if (lx < u.x + u.w + 4 && lx + lw + 4 > u.x && ly < u.y + u.h + 3 && ly + lh + 3 > u.y) {
+                  return false;
+                }
+              }
+              return true;
+            }
+            function drawCleanTag(text, x, y, color, align, italic, bold, bgColor) {
+              const fontStr = (italic ? 'italic ' : '') + (bold ? '700 ' : '600 ') + '9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+              ctx.font = fontStr;
+              const tw = ctx.measureText(text).width;
+              const th = 12;
+              const lx = align === 'right' ? (x - tw) : (align === 'center' ? (x - tw / 2) : x);
+              const ly = y - th + 2;
+              if (lx < 4 || lx + tw > plotWidth - 4 || ly < 22 || ly + th > plotHeight - 6) return false;
+              if (!canPlaceLabel(lx, ly, tw, th)) return false;
+              if (bgColor) {
+                ctx.fillStyle = bgColor;
+                drawRoundRect(lx - 3, ly - 1, tw + 6, th + 2, 3);
+                ctx.fill();
+              }
+              ctx.fillStyle = color;
+              ctx.textAlign = align || 'left';
+              ctx.fillText(text, x, y);
+              usedLabels.push({ x: lx - 3, y: ly - 1, w: tw + 6, h: th + 2 });
+              return true;
+            }
+
             // Determine overall direction from active setup or recent impulse
             const setup = selectedRRSetup || (currentAnalysis && currentAnalysis.tradeSetup);
             const et = setup ? setup.entryTiming : null;
             const lc = et ? et.lifecycle : null;
             const rawDir = setup ? String(setup.direction || setup.type || (lc && lc.direction) || 'BUY').toUpperCase() : (lastV.close >= vis[0].open ? 'BUY' : 'SELL');
             const isLong = rawDir === 'LONG' || rawDir === 'BUY';
+            const sm = currentAnalysis && currentAnalysis.smartMoney;
+            const fMode = smartMoneyOverlayFilter || 'ALL';
+            const allowOb = showObZones && (fMode === 'ALL' || fMode === 'OB');
+            const allowFvg = showFvgZones && (fMode === 'ALL' || fMode === 'FVG');
+            const allowStruct = fMode === 'ALL' || fMode === 'SIGNALS';
 
-            // --- LAYER 1: Clean Flat Translucent Demand / Supply / OB / POI Rectangles ---
-            if (showObZones || showFvgZones) {
-              // 1A. Bottom Demand Zone (Soft Mint-Teal) anchored at major swing low
+            const activeCounts = { fvg: 0, ifvg: 0, ob: 0, bos: 0, mss: 0, sweep: 0, cisd: 0 };
+
+            // --- LAYER 1A: Demand & Order Block (OB) Zones ---
+            if (allowOb) {
+              // Bottom Major Demand Zone (Soft Mint-Teal)
               const demandLow = minBar.low;
-              const demandHigh = demandLow + priceSpan * 0.065;
+              const demandHigh = demandLow + priceSpan * 0.062;
               const yDemTop = resolveY(demandHigh);
               const yDemBot = resolveY(demandLow);
               if (yDemTop !== null && yDemBot !== null) {
                 const startX = Math.max(0, Math.min(minBar.x - barStep * 6, vis[0].x));
                 const endX = Math.min(plotWidth - 10, Math.max(minBar.x + barStep * 28, lastV.x - barStep * 6));
+                const zTopY = Math.min(yDemTop, yDemBot);
+                const zH = Math.max(14, Math.abs(yDemBot - yDemTop));
                 if (endX > startX + 24) {
-                  ctx.fillStyle = 'rgba(110, 212, 192, 0.24)';
-                  ctx.fillRect(startX, Math.min(yDemTop, yDemBot), endX - startX, Math.max(12, Math.abs(yDemBot - yDemTop)));
+                  ctx.fillStyle = 'rgba(104, 210, 186, 0.22)';
+                  ctx.fillRect(startX, zTopY, endX - startX, zH);
+                  drawCleanTag('Demand OB', startX + 8, zTopY + zH / 2 + 3, '#065f46', 'left', false, true);
+                  activeCounts.ob++;
                 }
               }
 
-              // 1B. Clean Institutional Supply / OB / FVG Rectangles (no thin 2px noise slivers)
-              let drawnRoseCount = 0;
-              const sm = currentAnalysis && currentAnalysis.smartMoney;
-              if (sm) {
-                const rawZones = [
-                  ...(showObZones && Array.isArray(sm.orderBlocks) ? sm.orderBlocks : []),
-                  ...(showFvgZones && Array.isArray(sm.fvgs) ? sm.fvgs : []),
-                ].slice(-8);
+              // Real Order Blocks from smartMoney.orderBlocks (visible, prioritized unmitigated)
+              const obs = (sm && Array.isArray(sm.orderBlocks) ? sm.orderBlocks : [])
+                .map((o) => ({ ...o, x: resolveX(o.time) }))
+                .filter((o) => o.x !== null && o.x >= 4 && o.x <= lastV.x + 10)
+                .sort((a, b) => (a.isMitigated === b.isMitigated ? b.time - a.time : (a.isMitigated ? 1 : -1)));
 
-                for (let i = 0; i < rawZones.length; i++) {
-                  const z = rawZones[i];
-                  const zx = resolveX(z.time);
-                  const zTop = Math.max(z.high || z.top || 0, z.low || z.bottom || 0);
-                  const zBot = Math.min(z.high || z.top || 0, z.low || z.bottom || 0);
-                  if (zx !== null && zTop > 0 && zBot > 0) {
-                    const zy1 = resolveY(zTop);
-                    const zy2 = resolveY(zBot);
-                    if (zy1 !== null && zy2 !== null) {
-                      const rawH = Math.abs(zy2 - zy1);
-                      if (rawH < 8) continue; // skip tiny noisy micro-slivers
-                      const isBullZ = String(z.direction || '').toUpperCase().includes('BULL');
-                      const zEnd = Math.min(plotWidth - 12, Math.max(zx + barStep * 18, lastV.x));
-                      ctx.fillStyle = isBullZ ? 'rgba(110, 212, 192, 0.22)' : 'rgba(214, 118, 132, 0.25)';
-                      ctx.fillRect(zx, Math.min(zy1, zy2), Math.max(24, zEnd - zx), Math.max(16, rawH));
-                      if (!isBullZ) drawnRoseCount++;
-                    }
-                  }
-                }
+              const placedObYs = [];
+              for (let i = 0; i < obs.length && activeCounts.ob < 4; i++) {
+                const o = obs[i];
+                const topP = Math.max(o.high || 0, o.low || 0);
+                const botP = Math.min(o.high || 0, o.low || 0);
+                const y1 = resolveY(topP);
+                const y2 = resolveY(botP);
+                if (y1 === null || y2 === null) continue;
+                const yMid = (y1 + y2) / 2;
+                if (placedObYs.some((py) => Math.abs(py - yMid) < 22)) continue;
+                const isBullOb = String(o.direction || '').toUpperCase().includes('BULL');
+                const zY = Math.min(y1, y2);
+                const zH = Math.max(15, Math.abs(y2 - y1));
+                const zEnd = Math.min(lastV.x - 2, Math.max(o.x + barStep * 18, lastV.x - 2));
+                ctx.fillStyle = isBullOb ? 'rgba(96, 206, 182, 0.22)' : 'rgba(214, 114, 130, 0.24)';
+                ctx.fillRect(o.x, zY, Math.max(28, zEnd - o.x), zH);
+                const obLabel = isBullOb ? 'Bull OB' : 'Bear OB';
+                drawCleanTag(obLabel, o.x + 6, zY + zH / 2 + 3, isBullOb ? '#065f46' : '#881337', 'left', false, true);
+                placedObYs.push(yMid);
+                activeCounts.ob++;
               }
 
-              // Ensure clean mid-chart structural OB/Supply blocks (layered soft rose, like screenshot)
-              if (drawnRoseCount < 2 && swingHighs.length >= 1) {
-                const midCandidates = swingHighs.filter((h) => h.x > plotWidth * 0.22 && h.x < lastV.x - barStep * 4);
-                const anchorSh = midCandidates.length > 0 ? midCandidates[midCandidates.length - 1] : swingHighs[swingHighs.length - 1];
-                if (anchorSh) {
-                  const z1Top = anchorSh.high - priceSpan * 0.03;
-                  const z1Bot = z1Top - priceSpan * 0.11;
-                  const y1 = resolveY(z1Top);
-                  const y2 = resolveY(z1Bot);
+              // Fallback Supply OB block on upper mid-chart if no Bearish OB was in visible slice
+              if (activeCounts.ob < 2 && swingHighs.length >= 1) {
+                const midSh = swingHighs.find((h) => h.x > plotWidth * 0.20 && h.x < lastV.x - barStep * 4) || swingHighs[swingHighs.length - 1];
+                if (midSh) {
+                  const y1 = resolveY(midSh.high - priceSpan * 0.02);
+                  const y2 = resolveY(midSh.high - priceSpan * 0.11);
                   if (y1 !== null && y2 !== null) {
-                    const rx1 = anchorSh.x;
-                    const rx2 = Math.min(lastV.x - barStep * 1, anchorSh.x + barStep * 26);
-                    if (rx2 > rx1 + 22) {
-                      ctx.fillStyle = 'rgba(216, 122, 136, 0.24)';
-                      ctx.fillRect(rx1, Math.min(y1, y2), rx2 - rx1, Math.max(20, Math.abs(y2 - y1)));
-                    }
-                  }
-                  // Secondary layered consolidation/breaker block just before latest impulse
-                  const cStartIdx = Math.max(0, vis.length - 18);
-                  const cSlice = vis.slice(cStartIdx, Math.max(cStartIdx + 4, vis.length - 2));
-                  if (cSlice.length >= 3) {
-                    const cMax = Math.max(...cSlice.map((b) => b.high));
-                    const cMin = Math.min(...cSlice.map((b) => b.low));
-                    const cy1 = resolveY(cMax);
-                    const cy2 = resolveY(cMin);
-                    if (cy1 !== null && cy2 !== null) {
-                      const cx1 = cSlice[0].x;
-                      const cx2 = Math.min(lastV.x, cSlice[cSlice.length - 1].x + barStep * 2);
-                      if (cx2 > cx1 + 18) {
-                        ctx.fillStyle = 'rgba(206, 108, 122, 0.22)';
-                        ctx.fillRect(cx1, Math.min(cy1, cy2), cx2 - cx1, Math.max(22, Math.abs(cy2 - cy1)));
-                      }
+                    const rx2 = Math.min(lastV.x - barStep, midSh.x + barStep * 24);
+                    const zY = Math.min(y1, y2);
+                    const zH = Math.max(18, Math.abs(y2 - y1));
+                    if (rx2 > midSh.x + 24) {
+                      ctx.fillStyle = 'rgba(214, 118, 132, 0.23)';
+                      ctx.fillRect(midSh.x, zY, rx2 - midSh.x, zH);
+                      drawCleanTag('Bear OB', midSh.x + 6, zY + zH / 2 + 3, '#881337', 'left', false, true);
+                      activeCounts.ob++;
                     }
                   }
                 }
               }
             }
 
-            // --- LAYER 2: Crisp BOS Structural Bracket(s) ---
-            // Find the cleanest structural break with generous horizontal span
+            // --- LAYER 1B: Real Fair Value Gaps (FVG) + Inversion FVGs (iFVG) ---
+            if (allowFvg) {
+              const placedGapYs = [];
+
+              // 1) Fair Value Gaps (+FVG / -FVG) from backend smartMoney.fvgs (+ direct 3-candle scan fallback)
+              let fvgList = (sm && Array.isArray(sm.fvgs) ? sm.fvgs : [])
+                .map((f) => ({ ...f, x: resolveX(f.time) }))
+                .filter((f) => f.x !== null && f.x >= 4 && f.x <= lastV.x + 10)
+                .sort((a, b) => (a.isMitigated === b.isMitigated ? b.time - a.time : (a.isMitigated ? 1 : -1)));
+
+              // Direct 3-candle FVG detector fallback on visible bars if none returned
+              if (fvgList.length === 0) {
+                for (let i = vis.length - 2; i >= 1; i--) {
+                  if (vis[i - 1].high < vis[i + 1].low) {
+                    fvgList.push({ time: vis[i].time, x: vis[i].x, direction: 'BULLISH', high: vis[i + 1].low, low: vis[i - 1].high, cePrice: (vis[i + 1].low + vis[i - 1].high) / 2, isMitigated: false });
+                  } else if (vis[i - 1].low > vis[i + 1].high) {
+                    fvgList.push({ time: vis[i].time, x: vis[i].x, direction: 'BEARISH', high: vis[i - 1].low, low: vis[i + 1].high, cePrice: (vis[i - 1].low + vis[i + 1].high) / 2, isMitigated: false });
+                  }
+                }
+              }
+
+              for (let i = 0; i < fvgList.length && activeCounts.fvg < 3; i++) {
+                const f = fvgList[i];
+                const topP = Math.max(f.high || 0, f.low || 0);
+                const botP = Math.min(f.high || 0, f.low || 0);
+                const y1 = resolveY(topP);
+                const y2 = resolveY(botP);
+                if (y1 === null || y2 === null) continue;
+                const rawH = Math.abs(y2 - y1);
+                if (rawH < 6) continue;
+                const yMid = (y1 + y2) / 2;
+                if (placedGapYs.some((py) => Math.abs(py - yMid) < 20)) continue;
+
+                const isBullFvg = String(f.direction || '').toUpperCase().includes('BULL');
+                const zY = Math.min(y1, y2);
+                const zH = Math.max(13, rawH);
+                const zEnd = lastV.x - 2;
+                const zStart = Math.min(f.x, zEnd - 44);
+                const zW = Math.max(44, zEnd - zStart);
+
+                // Clean translucent FVG block + subtle 50% CE midline
+                ctx.fillStyle = isBullFvg ? 'rgba(62, 198, 170, 0.20)' : 'rgba(220, 110, 128, 0.21)';
+                ctx.fillRect(zStart, zY, zW, zH);
+
+                const yCe = Math.round(zY + zH / 2) + 0.5;
+                ctx.strokeStyle = isBullFvg ? 'rgba(13, 148, 136, 0.42)' : 'rgba(190, 18, 60, 0.38)';
+                ctx.lineWidth = 0.8;
+                ctx.setLineDash([2, 3]);
+                ctx.beginPath();
+                ctx.moveTo(zStart, yCe);
+                ctx.lineTo(zStart + zW, yCe);
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                const tag = (isBullFvg ? '+FVG' : '-FVG') + (f.isMitigated ? '' : ' •');
+                drawCleanTag(tag, zStart + zW - 5, zY + zH / 2 + 3, isBullFvg ? '#0f766e' : '#9f1239', 'right', false, true, 'rgba(255,255,255,0.72)');
+                placedGapYs.push(yMid);
+                activeCounts.fvg++;
+              }
+
+              // 2) Inversion Fair Value Gaps (+iFVG / -iFVG) — Distinct Institutional Indigo Tint + Dashed Edges
+              const ifvgList = (sm && Array.isArray(sm.ifvgs) ? sm.ifvgs : [])
+                .map((f) => ({ ...f, x: resolveX(f.time) }))
+                .filter((f) => f.x !== null && f.x >= 4 && f.x <= lastV.x + 10)
+                .sort((a, b) => (a.isMitigated === b.isMitigated ? b.time - a.time : (a.isMitigated ? 1 : -1)));
+
+              for (let i = 0; i < ifvgList.length && activeCounts.ifvg < 2; i++) {
+                const f = ifvgList[i];
+                const topP = Math.max(f.high || 0, f.low || 0);
+                const botP = Math.min(f.high || 0, f.low || 0);
+                const y1 = resolveY(topP);
+                const y2 = resolveY(botP);
+                if (y1 === null || y2 === null) continue;
+                const rawH = Math.abs(y2 - y1);
+                const yMid = (y1 + y2) / 2;
+                if (placedGapYs.some((py) => Math.abs(py - yMid) < 18)) continue;
+
+                const isBullIfvg = String(f.direction || '').toUpperCase().includes('BULL');
+                const zY = Math.min(y1, y2);
+                const zH = Math.max(13, rawH);
+                const zEnd = lastV.x - 2;
+                const zStart = Math.min(f.x, zEnd - 48);
+                const zW = Math.max(48, zEnd - zStart);
+
+                // Clean translucent indigo/royal tint for iFVG with subtle dashed horizontal boundaries
+                ctx.fillStyle = isBullIfvg ? 'rgba(59, 130, 246, 0.16)' : 'rgba(99, 102, 241, 0.18)';
+                ctx.fillRect(zStart, zY, zW, zH);
+
+                ctx.strokeStyle = isBullIfvg ? 'rgba(29, 78, 216, 0.50)' : 'rgba(79, 70, 229, 0.55)';
+                ctx.lineWidth = 0.85;
+                ctx.setLineDash([3, 2]);
+                ctx.beginPath();
+                ctx.moveTo(zStart, Math.round(zY) + 0.5);
+                ctx.lineTo(zStart + zW, Math.round(zY) + 0.5);
+                ctx.moveTo(zStart, Math.round(zY + zH) + 0.5);
+                ctx.lineTo(zStart + zW, Math.round(zY + zH) + 0.5);
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                const ifvgTag = isBullIfvg ? '+iFVG' : '-iFVG';
+                drawCleanTag(ifvgTag, zStart + zW - 5, zY + zH / 2 + 3, '#312e81', 'right', false, true, 'rgba(255,255,255,0.78)');
+                placedGapYs.push(yMid);
+                activeCounts.ifvg++;
+              }
+            }
+
+            // --- LAYER 2: Crisp BOS & MSS Structural Brackets ---
             let bestBos = null;
-            function findBos(dir) {
-              const list = dir === 'BULL' ? swingHighs : swingLows;
-              let best = null;
-              for (let i = list.length - 1; i >= 0; i--) {
-                const sw = list[i];
-                if (sw.vIdx > vis.length - 6) continue;
-                for (let j = sw.vIdx + 4; j < vis.length; j++) {
-                  const broke = dir === 'BULL' ? (vis[j].close > sw.high) : (vis[j].close < sw.low);
-                  if (broke) {
-                    const span = vis[j].x - sw.x;
-                    if (span >= 36 && (!best || span > (best.x2 - best.x1))) {
-                      best = { x1: sw.x, x2: vis[j].x, price: dir === 'BULL' ? sw.high : sw.low, dir, swingBar: sw, breakBar: vis[j] };
+            if (allowStruct) {
+              function findBos(dir) {
+                const list = dir === 'BULL' ? swingHighs : swingLows;
+                let best = null;
+                for (let i = list.length - 1; i >= 0; i--) {
+                  const sw = list[i];
+                  if (sw.vIdx > vis.length - 5) continue;
+                  for (let j = sw.vIdx + 4; j < vis.length; j++) {
+                    const broke = dir === 'BULL' ? (vis[j].close > sw.high) : (vis[j].close < sw.low);
+                    if (broke) {
+                      const span = vis[j].x - sw.x;
+                      if (span >= 36 && (!best || span > (best.x2 - best.x1))) {
+                        best = { x1: sw.x, x2: vis[j].x, price: dir === 'BULL' ? sw.high : sw.low, dir, swingBar: sw, breakBar: vis[j] };
+                      }
+                      break;
                     }
+                  }
+                }
+                return best;
+              }
+              bestBos = findBos(isLong ? 'BULL' : 'BEAR') || findBos(isLong ? 'BEAR' : 'BULL');
+
+              if (bestBos) {
+                const yBos = resolveY(bestBos.price);
+                if (yBos !== null && yBos > 18 && yBos < plotHeight - 16) {
+                  const tickDir = bestBos.dir === 'BULL' ? 1 : -1;
+                  const x1p = Math.round(bestBos.x1) + 0.5;
+                  const x2p = Math.round(bestBos.x2) + 0.5;
+                  const yLine = Math.round(yBos - tickDir * 5) + 0.5;
+                  ctx.strokeStyle = 'rgba(30, 41, 59, 0.85)';
+                  ctx.lineWidth = 1;
+                  ctx.beginPath();
+                  ctx.moveTo(x1p, yLine + tickDir * 7);
+                  ctx.lineTo(x1p, yLine);
+                  ctx.lineTo(x2p, yLine);
+                  ctx.lineTo(x2p, yLine + tickDir * 7);
+                  ctx.stroke();
+
+                  drawCleanTag('Bos', (x1p + x2p) / 2, bestBos.dir === 'BULL' ? yLine + 12 : yLine - 4, '#1e293b', 'center', true, false);
+                  activeCounts.bos++;
+                }
+              }
+
+              // Real Market Structure Shift (MSS / CHoCH) from smartMoney.mssList
+              const mssArr = (sm && Array.isArray(sm.mssList) ? sm.mssList : [])
+                .map((m) => ({ ...m, x: resolveX(m.time) }))
+                .filter((m) => m.x !== null && m.x >= 35 && m.x <= lastV.x + 4)
+                .slice(-2);
+
+              for (let i = mssArr.length - 1; i >= 0 && activeCounts.mss < 1; i--) {
+                const m = mssArr[i];
+                const yMss = resolveY(m.cePrice || m.price);
+                if (yMss === null || yMss < 20 || yMss > plotHeight - 18) continue;
+                const isBullMss = String(m.direction || '').toUpperCase().includes('BULL');
+                const mx1 = Math.max(12, m.x - barStep * 14);
+                const mx2 = m.x + barStep * 2;
+                const yM = Math.round(yMss) + 0.5;
+
+                ctx.strokeStyle = '#1d3b8b';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([4, 3]);
+                ctx.beginPath();
+                ctx.moveTo(mx1, yM);
+                ctx.lineTo(mx2, yM);
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                drawCleanTag(isBullMss ? 'MSS ↑' : 'MSS ↓', (mx1 + mx2) / 2, isBullMss ? yM - 4 : yM + 11, '#1d3b8b', 'center', false, true, 'rgba(255,255,255,0.75)');
+                activeCounts.mss++;
+              }
+
+              // Change in State of Delivery (CISD) from smartMoney.cisdList (or crisp engulfing shift near last swing)
+              const cisdArr = (sm && Array.isArray(sm.cisdList) ? sm.cisdList : [])
+                .map((c) => ({ ...c, x: resolveX(c.time) }))
+                .filter((c) => c.x !== null && c.x >= 30 && c.x <= lastV.x + 4);
+              let cisdItem = cisdArr.length > 0 ? cisdArr[cisdArr.length - 1] : null;
+              if (!cisdItem && vis.length > 10) {
+                for (let i = vis.length - 2; i >= Math.max(4, vis.length - 18); i--) {
+                  const cur = vis[i];
+                  const prev = vis[i - 1];
+                  if (isLong && cur.close > prev.open && prev.close < prev.open && (cur.close - cur.open) > (prev.open - prev.close) * 1.15) {
+                    cisdItem = { x: cur.x, price: prev.open, direction: 'BULLISH' };
+                    break;
+                  }
+                  if (!isLong && cur.close < prev.open && prev.close > prev.open && (cur.open - cur.close) > (prev.close - prev.open) * 1.15) {
+                    cisdItem = { x: cur.x, price: prev.open, direction: 'BEARISH' };
                     break;
                   }
                 }
               }
-              return best;
-            }
-            bestBos = findBos(isLong ? 'BULL' : 'BEAR') || findBos(isLong ? 'BEAR' : 'BULL');
-
-            if (bestBos) {
-              const yBos = resolveY(bestBos.price);
-              if (yBos !== null && yBos > 14 && yBos < plotHeight - 14) {
-                const tickDir = bestBos.dir === 'BULL' ? 1 : -1;
-                const x1p = Math.round(bestBos.x1) + 0.5;
-                const x2p = Math.round(bestBos.x2) + 0.5;
-                const yLine = Math.round(yBos - tickDir * 5) + 0.5;
-                ctx.strokeStyle = 'rgba(30, 41, 59, 0.85)';
-                ctx.lineWidth = 1;
-                ctx.beginPath();
-                ctx.moveTo(x1p, yLine + tickDir * 7);
-                ctx.lineTo(x1p, yLine);
-                ctx.lineTo(x2p, yLine);
-                ctx.lineTo(x2p, yLine + tickDir * 7);
-                ctx.stroke();
-
-                ctx.font = 'italic 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
-                ctx.fillStyle = '#1e293b';
-                ctx.textAlign = 'center';
-                ctx.fillText('Bos', (x1p + x2p) / 2, bestBos.dir === 'BULL' ? yLine + 12 : yLine - 4);
+              if (cisdItem) {
+                const yCisd = resolveY(cisdItem.price || cisdItem.cePrice);
+                if (yCisd !== null && yCisd > 22 && yCisd < plotHeight - 18) {
+                  const cy = Math.round(yCisd) + 0.5;
+                  const cx1 = Math.max(12, cisdItem.x - barStep * 7);
+                  const cx2 = Math.min(lastV.x + barStep * 3, cisdItem.x + barStep * 4);
+                  ctx.strokeStyle = 'rgba(49, 46, 129, 0.72)';
+                  ctx.lineWidth = 1;
+                  ctx.setLineDash([2, 2]);
+                  ctx.beginPath();
+                  ctx.moveTo(cx1, cy);
+                  ctx.lineTo(cx2, cy);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                  if (drawCleanTag('CISD', cx1, cy - 4, '#312e81', 'left', false, true, 'rgba(255,255,255,0.75)')) {
+                    activeCounts.cisd++;
+                  }
+                }
               }
             }
 
-            // --- LAYER 3: Clean Hollow Swing / Liquidity Sweep Circles (○) ---
+            // --- LAYER 3: Clean Hollow Swing / Liquidity Sweep Circles (○ + Sweep Tag) ---
             const circlePoints = [];
             const sortedLows = [...swingLows].sort((a, b) => a.low - b.low);
             for (let i = 0; i < sortedLows.length && circlePoints.length < 2; i++) {
@@ -3104,56 +3299,56 @@ TELEGRAM_MIN_SCORE=90</pre>
               }
             }
 
-            ctx.strokeStyle = 'rgba(30, 41, 59, 0.72)';
-            ctx.lineWidth = 1.05;
-            for (let i = 0; i < circlePoints.length; i++) {
-              const cp = circlePoints[i];
-              if (cp.y !== null && cp.x > 10 && cp.x < plotWidth - 10) {
-                ctx.beginPath();
-                ctx.arc(cp.x, cp.y, 9.5, 0, Math.PI * 2);
-                ctx.stroke();
-              }
-            }
-
-            // --- LAYER 4: Curved Callout Arrow + Minimal Editorial Annotations ---
-            const midSwingCand = swingHighs.find((h) => h.x > plotWidth * 0.18 && h.x < lastV.x - 36 && (!bestBos || Math.abs(h.x - bestBos.x1) > 20))
-              || (sortedHighs.length > 0 ? sortedHighs[0] : null);
-            if (midSwingCand && midSwingCand.yHigh !== null && midSwingCand.x > 30 && midSwingCand.x < lastV.x - 24) {
-              const axStart = midSwingCand.x + 38;
-              const ayStart = Math.max(22, midSwingCand.yHigh + 4);
-              const axEnd = midSwingCand.x + 16;
-              const ayEnd = Math.min(plotHeight - 24, midSwingCand.yHigh + 28);
+            if (allowStruct) {
               ctx.strokeStyle = 'rgba(30, 41, 59, 0.74)';
-              ctx.lineWidth = 0.95;
-              ctx.beginPath();
-              ctx.moveTo(axStart, ayStart);
-              ctx.quadraticCurveTo(axStart - 17, ayStart + 2, axEnd, ayEnd);
-              ctx.stroke();
-              drawOpenArrowHead(axStart - 14, ayStart + 6, axEnd, ayEnd, 4.5);
+              ctx.lineWidth = 1.05;
+              for (let i = 0; i < circlePoints.length; i++) {
+                const cp = circlePoints[i];
+                if (cp.y !== null && cp.x > 10 && cp.x < plotWidth - 10) {
+                  ctx.beginPath();
+                  ctx.arc(cp.x, cp.y, 9.5, 0, Math.PI * 2);
+                  ctx.stroke();
+                  if (i === 0) {
+                    const swLabel = cp.kind === 'LOW' ? 'SSL Sweep' : 'BSL Sweep';
+                    drawCleanTag(swLabel, cp.x, cp.kind === 'LOW' ? cp.y + 20 : cp.y - 13, '#475569', 'center', true, false);
+                  }
+                  activeCounts.sweep++;
+                }
+              }
 
-              ctx.font = 'italic 9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
-              ctx.fillStyle = '#334155';
-              ctx.textAlign = 'left';
-              ctx.fillText('Failed tp', axStart + 4, ayStart + 3);
-            }
+              // --- LAYER 4: Curved Callout Arrow + Minimal Editorial Annotations ---
+              const midSwingCand = swingHighs.find((h) => h.x > plotWidth * 0.18 && h.x < lastV.x - 36 && (!bestBos || Math.abs(h.x - bestBos.x1) > 20))
+                || (sortedHighs.length > 0 ? sortedHighs[0] : null);
+              if (midSwingCand && midSwingCand.yHigh !== null && midSwingCand.x > 30 && midSwingCand.x < lastV.x - 24) {
+                const axStart = midSwingCand.x + 38;
+                const ayStart = Math.max(24, midSwingCand.yHigh + 4);
+                const axEnd = midSwingCand.x + 16;
+                const ayEnd = Math.min(plotHeight - 24, midSwingCand.yHigh + 28);
+                ctx.strokeStyle = 'rgba(30, 41, 59, 0.74)';
+                ctx.lineWidth = 0.95;
+                ctx.beginPath();
+                ctx.moveTo(axStart, ayStart);
+                ctx.quadraticCurveTo(axStart - 17, ayStart + 2, axEnd, ayEnd);
+                ctx.stroke();
+                drawOpenArrowHead(axStart - 14, ayStart + 6, axEnd, ayEnd, 4.5);
+                drawCleanTag('Failed tp', axStart + 4, ayStart + 3, '#334155', 'left', true, false);
+              }
 
-            // If active lifecycle hit SL or TP recently, add clean leader callout like screenshot
-            if (lc && (lc.hitSl || lc.hitTp1 || lc.hitTp2)) {
-              const calloutText = lc.hitSl ? 'SL 🎯 HIT' : (lc.hitTp2 ? 'TP2 🎯 HIT' : 'TP1 🎯 HIT');
-              const targetX = lastV.x - barStep * 2;
-              const targetY = isLong ? (lastV.yHigh || 40) : (lastV.yLow || plotHeight - 40);
-              const labelX = Math.max(80, targetX - 90);
-              const labelY = Math.max(24, targetY - 24);
-              ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
-              ctx.lineWidth = 0.95;
-              ctx.beginPath();
-              ctx.moveTo(labelX + 26, labelY + 2);
-              ctx.lineTo(targetX - 4, targetY - 2);
-              ctx.stroke();
-              ctx.font = 'bold 9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
-              ctx.fillStyle = '#1e3a8a';
-              ctx.textAlign = 'right';
-              ctx.fillText(calloutText, labelX + 22, labelY + 4);
+              // If active lifecycle hit SL or TP recently, add clean leader callout like screenshot
+              if (lc && (lc.hitSl || lc.hitTp1 || lc.hitTp2)) {
+                const calloutText = lc.hitSl ? 'SL 🎯 HIT' : (lc.hitTp2 ? 'TP2 🎯 HIT' : 'TP1 🎯 HIT');
+                const targetX = lastV.x - barStep * 2;
+                const targetY = isLong ? (lastV.yHigh || 40) : (lastV.yLow || plotHeight - 40);
+                const labelX = Math.max(80, targetX - 90);
+                const labelY = Math.max(28, targetY - 24);
+                ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
+                ctx.lineWidth = 0.95;
+                ctx.beginPath();
+                ctx.moveTo(labelX + 26, labelY + 2);
+                ctx.lineTo(targetX - 4, targetY - 2);
+                ctx.stroke();
+                drawCleanTag(calloutText, labelX + 22, labelY + 4, '#1e3a8a', 'right', false, true);
+              }
             }
 
             // --- LAYER 5 & 6: Grey POI Zone + Flat Two-Tone R:R Boxes + Projected Path Arrow ---
@@ -3194,6 +3389,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                   const grayX2 = Math.min(plotWidth - 4, xMainEnd + 14);
                   ctx.fillStyle = 'rgba(156, 163, 175, 0.24)';
                   ctx.fillRect(grayX1, yPoi - poiHalfH * 0.75, grayX2 - grayX1, poiHalfH * 1.45);
+                  drawCleanTag('POI', grayX2 - 5, yPoi + 3, '#475569', 'right', true, true);
 
                   // 5B. Counter-Move Pullback R:R Box
                   const pullStopY = isLong
@@ -3215,6 +3411,10 @@ TELEGRAM_MIN_SCORE=90</pre>
 
                   ctx.fillStyle = 'rgba(208, 120, 134, 0.24)';
                   ctx.fillRect(xMainStart, Math.min(yPoi, clampedMainSl), Math.max(34, xMainEnd - xMainStart), Math.max(10, Math.abs(clampedMainSl - yPoi)));
+
+                  // Clean subtle TP / SL micro-tags on the R:R box edge
+                  drawCleanTag('TP', xMainEnd - 4, isLong ? clampedMainTp + 12 : clampedMainTp - 4, '#0f766e', 'right', false, true);
+                  drawCleanTag('SL', xMainEnd - 4, isLong ? clampedMainSl - 4 : clampedMainSl + 11, '#9f1239', 'right', false, true);
 
                   // 5D. Projected Price Path Zig-Zag Vector Arrow
                   const p0x = xNow + 4;
@@ -3247,6 +3447,33 @@ TELEGRAM_MIN_SCORE=90</pre>
                   drawOpenArrowHead(p4x, p4y, p5x, p5y, 7);
                 }
               }
+            }
+
+            // --- LAYER 7: Crisp Top-Left TradingView Institutional SMC Header Strip ---
+            const legendParts = [
+              { label: currentSymbol + ' · ' + String(currentTf || '15m').toUpperCase(), color: '#0f172a', bold: true },
+              { label: 'FVG (' + activeCounts.fvg + ')', color: '#0f766e', dot: 'rgba(62,198,170,0.85)' },
+              { label: 'iFVG (' + activeCounts.ifvg + ')', color: '#312e81', dot: 'rgba(99,102,241,0.85)' },
+              { label: 'OB (' + activeCounts.ob + ')', color: '#881337', dot: 'rgba(214,114,130,0.85)' },
+              { label: 'BOS', color: '#1e293b' },
+              { label: 'MSS', color: '#1d3b8b' },
+              { label: 'Sweep', color: '#475569' },
+              ...(activeCounts.cisd > 0 ? [{ label: 'CISD', color: '#312e81' }] : []),
+            ];
+            let lxCursor = 10;
+            const lyTop = 16;
+            ctx.textAlign = 'left';
+            for (let i = 0; i < legendParts.length; i++) {
+              const part = legendParts[i];
+              if (part.dot) {
+                ctx.fillStyle = part.dot;
+                ctx.fillRect(lxCursor, lyTop - 7, 7, 7);
+                lxCursor += 10;
+              }
+              ctx.font = (part.bold ? '700 ' : '600 ') + '10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+              ctx.fillStyle = part.color;
+              ctx.fillText(part.label, lxCursor, lyTop);
+              lxCursor += ctx.measureText(part.label).width + 11;
             }
           }
         }
