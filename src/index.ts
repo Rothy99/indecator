@@ -358,9 +358,9 @@ const handleMtf = async (c: any) => {
   const bullCount = Object.values(tfMap).filter((x: any) => x.score > 0 && x.gatesPassed >= 4).length;
   const bearCount = Object.values(tfMap).filter((x: any) => x.score < 0 && x.gatesPassed >= 4).length;
 
-  let alignmentSummary = `H4 + H1 + M15 Structure: ${weightedScore >= 0 ? 'Bullish Bias' : 'Bearish Bias'}`;
-  if (bullCount >= 5) alignmentSummary = `Strong Bullish Alignment (${bullCount}/6 TFs Above 50/200 EMA)`;
-  else if (bearCount >= 5) alignmentSummary = `Strong Bearish Alignment (${bearCount}/6 TFs Below 50/200 EMA)`;
+  let alignmentSummary = `D1 + H4 + H1 + M15 Structure: ${weightedScore >= 0 ? 'Bullish Bias' : 'Bearish Bias'}`;
+  if (bullCount >= 5) alignmentSummary = `Strong Bullish Alignment (${bullCount}/${results.length} TFs Above 50/200 EMA)`;
+  else if (bearCount >= 5) alignmentSummary = `Strong Bearish Alignment (${bearCount}/${results.length} TFs Below 50/200 EMA)`;
 
   const refSession = results.find((r) => r.tf === '15m')?.analysis.session ?? results[0].analysis.session;
 

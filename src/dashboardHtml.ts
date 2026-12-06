@@ -257,7 +257,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </span>
             </div>
             <p class="text-[10px] text-slate-400 hidden xs:block">
-              Auto-scans Gold &amp; Crypto across 6 Timeframes • One-click switch &amp; trade
+              Auto-scans Gold &amp; Crypto across 7 Timeframes (1M → 1D) • One-click switch &amp; trade
             </p>
           </div>
         </div>
@@ -274,6 +274,18 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <button id="radarMktAll" onclick="setRadarMarketFilter('ALL')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition">
               All
             </button>
+          </div>
+
+          <!-- Timeframe Filter Pills (1M up to 1D) -->
+          <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[10px] mono overflow-x-auto scrollbar-none max-w-full">
+            <button id="radarTfALL" onclick="setRadarTfFilter('ALL')" class="px-1.5 py-1 rounded font-black bg-amber-400 text-slate-950 transition shrink-0">All TF</button>
+            <button id="radarTf1m" onclick="setRadarTfFilter('1m')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">1M</button>
+            <button id="radarTf5m" onclick="setRadarTfFilter('5m')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">5M</button>
+            <button id="radarTf15m" onclick="setRadarTfFilter('15m')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">15M</button>
+            <button id="radarTf30m" onclick="setRadarTfFilter('30m')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">30M</button>
+            <button id="radarTf1h" onclick="setRadarTfFilter('1h')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">1H</button>
+            <button id="radarTf4h" onclick="setRadarTfFilter('4h')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">4H</button>
+            <button id="radarTf1d" onclick="setRadarTfFilter('1d')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">1D</button>
           </div>
 
           <!-- Filter Tabs -->
@@ -390,13 +402,26 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <div id="chartPanelWrapper" class="panel rounded-xl p-2 sm:p-3.5 flex flex-col gap-2 sm:gap-2.5 border border-slate-800/80 shadow-md">
           <!-- Top Row: Timeframe, EMA legends, Crosshair Inspection Pill & Controls -->
           <div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 border-b border-slate-800/80 pb-2">
-            <div class="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-3 text-xs overflow-x-auto scrollbar-none">
+            <div class="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2.5 text-xs overflow-x-auto scrollbar-none">
               <span class="font-extrabold text-white flex items-center gap-1.5 shrink-0">
                 <span id="chartTfLabel" class="px-1.5 sm:px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black mono text-[10px] sm:text-xs">15M</span>
-                <span class="text-[11px] sm:text-xs hidden xs:inline sm:inline">PRO CHART</span>
+                <span class="text-[11px] sm:text-xs hidden sm:inline">PRO CHART</span>
               </span>
 
-              <!-- Direct Chart Timeframe Switcher -->
+              <!-- Fullscreen Quick Market Switcher (Visible in Fullscreen Mode) -->
+              <div id="fsMarketBar" class="hidden inline-flex items-center gap-1 shrink-0">
+                <div class="inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-slate-700 text-[10px] mono">
+                  <button onclick="switchMarketCategory('XAU')" id="fs-mkt-XAU" class="px-2 py-0.5 rounded font-black bg-amber-400 text-slate-950 transition">◆ XAU</button>
+                  <button onclick="switchMarketCategory('CRYPTO')" id="fs-mkt-CRYPTO" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">₿ Crypto</button>
+                </div>
+                <div id="fsCryptoSubSelector" class="hidden inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-indigo-500/40 text-[10px] mono gap-0.5">
+                  <button onclick="switchSymbol('BTCUSD')" id="fs-sym-BTCUSD" class="px-1.5 py-0.5 rounded font-black bg-indigo-500 text-white transition">BTC</button>
+                  <button onclick="switchSymbol('ETHUSD')" id="fs-sym-ETHUSD" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">ETH</button>
+                  <button onclick="switchSymbol('SOLUSD')" id="fs-sym-SOLUSD" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">SOL</button>
+                </div>
+              </div>
+
+              <!-- Direct Chart Timeframe Switcher (1M up to 1D) -->
               <div class="inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-slate-800 text-[10px] mono shrink-0">
                 <button id="chart-tf-1m" onclick="switchTimeframe('1m')" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">1M</button>
                 <button id="chart-tf-5m" onclick="switchTimeframe('5m')" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">5M</button>
@@ -404,6 +429,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <button id="chart-tf-30m" onclick="switchTimeframe('30m')" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">30M</button>
                 <button id="chart-tf-1h" onclick="switchTimeframe('1h')" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">1H</button>
                 <button id="chart-tf-4h" onclick="switchTimeframe('4h')" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">4H</button>
+                <button id="chart-tf-1d" onclick="switchTimeframe('1d')" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">1D</button>
               </div>
 
               <!-- Candle Countdown Badge -->
@@ -428,6 +454,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
             <!-- Toolbar Controls: Single-Row Swipeable on Mobile, Wrapped on Desktop -->
             <div class="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none pb-0.5 sm:pb-0 sm:flex-wrap">
+              <!-- True Fullscreen Button (Desktop & Mobile) -->
+              <button onclick="toggleChartFocusMode()" id="btnChartFocus" class="px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-amber-400/20 border border-amber-400/50 text-amber-300 hover:bg-amber-400/30 transition flex items-center gap-1 shrink-0 whitespace-nowrap" title="Toggle Fullscreen Chart (Press ESC to exit)">
+                <span>⛶</span>
+                <span id="btnChartFocusLabel">Fullscreen</span>
+              </button>
+
               <!-- Smart Money Overlay Filter Pills -->
               <div class="inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-slate-800 text-[10px] mono shrink-0">
                 <button id="smFilterAll" onclick="setSmartMoneyOverlayFilter('ALL')" class="px-2 py-0.5 rounded font-black bg-amber-400 text-slate-950 transition whitespace-nowrap" title="Show all FVG, Order Blocks, Sweeps and Signals">⚡ ALL</button>
@@ -446,17 +478,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
               <!-- Quick Zoom Presets -->
               <div class="inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-slate-800 text-[10px] mono shrink-0">
-                <button onclick="zoomChartDays(1)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">1D</button>
-                <button onclick="zoomChartDays(3)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">3D</button>
-                <button onclick="zoomChartDays(7)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">1W</button>
+                <button onclick="zoomChartDays(1)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition" title="Zoom last 24 hours">24H</button>
+                <button onclick="zoomChartDays(3)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition" title="Zoom last 3 days">3D</button>
+                <button onclick="zoomChartDays(7)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition" title="Zoom last 7 days">1W</button>
+                <button onclick="zoomChartDays(30)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition" title="Zoom last 30 days">1Mo</button>
                 <button onclick="resetChartZoom()" class="px-1.5 py-0.5 rounded font-black bg-slate-800 text-amber-300 transition">Fit</button>
               </div>
-
-              <!-- Focus / Mobile Fullscreen Mode -->
-              <button onclick="toggleChartFocusMode()" id="btnChartFocus" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-900 border border-slate-700/80 text-amber-300 hover:bg-slate-800 transition flex items-center gap-1 shrink-0 whitespace-nowrap" title="Toggle Fullscreen Chart View">
-                <span>⛶</span>
-                <span id="btnChartFocusLabel">Full</span>
-              </button>
 
               <!-- Feature Toggles -->
               <button onclick="toggleFvgZones()" id="toggleFvgBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition hover:bg-emerald-500/30 shrink-0 whitespace-nowrap" title="Toggle FVG Shaded Zones">
@@ -898,6 +925,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <button onclick="filterSignalList('30m')" id="flt-30m" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white">M30</button>
               <button onclick="filterSignalList('1h')" id="flt-1h" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white">H1</button>
               <button onclick="filterSignalList('4h')" id="flt-4h" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white">H4</button>
+              <button onclick="filterSignalList('1d')" id="flt-1d" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white">1D</button>
             </div>
           </div>
         </div>
@@ -1003,6 +1031,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <button onclick="setD1HistoryFilter('timeframe', '30m')" id="d1flt-tf-30m" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white">M30</button>
                 <button onclick="setD1HistoryFilter('timeframe', '1h')" id="d1flt-tf-1h" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white">H1</button>
                 <button onclick="setD1HistoryFilter('timeframe', '4h')" id="d1flt-tf-4h" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white">H4</button>
+              <button onclick="setD1HistoryFilter('timeframe', '1d')" id="d1flt-tf-1d" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white">1D</button>
               </div>
             </div>
 
@@ -1138,8 +1167,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </div>
       <div class="grid grid-cols-2 gap-2 text-xs mono">
         <div class="p-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
-          <span class="text-slate-300">1 – 6</span>
-          <span class="text-amber-300 font-bold">1m – 4h TFs</span>
+          <span class="text-slate-300">1 – 7</span>
+          <span class="text-amber-300 font-bold">1m – 1D TFs</span>
         </div>
         <div class="p-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
           <span class="text-slate-300">C</span>
@@ -1422,6 +1451,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     // Cross-Market Signal Radar State (Default: XAU Only)
     let radarSignals = [];
     let radarMarketFilter = 'XAU';
+    let radarTfFilter = 'ALL';
     let radarFilter = 'ALL';
     let isRadarScanning = false;
 
@@ -1431,7 +1461,8 @@ TELEGRAM_MIN_SCORE=90</pre>
       '15m': 'M15 Primary',
       '30m': 'M30 Intraday',
       '1h': 'H1 Filter',
-      '4h': 'H4 Structure'
+      '4h': 'H4 Structure',
+      '1d': '1D Daily'
     };
 
     function getAssetUnitInfo() {
@@ -1450,7 +1481,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       } else {
         updateSymbolButtons();
       }
-      showToast(currentMarketMode === 'XAU' ? '🪙 Filter: XAU (Gold)' : '₿ Filter: Crypto (' + targetSym.replace('USD', '') + ')');
+      showToast(currentMarketMode === 'XAU' ? '◆ Filter: XAU (Gold)' : '₿ Filter: Crypto (' + targetSym.replace('USD', '') + ')');
     }
 
     function switchSymbol(sym) {
@@ -1478,7 +1509,10 @@ TELEGRAM_MIN_SCORE=90</pre>
       const isXau = currentMarketMode === 'XAU';
       const btnXau = document.getElementById('mkt-XAU');
       const btnCrypto = document.getElementById('mkt-CRYPTO');
+      const fsXau = document.getElementById('fs-mkt-XAU');
+      const fsCrypto = document.getElementById('fs-mkt-CRYPTO');
       const subBox = document.getElementById('cryptoSubSelector');
+      const fsSubBox = document.getElementById('fsCryptoSubSelector');
 
       if (btnXau) {
         btnXau.className = isXau
@@ -1490,18 +1524,33 @@ TELEGRAM_MIN_SCORE=90</pre>
           ? 'px-2.5 sm:px-3 py-1 rounded-md text-xs font-black transition-all bg-indigo-500 text-white flex items-center gap-1 shadow-sm whitespace-nowrap'
           : 'px-2.5 sm:px-3 py-1 rounded-md text-xs font-bold transition-all text-slate-300 hover:text-white flex items-center gap-1 whitespace-nowrap';
       }
+      if (fsXau) {
+        fsXau.className = isXau ? 'px-2 py-0.5 rounded font-black bg-amber-400 text-slate-950 transition' : 'px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition';
+      }
+      if (fsCrypto) {
+        fsCrypto.className = !isXau ? 'px-2 py-0.5 rounded font-black bg-indigo-500 text-white transition' : 'px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition';
+      }
       if (subBox) {
         if (isXau) subBox.classList.add('hidden');
         else subBox.classList.remove('hidden');
       }
+      if (fsSubBox) {
+        if (isXau) fsSubBox.classList.add('hidden');
+        else fsSubBox.classList.remove('hidden');
+      }
 
       ['BTCUSD', 'ETHUSD', 'SOLUSD'].forEach((s) => {
         const btn = document.getElementById('sym-' + s);
-        if (!btn) return;
-        if (s === currentSymbol) {
-          btn.className = 'px-2 py-1 rounded-md text-[11px] font-black transition-all bg-indigo-500 text-white flex items-center gap-0.5 shadow-sm';
-        } else {
-          btn.className = 'px-2 py-1 rounded-md text-[11px] font-bold transition-all text-slate-400 hover:text-white flex items-center gap-0.5';
+        if (btn) {
+          btn.className = s === currentSymbol
+            ? 'px-2 py-1 rounded-md text-[11px] font-black transition-all bg-indigo-500 text-white flex items-center gap-0.5 shadow-sm'
+            : 'px-2 py-1 rounded-md text-[11px] font-bold transition-all text-slate-400 hover:text-white flex items-center gap-0.5';
+        }
+        const fsBtn = document.getElementById('fs-sym-' + s);
+        if (fsBtn) {
+          fsBtn.className = s === currentSymbol
+            ? 'px-1.5 py-0.5 rounded font-black bg-indigo-500 text-white transition'
+            : 'px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition';
         }
       });
 
@@ -1529,12 +1578,19 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       if (currentTf !== tf) {
         currentTf = tf;
-        ['1m', '5m', '15m', '30m', '1h', '4h'].forEach((id) => {
+        ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].forEach((id) => {
           const btn = document.getElementById('tf-' + id);
-          if (!btn) return;
-          btn.className = id === tf
-            ? 'px-2.5 py-1.5 rounded-md text-xs font-bold transition-all bg-amber-400 text-slate-950'
-            : 'px-2.5 py-1.5 rounded-md text-xs font-bold transition-all text-slate-400 hover:text-white';
+          if (btn) {
+            btn.className = id === tf
+              ? 'px-2.5 py-1.5 rounded-md text-xs font-bold transition-all bg-amber-400 text-slate-950'
+              : 'px-2.5 py-1.5 rounded-md text-xs font-bold transition-all text-slate-400 hover:text-white';
+          }
+          const cBtn = document.getElementById('chart-tf-' + id);
+          if (cBtn) {
+            cBtn.className = id === tf
+              ? 'px-1.5 py-0.5 rounded font-black bg-amber-400 text-slate-950 transition'
+              : 'px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition';
+          }
         });
         changed = true;
       }
@@ -1562,7 +1618,22 @@ TELEGRAM_MIN_SCORE=90</pre>
       });
       renderSignalRadar();
       if (!silent) {
-        showToast('🎯 Radar Market: ' + (mkt === 'XAU' ? '🪙 XAU Only' : mkt === 'CRYPTO' ? '₿ Crypto Only' : 'All Markets'));
+        showToast('🎯 Radar Market: ' + (mkt === 'XAU' ? '◆ XAU Only' : mkt === 'CRYPTO' ? '₿ Crypto Only' : 'All Markets'));
+      }
+    }
+
+    function setRadarTfFilter(tf) {
+      radarTfFilter = tf;
+      ['ALL', '1m', '5m', '15m', '30m', '1h', '4h', '1d'].forEach((k) => {
+        const btn = document.getElementById('radarTf' + k);
+        if (!btn) return;
+        btn.className = k === tf
+          ? 'px-1.5 py-1 rounded font-black bg-amber-400 text-slate-950 transition shrink-0'
+          : 'px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0';
+      });
+      renderSignalRadar();
+      if (tf !== 'ALL') {
+        switchTimeframe(tf);
       }
     }
 
@@ -1614,6 +1685,10 @@ TELEGRAM_MIN_SCORE=90</pre>
         marketScoped = radarSignals.filter((s) => s.symbol !== 'XAUUSD');
       }
 
+      if (radarTfFilter !== 'ALL') {
+        marketScoped = marketScoped.filter((s) => String(s.timeframe || '').toLowerCase() === radarTfFilter);
+      }
+
       let filtered = marketScoped;
       if (radarFilter === 'IN_ZONE') {
         filtered = marketScoped.filter((s) => s.proximityState === 'IN_ZONE');
@@ -1627,15 +1702,16 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (badge) {
         const inZoneCnt = filtered.filter((s) => s.proximityState === 'IN_ZONE').length;
         const mktTag = radarMarketFilter === 'XAU' ? 'XAU' : radarMarketFilter === 'CRYPTO' ? 'Crypto' : 'All';
-        badge.textContent = mktTag + ': ' + filtered.length + ' Setups (' + inZoneCnt + ' In Zone)';
+        const tfTag = radarTfFilter === 'ALL' ? '' : (' · ' + radarTfFilter.toUpperCase());
+        badge.textContent = mktTag + tfTag + ': ' + filtered.length + ' Setups (' + inZoneCnt + ' In Zone)';
       }
 
       if (filtered.length === 0) {
         container.innerHTML = [
           '<div class="w-full py-5 text-center text-xs text-slate-400 panel rounded-xl border border-dashed border-slate-800">',
-          '<span>No <strong class="text-amber-300">' + radarMarketFilter + '</strong> setups matching <strong class="text-amber-300">' + radarFilter + '</strong>. Tap </span>',
-          '<button onclick="setRadarFilter(\\'ALL\\')" class="text-amber-400 font-bold underline">All Setups</button>',
-          '<span> or switch market filter.</span>',
+          '<span>No <strong class="text-amber-300">' + radarMarketFilter + (radarTfFilter !== 'ALL' ? ' ' + radarTfFilter.toUpperCase() : '') + '</strong> setups matching <strong class="text-amber-300">' + radarFilter + '</strong>. Tap </span>',
+          '<button onclick="setRadarTfFilter(\\'ALL\\'); setRadarFilter(\\'ALL\\');" class="text-amber-400 font-bold underline">All Setups</button>',
+          '<span> or switch market/timeframe filter.</span>',
           '</div>'
         ].join('');
         return;
@@ -1845,9 +1921,15 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function getResponsiveChartHeight() {
       const w = window.innerWidth;
-      const h = window.innerHeight;
+      const h = (window.visualViewport && window.visualViewport.height) ? window.visualViewport.height : window.innerHeight;
       if (isChartFocusMode) {
-        return w < 640 ? Math.max(300, h - 120) : 720;
+        const priceEl = document.getElementById('priceChart');
+        if (priceEl) {
+          const topOffset = priceEl.getBoundingClientRect().top;
+          const avail = Math.floor(h - topOffset - (w < 640 ? 10 : 14));
+          if (avail >= 240) return avail;
+        }
+        return Math.max(320, Math.floor(h - (w < 640 ? 135 : 145)));
       }
       if (w < 640) {
         if (h < 520) return Math.max(260, h - 110); // Mobile landscape
@@ -1860,8 +1942,23 @@ TELEGRAM_MIN_SCORE=90</pre>
     let isChartFocusMode = false;
     let smartMoneyOverlayFilter = 'ALL';
 
-    function setChartHeight(h) {
-      currentChartHeight = h;
+    function syncChartCanvasSize(refit) {
+      const priceEl = document.getElementById('priceChart');
+      if (!priceEl) return;
+      const h = getResponsiveChartHeight();
+      priceEl.style.height = h + 'px';
+      if (priceChart && priceEl.clientWidth > 0) {
+        priceChart.applyOptions({ height: h, width: priceEl.clientWidth });
+        if (refit) {
+          if (typeof resetChartZoom === 'function') resetChartZoom();
+          else priceChart.timeScale().fitContent();
+        }
+        if (typeof scheduleRRBoxOverlay === 'function') scheduleRRBoxOverlay();
+      }
+    }
+
+    function setChartHeight(h, silent) {
+      if (!isChartFocusMode) currentChartHeight = h;
       const priceEl = document.getElementById('priceChart');
       if (priceEl) {
         priceEl.style.height = h + 'px';
@@ -1878,43 +1975,70 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (b560) b560.className = h === 560 ? 'px-1.5 py-0.5 rounded font-black bg-slate-800 text-amber-300 transition' : 'px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition';
       if (b680) b680.className = h === 680 ? 'px-1.5 py-0.5 rounded font-black bg-slate-800 text-amber-300 transition' : 'px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition';
       if (b820) b820.className = h === 820 ? 'px-1.5 py-0.5 rounded font-black bg-slate-800 text-amber-300 transition' : 'px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition';
-      showToast('📐 Chart Height: ' + h + 'px');
+      if (!silent) showToast('📐 Chart Height: ' + h + 'px');
     }
 
-    function toggleChartFocusMode() {
-      isChartFocusMode = !isChartFocusMode;
+    function applyChartFocusModeState(enable, requestNativeFs) {
+      isChartFocusMode = Boolean(enable);
       const wrapper = document.getElementById('chartPanelWrapper');
-      const colLeft = document.getElementById('mainLeftColumn');
-      const colRight = document.getElementById('mainRightColumn');
+      const fsMarketBar = document.getElementById('fsMarketBar');
       const btn = document.getElementById('btnChartFocus');
       const label = document.getElementById('btnChartFocusLabel');
-      const isMob = window.innerWidth < 640;
 
       if (isChartFocusMode) {
-        if (isMob && wrapper) {
-          wrapper.classList.add('fixed', 'inset-0', 'z-50', 'rounded-none', 'bg-[#07090e]', 'overflow-y-auto');
-          document.body.style.overflow = 'hidden';
-        } else {
-          if (colLeft) colLeft.className = 'xl:col-span-12 space-y-3.5 transition-all';
-          if (colRight) colRight.className = 'xl:col-span-12 space-y-3.5 transition-all pt-3 border-t border-slate-800';
-        }
-        if (btn) btn.className = 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-black bg-amber-400 text-slate-950 transition flex items-center gap-1 shadow-sm shrink-0 whitespace-nowrap';
-        if (label) label.textContent = 'Exit';
-        setChartHeight(getResponsiveChartHeight());
-        showToast(isMob ? '📱 Mobile Fullscreen Chart ON' : '🖥️ Full-Width Focus Mode ON');
-      } else {
         if (wrapper) {
-          wrapper.classList.remove('fixed', 'inset-0', 'z-50', 'rounded-none', 'bg-[#07090e]', 'overflow-y-auto');
+          wrapper.classList.add('fixed', 'inset-0', 'z-50', 'rounded-none', 'bg-[#07090e]', 'h-screen', 'w-screen', 'overflow-hidden');
+          wrapper.classList.remove('rounded-xl');
         }
+        if (fsMarketBar) fsMarketBar.classList.remove('hidden');
+        document.body.style.overflow = 'hidden';
+        if (btn) btn.className = 'px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-amber-400 text-slate-950 transition flex items-center gap-1 shadow-sm shrink-0 whitespace-nowrap';
+        if (label) label.textContent = 'Exit Fullscreen';
+        if (requestNativeFs && wrapper && typeof wrapper.requestFullscreen === 'function' && !document.fullscreenElement) {
+          try {
+            const p = wrapper.requestFullscreen();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch {}
+        }
+        requestAnimationFrame(() => {
+          syncChartCanvasSize(true);
+          setTimeout(() => syncChartCanvasSize(false), 140);
+        });
+        showToast('⛶ Chart Fullscreen ON (Press ESC to exit)');
+      } else {
+        if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+          try {
+            const p = document.exitFullscreen();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch {}
+        }
+        if (wrapper) {
+          wrapper.classList.remove('fixed', 'inset-0', 'z-50', 'rounded-none', 'bg-[#07090e]', 'h-screen', 'w-screen', 'overflow-hidden');
+          wrapper.classList.add('rounded-xl');
+        }
+        if (fsMarketBar) fsMarketBar.classList.add('hidden');
         document.body.style.overflow = '';
-        if (colLeft) colLeft.className = 'xl:col-span-7 2xl:col-span-8 space-y-3.5 transition-all';
-        if (colRight) colRight.className = 'xl:col-span-5 2xl:col-span-4 space-y-3.5 transition-all';
-        if (btn) btn.className = 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-900 border border-slate-700/80 text-amber-300 hover:bg-slate-800 transition flex items-center gap-1 shrink-0 whitespace-nowrap';
-        if (label) label.textContent = 'Full';
-        setChartHeight(getResponsiveChartHeight());
+        if (btn) btn.className = 'px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-amber-400/20 border border-amber-400/50 text-amber-300 hover:bg-amber-400/30 transition flex items-center gap-1 shrink-0 whitespace-nowrap';
+        if (label) label.textContent = 'Fullscreen';
+        requestAnimationFrame(() => {
+          syncChartCanvasSize(true);
+          setTimeout(() => syncChartCanvasSize(false), 120);
+        });
         showToast('Standard View');
       }
     }
+
+    function toggleChartFocusMode() {
+      applyChartFocusModeState(!isChartFocusMode, true);
+    }
+
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement && isChartFocusMode) {
+        applyChartFocusModeState(false, false);
+      } else if (document.fullscreenElement && isChartFocusMode) {
+        setTimeout(() => syncChartCanvasSize(true), 80);
+      }
+    });
 
     function setSmartMoneyOverlayFilter(filter) {
       smartMoneyOverlayFilter = filter;
@@ -2709,7 +2833,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       lastKnownBid = bid;
 
       if (lastCandleBar && candleSeries) {
-        const tfStepMap = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400 };
+        const tfStepMap = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
         const stepSec = tfStepMap[currentTf] || 900;
         const nowSec = Math.floor((quote.timestamp ? quote.timestamp / 1000 : Date.now() / 1000));
         const bucketTime = Math.floor(nowSec / stepSec) * stepSec;
@@ -2772,7 +2896,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       // Live update ALL All-Timeframe Grid Cards & Table rows on every MT5 sub-second tick
       if (latestMtfData && latestMtfData.timeframes) {
-        const order = ['1m', '5m', '15m', '30m', '1h', '4h'];
+        const order = ['1m', '5m', '15m', '30m', '1h', '4h', '1d'];
         order.forEach((tf) => {
           const gridCell = document.getElementById('mtf-grid-pnl-' + tf);
           const tableCell = document.getElementById('mtf-table-pnl-' + tf);
@@ -4254,7 +4378,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         document.getElementById('mtfMasterSummary').textContent = mtf.alignmentSummary;
         document.getElementById('mtfMasterBadge').textContent = \`MASTER: \${mtf.masterSignal}\`;
 
-        const order = ['1m', '5m', '15m', '30m', '1h', '4h'];
+        const order = ['1m', '5m', '15m', '30m', '1h', '4h', '1d'];
         const uInfo = getAssetUnitInfo();
 
         // 0. Render Easy View: 6-Timeframe Quick Status Strip (Compact, High-Focus)
@@ -4715,6 +4839,13 @@ TELEGRAM_MIN_SCORE=90</pre>
               },
             });
           }
+          if (priceChart) {
+            priceChart.applyOptions({
+              timeScale: {
+                timeVisible: data.timeframe !== '1d',
+              },
+            });
+          }
           candleSeries.setData(candles);
           const frameKey = currentSymbol + ':' + data.timeframe + ':' + chartStyle;
           if (chartStyle === 'clean-white' && window._lastFramedChartKey !== frameKey && candles.length > 20) {
@@ -5072,8 +5203,8 @@ TELEGRAM_MIN_SCORE=90</pre>
     }
 
     function getNextTimeframe() {
-      const tfs = ['1m', '5m', '15m', '30m', '1h', '4h'];
-      const idx = tfs.indexOf(currentTimeframe);
+      const tfs = ['1m', '5m', '15m', '30m', '1h', '4h', '1d'];
+      const idx = tfs.indexOf(currentTf || '15m');
       return tfs[(idx + 1) % tfs.length];
     }
 
@@ -5084,7 +5215,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       const gradeEl = document.getElementById('mobGradeScore');
       const pnlEl = document.getElementById('mobPnl');
 
-      if (tfEl) tfEl.textContent = (currentTimeframe || '15m').toUpperCase();
+      if (tfEl) tfEl.textContent = (currentTf || '15m').toUpperCase();
       if (priceEl && data && data.price) priceEl.textContent = '$' + Number(data.price).toFixed(2);
       if (typeEl && data) {
         const isB = (data.tradeSetup?.direction || 'BUY') === 'LONG' || data.signal === 'BUY';
@@ -5138,6 +5269,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       '30m': '30Mins (30m)',
       '1h': '1Hour (1h)',
       '4h': '4Hours (4h)',
+      '1d': '1Day (1D)',
     };
 
     function renderHighConfidenceCollapse(highConfidenceByTf) {
@@ -5146,7 +5278,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       const matrixContainer = document.getElementById('matrixConfidentCardsContainer');
       if (!container && !matrixContainer) return;
 
-      const order = ['15m', '5m', '1m', '30m', '1h', '4h'];
+      const order = ['15m', '5m', '1m', '30m', '1h', '4h', '1d'];
       const currentHighConfSig = order.map((tf) => {
         const sigs = highConfidenceByTf[tf] || [];
         const sigsStr = sigs.map((s) => String(s.time) + '_' + String(s.outcome) + '_' + String(s.isLiveCurrent) + '_' + Number(s.pnlDollarsPerOz || 0).toFixed(1)).join(',');
@@ -5924,7 +6056,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     function setD1HistoryFilter(type, value) {
       if (type === 'timeframe') {
         d1HistoryState.timeframe = value;
-        ['ALL', '1m', '5m', '15m', '30m', '1h', '4h'].forEach((id) => {
+        ['ALL', '1m', '5m', '15m', '30m', '1h', '4h', '1d'].forEach((id) => {
           const btn = document.getElementById('d1flt-tf-' + id);
           if (!btn) return;
           btn.className = id === value
@@ -6157,7 +6289,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function filterSignalList(tf) {
       signalListFilter = tf;
-      ['90PLUS', 'ALL', '1m', '5m', '15m', '30m', '1h', '4h'].forEach((id) => {
+      ['90PLUS', 'ALL', '1m', '5m', '15m', '30m', '1h', '4h', '1d'].forEach((id) => {
         const btn = document.getElementById('flt-' + id);
         if (!btn) return;
         btn.className = id === tf
@@ -6170,7 +6302,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     function switchTimeframe(tf) {
       currentTf = tf;
       selectedRRSetup = null;
-      ['1m', '5m', '15m', '30m', '1h', '4h'].forEach((id) => {
+      ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].forEach((id) => {
         const btn = document.getElementById('tf-' + id);
         if (btn) {
           btn.className = id === tf
@@ -6281,12 +6413,15 @@ TELEGRAM_MIN_SCORE=90</pre>
       function updateTimer() {
         const el = document.getElementById('countdownTimerText');
         if (!el) return;
-        const stepSec = currentTf === '1m' ? 60 : currentTf === '5m' ? 300 : currentTf === '15m' ? 900 : currentTf === '30m' ? 1800 : currentTf === '1h' ? 3600 : 14400;
+        const stepSec = currentTf === '1m' ? 60 : currentTf === '5m' ? 300 : currentTf === '15m' ? 900 : currentTf === '30m' ? 1800 : currentTf === '1h' ? 3600 : currentTf === '4h' ? 14400 : 86400;
         const nowSec = Math.floor(Date.now() / 1000);
         const secLeft = Math.max(0, stepSec - (nowSec % stepSec));
-        const m = Math.floor(secLeft / 60);
+        const h = Math.floor(secLeft / 3600);
+        const m = Math.floor((secLeft % 3600) / 60);
         const s = secLeft % 60;
-        const timeStr = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+        const timeStr = h > 0
+          ? String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0')
+          : String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
         el.textContent = '⏳ ' + currentTf.toUpperCase() + ': ' + timeStr;
       }
       updateTimer();
@@ -6550,8 +6685,8 @@ TELEGRAM_MIN_SCORE=90</pre>
     window.addEventListener('keydown', (e) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       const key = e.key.toUpperCase();
-      if (['1', '2', '3', '4', '5', '6'].includes(key)) {
-        const tfMap = { '1': '1m', '2': '5m', '3': '15m', '4': '30m', '5': '1h', '6': '4h' };
+      if (['1', '2', '3', '4', '5', '6', '7'].includes(key)) {
+        const tfMap = { '1': '1m', '2': '5m', '3': '15m', '4': '30m', '5': '1h', '6': '4h', '7': '1d' };
         if (tfMap[key]) {
           e.preventDefault();
           switchTimeframe(tfMap[key]);
@@ -6584,6 +6719,9 @@ TELEGRAM_MIN_SCORE=90</pre>
         e.preventDefault();
         toggleHotkeysModal();
       } else if (key === 'ESCAPE') {
+        if (isChartFocusMode) {
+          applyChartFocusModeState(false, false);
+        }
         toggleHotkeysModal(false);
         toggleTelegramModal(false);
         toggleMt5Modal(false);

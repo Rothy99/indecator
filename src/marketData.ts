@@ -1,7 +1,7 @@
 import { Candle } from './indicators.js';
 
-export type SupportedTimeframe = '1m' | '3m' | '5m' | '15m' | '30m' | '1h' | '4h';
-export const ALL_TIMEFRAMES: SupportedTimeframe[] = ['1m', '3m', '5m', '15m', '30m', '1h', '4h'];
+export type SupportedTimeframe = '1m' | '3m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d';
+export const ALL_TIMEFRAMES: SupportedTimeframe[] = ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d'];
 
 export type SupportedSymbol = 'XAUUSD' | 'BTCUSD' | 'ETHUSD' | 'SOLUSD';
 export const ALL_SYMBOLS: SupportedSymbol[] = ['XAUUSD', 'BTCUSD', 'ETHUSD', 'SOLUSD'];
@@ -164,6 +164,7 @@ export function parseMt5Timeframe(raw: any): SupportedTimeframe {
   if (s === '30M' || s === 'M30' || s === '30') return '30m';
   if (s === '1H' || s === 'H1' || s === '60') return '1h';
   if (s === '4H' || s === 'H4' || s === '240') return '4h';
+  if (s === '1D' || s === 'D1' || s === '1440' || s === 'DAILY') return '1d';
   return '15m';
 }
 
@@ -214,7 +215,7 @@ export function ingestMt5Feed(payload: Mt5FeedPayload): { success: boolean; symb
 
     // Live-patch the active candle bar across all MT5-stored timeframes for sub-second sync
     const tfSteps: Record<SupportedTimeframe, number> = {
-      '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400,
+      '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400,
     };
     const nowSec = Math.floor(now / 1000);
     for (const activeTf of ALL_TIMEFRAMES) {
@@ -573,7 +574,9 @@ async function fetchYahooCandlesForSymbolTf(symbol: SupportedSymbol, tf: Support
       ? '1mo'
       : tf === '1h'
       ? '1mo'
-      : '3mo';
+      : tf === '4h'
+      ? '3mo'
+      : '1y';
 
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${cfg.ticker}?interval=${queryInterval}&range=${range}`;
   const controller = new AbortController();
@@ -670,7 +673,9 @@ async function fetchYahooCandlesForSilver(tf: SupportedTimeframe): Promise<void>
       ? '1mo'
       : tf === '1h'
       ? '1mo'
-      : '3mo';
+      : tf === '4h'
+      ? '3mo'
+      : '1y';
 
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/SI=F?interval=${queryInterval}&range=${range}`;
   const controller = new AbortController();
@@ -810,7 +815,9 @@ function generateSimulatedCandles(symbol: SupportedSymbol, timeframe: SupportedT
       ? 1800
       : timeframe === '1h'
       ? 3600
-      : 14400;
+      : timeframe === '4h'
+      ? 14400
+      : 86400;
   const nowSec = Math.floor(Date.now() / 1000);
   const currentBarTime = Math.floor(nowSec / stepSec) * stepSec;
 

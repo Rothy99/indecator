@@ -33,6 +33,7 @@ SLOW_TIMEFRAMES = [
     ("30m", mt5.TIMEFRAME_M30, 180),
     ("1h", mt5.TIMEFRAME_H1, 180),
     ("4h", mt5.TIMEFRAME_H4, 180),
+    ("1d", mt5.TIMEFRAME_D1, 180),
 ]
 
 local_session = requests.Session()
