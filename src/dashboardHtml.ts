@@ -363,17 +363,17 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         </div>
 
         <!-- Interactive Big Pro Chart Container -->
-        <div id="chartPanelWrapper" class="panel rounded-xl p-2.5 sm:p-3.5 flex flex-col gap-2.5 border border-slate-800/80 shadow-md">
+        <div id="chartPanelWrapper" class="panel rounded-xl p-2 sm:p-3.5 flex flex-col gap-2 sm:gap-2.5 border border-slate-800/80 shadow-md">
           <!-- Top Row: Timeframe, EMA legends, Crosshair Inspection Pill & Controls -->
-          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
-            <div class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
-              <span class="font-extrabold text-white flex items-center gap-1.5">
-                <span id="chartTfLabel" class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black mono text-xs">15M</span>
-                <span class="text-[11px] sm:text-xs">PRO CHART</span>
+          <div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 border-b border-slate-800/80 pb-2">
+            <div class="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-3 text-xs overflow-x-auto scrollbar-none">
+              <span class="font-extrabold text-white flex items-center gap-1.5 shrink-0">
+                <span id="chartTfLabel" class="px-1.5 sm:px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black mono text-[10px] sm:text-xs">15M</span>
+                <span class="text-[11px] sm:text-xs hidden xs:inline sm:inline">PRO CHART</span>
               </span>
 
               <!-- Direct Chart Timeframe Switcher -->
-              <div class="inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-slate-800 text-[10px] mono">
+              <div class="inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-slate-800 text-[10px] mono shrink-0">
                 <button id="chart-tf-1m" onclick="switchTimeframe('1m')" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">1M</button>
                 <button id="chart-tf-5m" onclick="switchTimeframe('5m')" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">5M</button>
                 <button id="chart-tf-15m" onclick="switchTimeframe('15m')" class="px-1.5 py-0.5 rounded font-black bg-amber-400 text-slate-950 transition">15M</button>
@@ -383,7 +383,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </div>
 
               <!-- Candle Countdown Badge -->
-              <div id="candleCountdownBadge" class="mono text-[10px] font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30 flex items-center gap-1">
+              <div id="candleCountdownBadge" class="mono text-[10px] font-bold text-amber-300 bg-amber-500/10 px-1.5 sm:px-2 py-0.5 rounded border border-amber-500/30 flex items-center gap-1 shrink-0 whitespace-nowrap">
                 <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
                 <span id="countdownTimerText">⏳ 15M: --:--</span>
               </div>
@@ -402,114 +402,114 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <span id="chartInspectText">Move cursor over candles to inspect FVG, OB &amp; levels</span>
             </div>
 
-            <!-- Toolbar Controls: Overlays & Indicators Toggles -->
-            <div class="flex items-center gap-1.5 flex-wrap">
+            <!-- Toolbar Controls: Single-Row Swipeable on Mobile, Wrapped on Desktop -->
+            <div class="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none pb-0.5 sm:pb-0 sm:flex-wrap">
               <!-- Smart Money Overlay Filter Pills -->
-              <div class="inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-slate-800 text-[10px] mono">
-                <button id="smFilterAll" onclick="setSmartMoneyOverlayFilter('ALL')" class="px-2 py-0.5 rounded font-black bg-amber-400 text-slate-950 transition" title="Show all FVG, Order Blocks, Sweeps and Signals">⚡ ALL</button>
-                <button id="smFilterFvg" onclick="setSmartMoneyOverlayFilter('FVG')" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition" title="Show Fair Value Gaps only">📦 FVG</button>
-                <button id="smFilterOb" onclick="setSmartMoneyOverlayFilter('OB')" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition" title="Show Order Blocks only">🧱 OB</button>
-                <button id="smFilterSig" onclick="setSmartMoneyOverlayFilter('SIGNALS')" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition" title="Show A+ Signals only">🎯 SIGS</button>
+              <div class="inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-slate-800 text-[10px] mono shrink-0">
+                <button id="smFilterAll" onclick="setSmartMoneyOverlayFilter('ALL')" class="px-2 py-0.5 rounded font-black bg-amber-400 text-slate-950 transition whitespace-nowrap" title="Show all FVG, Order Blocks, Sweeps and Signals">⚡ ALL</button>
+                <button id="smFilterFvg" onclick="setSmartMoneyOverlayFilter('FVG')" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition whitespace-nowrap" title="Show Fair Value Gaps only">📦 FVG</button>
+                <button id="smFilterOb" onclick="setSmartMoneyOverlayFilter('OB')" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition whitespace-nowrap" title="Show Order Blocks only">🧱 OB</button>
+                <button id="smFilterSig" onclick="setSmartMoneyOverlayFilter('SIGNALS')" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition whitespace-nowrap" title="Show A+ Signals only">🎯 SIGS</button>
               </div>
 
               <!-- Chart Style Switcher (Clean White Institutional SMC vs Dark Pro) -->
-              <button onclick="toggleChartStyle()" id="toggleChartStyleBtn" class="px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-white text-slate-900 border border-slate-300 shadow-sm transition hover:bg-slate-100" title="Switch between Clean White Institutional SMC Chart and Dark Pro Theme">
+              <button onclick="toggleChartStyle()" id="toggleChartStyleBtn" class="px-2 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-white text-slate-900 border border-slate-300 shadow-sm transition hover:bg-slate-100 shrink-0 whitespace-nowrap" title="Switch between Clean White Institutional SMC Chart and Dark Pro Theme">
                 🤍 Clean SMC
               </button>
-              <button onclick="reanalyzeLockedEntry()" id="reanalyzeEntryBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 transition hover:bg-indigo-500/30" title="Unlock and run fresh structural SMC entry analysis">
+              <button onclick="reanalyzeLockedEntry()" id="reanalyzeEntryBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 transition hover:bg-indigo-500/30 shrink-0 whitespace-nowrap" title="Unlock and run fresh structural SMC entry analysis">
                 🔄 Re-Analyze
               </button>
 
-              <!-- Feature Toggles -->
-              <button onclick="toggleVolume()" id="toggleVolumeBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700" title="Toggle Institutional Volume Sub-Pane">
-                📊 Vol: OFF
-              </button>
-              <button onclick="toggleFvgZones()" id="toggleFvgBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition hover:bg-emerald-500/30" title="Toggle FVG Shaded Zones">
-                📦 FVG: ON
-              </button>
-              <button onclick="toggleObZones()" id="toggleObBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 transition hover:bg-purple-500/30" title="Toggle Order Block Zones">
-                🧱 OB: ON
-              </button>
-              <button onclick="toggleEmaLines()" id="toggleEmaBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700" title="Toggle 50/200 EMA Lines">
-                📈 EMA: OFF
-              </button>
-              <button onclick="toggleSessions()" id="toggleSessionsBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700" title="Toggle Asian Range & Killzone Bands">
-                🌏 Sessions: OFF
-              </button>
-              <button onclick="toggleRRBox()" id="toggleRRBoxBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition hover:bg-emerald-500/30" title="Toggle TradingView-Style Long/Short Risk:Reward Position Tool">
-                📐 R:R Tool: ON
-              </button>
-              <button onclick="togglePriceLines()" id="toggleLinesBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700">
-                Lines: OFF
-              </button>
-
               <!-- Quick Zoom Presets -->
-              <div class="inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-slate-800 text-[10px] mono">
-                <button onclick="zoomChartDays(1)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition" title="Zoom to last 24 hours">1D</button>
-                <button onclick="zoomChartDays(3)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition" title="Zoom to last 3 days">3D</button>
-                <button onclick="zoomChartDays(7)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition" title="Zoom to last 7 days">1W</button>
-                <button onclick="resetChartZoom()" class="px-1.5 py-0.5 rounded font-black bg-slate-800 text-amber-300 transition" title="Fit all candles">Fit</button>
+              <div class="inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-slate-800 text-[10px] mono shrink-0">
+                <button onclick="zoomChartDays(1)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">1D</button>
+                <button onclick="zoomChartDays(3)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">3D</button>
+                <button onclick="zoomChartDays(7)" class="px-1.5 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">1W</button>
+                <button onclick="resetChartZoom()" class="px-1.5 py-0.5 rounded font-black bg-slate-800 text-amber-300 transition">Fit</button>
               </div>
 
-              <!-- Focus Mode -->
-              <button onclick="toggleChartFocusMode()" id="btnChartFocus" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-900 border border-slate-700/80 text-amber-300 hover:bg-slate-800 transition flex items-center gap-1" title="Toggle Full-Width Focused Chart View">
-                <span>🖥️</span>
-                <span class="hidden sm:inline" id="btnChartFocusLabel">Focus</span>
+              <!-- Focus / Mobile Fullscreen Mode -->
+              <button onclick="toggleChartFocusMode()" id="btnChartFocus" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-900 border border-slate-700/80 text-amber-300 hover:bg-slate-800 transition flex items-center gap-1 shrink-0 whitespace-nowrap" title="Toggle Fullscreen Chart View">
+                <span>⛶</span>
+                <span id="btnChartFocusLabel">Full</span>
+              </button>
+
+              <!-- Feature Toggles -->
+              <button onclick="toggleFvgZones()" id="toggleFvgBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition hover:bg-emerald-500/30 shrink-0 whitespace-nowrap" title="Toggle FVG Shaded Zones">
+                📦 FVG: ON
+              </button>
+              <button onclick="toggleObZones()" id="toggleObBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 transition hover:bg-purple-500/30 shrink-0 whitespace-nowrap" title="Toggle Order Block Zones">
+                🧱 OB: ON
+              </button>
+              <button onclick="toggleRRBox()" id="toggleRRBoxBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition hover:bg-emerald-500/30 shrink-0 whitespace-nowrap" title="Toggle TradingView-Style Long/Short Risk:Reward Position Tool">
+                📐 R:R Tool: ON
+              </button>
+              <button onclick="toggleVolume()" id="toggleVolumeBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700 shrink-0 whitespace-nowrap" title="Toggle Institutional Volume Sub-Pane">
+                📊 Vol: OFF
+              </button>
+              <button onclick="toggleEmaLines()" id="toggleEmaBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700 shrink-0 whitespace-nowrap" title="Toggle 50/200 EMA Lines">
+                📈 EMA: OFF
+              </button>
+              <button onclick="toggleSessions()" id="toggleSessionsBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700 shrink-0 whitespace-nowrap" title="Toggle Asian Range & Killzone Bands">
+                🌏 Sessions: OFF
+              </button>
+              <button onclick="togglePriceLines()" id="toggleLinesBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700 shrink-0 whitespace-nowrap">
+                Lines: OFF
               </button>
             </div>
           </div>
 
-          <!-- Active Institutional 6-Element SMC Telemetry Strip -->
-          <div id="chartSmartMoneyStrip" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+          <!-- Active Institutional 6-Element SMC Telemetry Strip (Single Swipeable Row on Mobile) -->
+          <div id="chartSmartMoneyStrip" class="flex overflow-x-auto scrollbar-none gap-1.5 sm:grid sm:grid-cols-3 lg:grid-cols-6 sm:gap-2 text-xs">
             <!-- 1. Liquidity Sweep Telemetry -->
-            <div id="chartActiveSweepCard" class="p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between">
+            <div id="chartActiveSweepCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
               <div class="flex items-center gap-1 min-w-0">
-                <span class="text-amber-400 font-black text-[11px]">⚡ SWEEP:</span>
+                <span class="text-amber-400 font-black text-[10px] sm:text-[11px] shrink-0">⚡ SWEEP:</span>
                 <span id="chartActiveSweepText" class="mono text-[10px] text-slate-300 truncate">Scanning...</span>
               </div>
               <span id="chartActiveSweepBadge" class="mono text-[8px] font-black px-1 py-0.2 rounded bg-slate-800 text-slate-400 shrink-0">--</span>
             </div>
 
             <!-- 2. Market Structure Shift (MSS) Telemetry -->
-            <div id="chartActiveMssCard" class="p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between">
+            <div id="chartActiveMssCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
               <div class="flex items-center gap-1 min-w-0">
-                <span class="text-cyan-400 font-black text-[11px]">🔄 MSS:</span>
+                <span class="text-cyan-400 font-black text-[10px] sm:text-[11px] shrink-0">🔄 MSS:</span>
                 <span id="chartActiveMssText" class="mono text-[10px] text-slate-300 truncate">Scanning...</span>
               </div>
               <span id="chartActiveMssBadge" class="mono text-[8px] font-black px-1 py-0.2 rounded bg-slate-800 text-slate-400 shrink-0">--</span>
             </div>
 
             <!-- 3. Break of Structure (BOS) Telemetry -->
-            <div id="chartActiveBosCard" class="p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between">
+            <div id="chartActiveBosCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
               <div class="flex items-center gap-1 min-w-0">
-                <span class="text-blue-400 font-black text-[11px]">📈 BOS:</span>
+                <span class="text-blue-400 font-black text-[10px] sm:text-[11px] shrink-0">📈 BOS:</span>
                 <span id="chartActiveBosText" class="mono text-[10px] text-slate-300 truncate">Scanning...</span>
               </div>
               <span id="chartActiveBosBadge" class="mono text-[8px] font-black px-1 py-0.2 rounded bg-slate-800 text-slate-400 shrink-0">--</span>
             </div>
 
             <!-- 4. Inversion FVG (iFVG) Telemetry -->
-            <div id="chartActiveIfvgCard" class="p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between">
+            <div id="chartActiveIfvgCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
               <div class="flex items-center gap-1 min-w-0">
-                <span class="text-teal-400 font-black text-[11px]">🔄 iFVG:</span>
+                <span class="text-teal-400 font-black text-[10px] sm:text-[11px] shrink-0">🔄 iFVG:</span>
                 <span id="chartActiveIfvgText" class="mono text-[10px] text-slate-300 truncate">Scanning...</span>
               </div>
               <span id="chartActiveIfvgBadge" class="mono text-[8px] font-black px-1 py-0.2 rounded bg-slate-800 text-slate-400 shrink-0">--</span>
             </div>
 
             <!-- 5. Change In State of Delivery (CISD) Telemetry -->
-            <div id="chartActiveCisdCard" class="p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between">
+            <div id="chartActiveCisdCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
               <div class="flex items-center gap-1 min-w-0">
-                <span class="text-indigo-400 font-black text-[11px]">🚚 CISD:</span>
+                <span class="text-indigo-400 font-black text-[10px] sm:text-[11px] shrink-0">🚚 CISD:</span>
                 <span id="chartActiveCisdText" class="mono text-[10px] text-slate-300 truncate">Scanning...</span>
               </div>
               <span id="chartActiveCisdBadge" class="mono text-[8px] font-black px-1 py-0.2 rounded bg-slate-800 text-slate-400 shrink-0">--</span>
             </div>
 
             <!-- 6. SMT Divergence (XAU vs XAG) Telemetry -->
-            <div id="chartActiveSmtCard" class="p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between">
+            <div id="chartActiveSmtCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
               <div class="flex items-center gap-1 min-w-0">
-                <span class="text-yellow-400 font-black text-[11px]">⚖️ SMT:</span>
+                <span class="text-yellow-400 font-black text-[10px] sm:text-[11px] shrink-0">⚖️ SMT:</span>
                 <span id="chartActiveSmtText" class="mono text-[10px] text-slate-300 truncate">XAU/XAG Sync</span>
               </div>
               <span id="chartActiveSmtBadge" class="mono text-[8px] font-black px-1 py-0.2 rounded bg-slate-800 text-slate-400 shrink-0">--</span>
@@ -517,7 +517,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
 
           <!-- Big Pro Chart Canvas -->
-          <div id="priceChart" class="w-full h-[380px] sm:h-[580px] lg:h-[650px] rounded-lg overflow-hidden bg-white border border-slate-200 transition-all relative"></div>
+          <div id="priceChart" style="touch-action: pan-y;" class="w-full h-[430px] sm:h-[580px] lg:h-[650px] rounded-lg overflow-hidden bg-white border border-slate-200 transition-all relative"></div>
         </div>
 
         <!-- Strategy Confluence & 100-Point Quantitative Matrix (Collapsible Clean Bar) -->
@@ -1743,7 +1743,20 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
     }
 
-    let currentChartHeight = window.innerWidth < 640 ? 380 : 620;
+    function getResponsiveChartHeight() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (isChartFocusMode) {
+        return w < 640 ? Math.max(300, h - 120) : 720;
+      }
+      if (w < 640) {
+        if (h < 520) return Math.max(260, h - 110); // Mobile landscape
+        return Math.max(400, Math.min(480, Math.round(h * 0.54))); // Mobile portrait
+      }
+      return currentChartHeight;
+    }
+
+    let currentChartHeight = window.innerWidth < 640 ? 430 : 620;
     let isChartFocusMode = false;
     let smartMoneyOverlayFilter = 'ALL';
 
@@ -1755,7 +1768,8 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       if (priceChart && priceEl) {
         priceChart.applyOptions({ height: h, width: priceEl.clientWidth });
-        priceChart.timeScale().fitContent();
+        if (typeof resetChartZoom === 'function') resetChartZoom();
+        else priceChart.timeScale().fitContent();
         if (typeof scheduleRRBoxOverlay === 'function') scheduleRRBoxOverlay();
       }
       const b560 = document.getElementById('btnSize560');
@@ -1769,25 +1783,36 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function toggleChartFocusMode() {
       isChartFocusMode = !isChartFocusMode;
+      const wrapper = document.getElementById('chartPanelWrapper');
       const colLeft = document.getElementById('mainLeftColumn');
       const colRight = document.getElementById('mainRightColumn');
       const btn = document.getElementById('btnChartFocus');
       const label = document.getElementById('btnChartFocusLabel');
+      const isMob = window.innerWidth < 640;
 
       if (isChartFocusMode) {
-        if (colLeft) colLeft.className = 'xl:col-span-12 space-y-3.5 transition-all';
-        if (colRight) colRight.className = 'xl:col-span-12 space-y-3.5 transition-all pt-3 border-t border-slate-800';
-        if (btn) btn.className = 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-black bg-amber-400 text-slate-950 transition flex items-center gap-1 shadow-sm';
-        if (label) label.textContent = 'Exit Focus';
-        setChartHeight(720);
-        showToast('🖥️ Full-Width Focus Mode ON');
+        if (isMob && wrapper) {
+          wrapper.classList.add('fixed', 'inset-0', 'z-50', 'rounded-none', 'bg-[#07090e]', 'overflow-y-auto');
+          document.body.style.overflow = 'hidden';
+        } else {
+          if (colLeft) colLeft.className = 'xl:col-span-12 space-y-3.5 transition-all';
+          if (colRight) colRight.className = 'xl:col-span-12 space-y-3.5 transition-all pt-3 border-t border-slate-800';
+        }
+        if (btn) btn.className = 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-black bg-amber-400 text-slate-950 transition flex items-center gap-1 shadow-sm shrink-0 whitespace-nowrap';
+        if (label) label.textContent = 'Exit';
+        setChartHeight(getResponsiveChartHeight());
+        showToast(isMob ? '📱 Mobile Fullscreen Chart ON' : '🖥️ Full-Width Focus Mode ON');
       } else {
+        if (wrapper) {
+          wrapper.classList.remove('fixed', 'inset-0', 'z-50', 'rounded-none', 'bg-[#07090e]', 'overflow-y-auto');
+        }
+        document.body.style.overflow = '';
         if (colLeft) colLeft.className = 'xl:col-span-7 2xl:col-span-8 space-y-3.5 transition-all';
         if (colRight) colRight.className = 'xl:col-span-5 2xl:col-span-4 space-y-3.5 transition-all';
-        if (btn) btn.className = 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-900 border border-slate-700/80 text-amber-300 hover:bg-slate-800 transition flex items-center gap-1';
-        if (label) label.textContent = 'Focus';
-        setChartHeight(window.innerWidth < 640 ? 380 : 620);
-        showToast('Standard 2-Column Mode');
+        if (btn) btn.className = 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-900 border border-slate-700/80 text-amber-300 hover:bg-slate-800 transition flex items-center gap-1 shrink-0 whitespace-nowrap';
+        if (label) label.textContent = 'Full';
+        setChartHeight(getResponsiveChartHeight());
+        showToast('Standard View');
       }
     }
 
@@ -2103,8 +2128,8 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (styleBtn) {
         styleBtn.textContent = isClean ? '🤍 Clean SMC' : '🌙 Dark Pro';
         styleBtn.className = isClean
-          ? 'px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-white text-slate-900 border border-slate-300 shadow-sm transition hover:bg-slate-100'
-          : 'px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-slate-900 text-amber-300 border border-amber-400/50 transition hover:bg-slate-800';
+          ? 'px-2 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-white text-slate-900 border border-slate-300 shadow-sm transition hover:bg-slate-100 shrink-0 whitespace-nowrap'
+          : 'px-2 sm:px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-slate-900 text-amber-300 border border-amber-400/50 transition hover:bg-slate-800 shrink-0 whitespace-nowrap';
       }
       const priceEl = document.getElementById('priceChart');
       if (priceEl) {
@@ -2120,29 +2145,29 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (volBtn) {
         volBtn.textContent = '📊 Vol: ' + (showVolume ? 'ON' : 'OFF');
         volBtn.className = showVolume
-          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-teal-500/20 text-teal-300 border border-teal-500/40 transition hover:bg-teal-500/30'
-          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700';
+          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-teal-500/20 text-teal-300 border border-teal-500/40 transition hover:bg-teal-500/30 shrink-0 whitespace-nowrap'
+          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700 shrink-0 whitespace-nowrap';
       }
       const emaBtn = document.getElementById('toggleEmaBtn');
       if (emaBtn) {
         emaBtn.textContent = '📈 EMA: ' + (showEmaLines ? 'ON' : 'OFF');
         emaBtn.className = showEmaLines
-          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-sky-500/20 text-sky-300 border border-sky-500/40 transition hover:bg-sky-500/30'
-          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700';
+          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-sky-500/20 text-sky-300 border border-sky-500/40 transition hover:bg-sky-500/30 shrink-0 whitespace-nowrap'
+          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700 shrink-0 whitespace-nowrap';
       }
       const sessBtn = document.getElementById('toggleSessionsBtn');
       if (sessBtn) {
         sessBtn.textContent = '🌏 Sessions: ' + (showSessions ? 'ON' : 'OFF');
         sessBtn.className = showSessions
-          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 transition hover:bg-amber-500/30'
-          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700';
+          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 transition hover:bg-amber-500/30 shrink-0 whitespace-nowrap'
+          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700 shrink-0 whitespace-nowrap';
       }
       const lineBtn = document.getElementById('toggleLinesBtn');
       if (lineBtn) {
         lineBtn.textContent = 'Lines: ' + (showPriceLines ? 'ON' : 'OFF');
         lineBtn.className = showPriceLines
-          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 transition hover:bg-emerald-500/20'
-          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700';
+          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 transition hover:bg-emerald-500/20 shrink-0 whitespace-nowrap'
+          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700 shrink-0 whitespace-nowrap';
       }
     }
 
@@ -2172,6 +2197,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (!priceChart || !candleSeries) return;
       const isClean = chartStyle === 'clean-white';
       const isGold = currentSymbol === 'XAUUSD';
+      const isMob = window.innerWidth < 640;
 
       if (isClean) {
         priceChart.applyOptions({
@@ -2179,7 +2205,7 @@ TELEGRAM_MIN_SCORE=90</pre>
             background: { type: 'solid', color: '#ffffff' },
             textColor: '#334155',
             fontFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif',
-            fontSize: 11,
+            fontSize: isMob ? 10 : 11,
           },
           grid: {
             vertLines: { visible: false, color: 'transparent' },
@@ -2203,7 +2229,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           rightPriceScale: {
             borderVisible: false,
             borderColor: '#f1f5f9',
-            scaleMargins: { top: 0.12, bottom: 0.08 },
+            scaleMargins: { top: isMob ? 0.16 : 0.12, bottom: 0.08 },
             alignLabels: true,
           },
           timeScale: {
@@ -2211,8 +2237,8 @@ TELEGRAM_MIN_SCORE=90</pre>
             borderColor: '#e2e8f0',
             timeVisible: true,
             secondsVisible: false,
-            rightOffset: 30,
-            barSpacing: 7,
+            rightOffset: isMob ? 16 : 30,
+            barSpacing: isMob ? 6 : 7,
           },
         });
         candleSeries.applyOptions({
@@ -2347,12 +2373,15 @@ TELEGRAM_MIN_SCORE=90</pre>
       try {
         const isClean = chartStyle === 'clean-white';
         const isGold = currentSymbol === 'XAUUSD';
+        const isMobInit = window.innerWidth < 640;
+        const initH = getResponsiveChartHeight();
+        priceEl.style.height = initH + 'px';
         priceChart = LightweightCharts.createChart(priceEl, {
           layout: {
             background: { type: 'solid', color: isClean ? '#ffffff' : '#05070d' },
             textColor: isClean ? '#334155' : '#94a3b8',
             fontFamily: isClean ? '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif' : 'JetBrains Mono, monospace',
-            fontSize: 11,
+            fontSize: isMobInit ? 10 : 11,
           },
           grid: {
             vertLines: { visible: !isClean, color: isClean ? 'transparent' : 'rgba(255, 255, 255, 0.035)' },
@@ -2377,7 +2406,7 @@ TELEGRAM_MIN_SCORE=90</pre>
             borderVisible: !isClean,
             borderColor: isClean ? '#f1f5f9' : '#1e293b',
             scaleMargins: {
-              top: isClean ? 0.12 : 0.08,
+              top: isClean ? (isMobInit ? 0.16 : 0.12) : 0.08,
               bottom: isClean ? 0.08 : 0.18,
             },
             alignLabels: true,
@@ -2387,8 +2416,8 @@ TELEGRAM_MIN_SCORE=90</pre>
             borderColor: isClean ? '#e2e8f0' : '#1e293b',
             timeVisible: true,
             secondsVisible: false,
-            rightOffset: isClean ? 30 : 12,
-            barSpacing: isClean ? 7 : 8,
+            rightOffset: isClean ? (isMobInit ? 16 : 30) : (isMobInit ? 8 : 12),
+            barSpacing: isClean ? (isMobInit ? 6 : 7) : (isMobInit ? 6 : 8),
           },
           handleScroll: {
             mouseWheel: true,
@@ -2401,7 +2430,7 @@ TELEGRAM_MIN_SCORE=90</pre>
             mouseWheel: true,
             pinch: true,
           },
-          height: window.innerWidth < 640 ? 380 : currentChartHeight,
+          height: initH,
         });
 
         candleSeries = priceChart.addCandlestickSeries({
@@ -2480,15 +2509,26 @@ TELEGRAM_MIN_SCORE=90</pre>
           inspectPill.textContent = 'O: $' + o + ' H: $' + h + ' L: $' + l + ' C: $' + c + ' (' + sign + diff + ')';
         });
 
-        window.addEventListener('resize', () => {
+        function handleResponsiveChartResize() {
           if (!priceChart || !priceEl) return;
           const isMob = window.innerWidth < 640;
+          const newH = getResponsiveChartHeight();
+          priceEl.style.height = newH + 'px';
           priceChart.applyOptions({
             width: priceEl.clientWidth,
-            height: isMob ? 380 : currentChartHeight,
+            height: newH,
+            layout: { fontSize: isMob ? 10 : 11 },
+            rightPriceScale: {
+              scaleMargins: {
+                top: chartStyle === 'clean-white' ? (isMob ? 0.16 : 0.12) : 0.08,
+                bottom: chartStyle === 'clean-white' ? 0.08 : 0.18,
+              },
+            },
           });
           if (typeof scheduleRRBoxOverlay === 'function') scheduleRRBoxOverlay();
-        });
+        }
+        window.addEventListener('resize', handleResponsiveChartResize);
+        window.addEventListener('orientationchange', () => setTimeout(handleResponsiveChartResize, 180));
 
         if (window.ResizeObserver && priceEl) {
           const ro = new ResizeObserver(() => {
@@ -2984,6 +3024,14 @@ TELEGRAM_MIN_SCORE=90</pre>
               ctx.stroke();
             }
 
+            const isMobCanvas = plotWidth < 520;
+            const maxObCount = isMobCanvas ? 2 : 4;
+            const maxFvgCount = isMobCanvas ? 2 : 3;
+            const maxIfvgCount = isMobCanvas ? 1 : 2;
+            const circleRad = isMobCanvas ? 7.5 : 9.5;
+            const tagPx = isMobCanvas ? '8.5px' : '9.5px';
+            const topSafeY = isMobCanvas ? 30 : 22;
+
             const usedLabels = [];
             function canPlaceLabel(lx, ly, lw, lh) {
               for (let k = 0; k < usedLabels.length; k++) {
@@ -2995,13 +3043,13 @@ TELEGRAM_MIN_SCORE=90</pre>
               return true;
             }
             function drawCleanTag(text, x, y, color, align, italic, bold, bgColor) {
-              const fontStr = (italic ? 'italic ' : '') + (bold ? '700 ' : '600 ') + '9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+              const fontStr = (italic ? 'italic ' : '') + (bold ? '700 ' : '600 ') + tagPx + ' -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
               ctx.font = fontStr;
               const tw = ctx.measureText(text).width;
-              const th = 12;
+              const th = isMobCanvas ? 11 : 12;
               const lx = align === 'right' ? (x - tw) : (align === 'center' ? (x - tw / 2) : x);
               const ly = y - th + 2;
-              if (lx < 4 || lx + tw > plotWidth - 4 || ly < 22 || ly + th > plotHeight - 6) return false;
+              if (lx < 4 || lx + tw > plotWidth - 4 || ly < topSafeY || ly + th > plotHeight - 6) return false;
               if (!canPlaceLabel(lx, ly, tw, th)) return false;
               if (bgColor) {
                 ctx.fillStyle = bgColor;
@@ -3056,7 +3104,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                 .sort((a, b) => (a.isMitigated === b.isMitigated ? b.time - a.time : (a.isMitigated ? 1 : -1)));
 
               const placedObYs = [];
-              for (let i = 0; i < obs.length && activeCounts.ob < 4; i++) {
+              for (let i = 0; i < obs.length && activeCounts.ob < maxObCount; i++) {
                 const o = obs[i];
                 const topP = Math.max(o.high || 0, o.low || 0);
                 const botP = Math.min(o.high || 0, o.low || 0);
@@ -3119,7 +3167,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                 }
               }
 
-              for (let i = 0; i < fvgList.length && activeCounts.fvg < 3; i++) {
+              for (let i = 0; i < fvgList.length && activeCounts.fvg < maxFvgCount; i++) {
                 const f = fvgList[i];
                 const topP = Math.max(f.high || 0, f.low || 0);
                 const botP = Math.min(f.high || 0, f.low || 0);
@@ -3164,7 +3212,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                 .filter((f) => f.x !== null && f.x >= 4 && f.x <= lastV.x + 10)
                 .sort((a, b) => (a.isMitigated === b.isMitigated ? b.time - a.time : (a.isMitigated ? 1 : -1)));
 
-              for (let i = 0; i < ifvgList.length && activeCounts.ifvg < 2; i++) {
+              for (let i = 0; i < ifvgList.length && activeCounts.ifvg < maxIfvgCount; i++) {
                 const f = ifvgList[i];
                 const topP = Math.max(f.high || 0, f.low || 0);
                 const botP = Math.min(f.high || 0, f.low || 0);
@@ -3341,7 +3389,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                 const cp = circlePoints[i];
                 if (cp.y !== null && cp.x > 10 && cp.x < plotWidth - 10) {
                   ctx.beginPath();
-                  ctx.arc(cp.x, cp.y, 9.5, 0, Math.PI * 2);
+                  ctx.arc(cp.x, cp.y, circleRad, 0, Math.PI * 2);
                   ctx.stroke();
                   if (i === 0) {
                     const swLabel = cp.kind === 'LOW' ? 'SSL Sweep' : 'BSL Sweep';
@@ -3406,14 +3454,17 @@ TELEGRAM_MIN_SCORE=90</pre>
 
                 // Fixed horizontal anchor: locked to the origin candle timestamp (NOT sliding with live ticks!)
                 const anchorXRaw = (lz && lz.anchorTime) ? resolveX(lz.anchorTime) : null;
-                const xZoneStart = anchorXRaw !== null ? Math.max(8, anchorXRaw) : Math.max(20, lastV.x - barStep * 14);
-                const fixedBoxW = Math.max(110, Math.min(210, barStep * 24));
+                const xZoneStart = anchorXRaw !== null ? Math.max(8, anchorXRaw) : Math.max(16, lastV.x - barStep * 12);
+                const fixedBoxW = isMobCanvas
+                  ? Math.max(76, Math.min(112, Math.round(plotWidth * 0.36)))
+                  : Math.max(110, Math.min(210, barStep * 24));
                 // Position the R:R box starting cleanly at the activation/origin edge without drifting on every tick
                 const actXRaw = (lz && lz.activatedTime) ? resolveX(lz.activatedTime) : null;
                 let xBoxStart = actXRaw !== null ? actXRaw : Math.max(xZoneStart, lastV.x - barStep * 2);
-                if (xBoxStart > plotWidth - 95) xBoxStart = plotWidth - 95;
-                const xBoxEnd = Math.min(plotWidth - 8, xBoxStart + fixedBoxW);
-                const boxW = Math.max(60, xBoxEnd - xBoxStart);
+                const minRightRoom = isMobCanvas ? 74 : 95;
+                if (xBoxStart > plotWidth - minRightRoom) xBoxStart = plotWidth - minRightRoom;
+                const xBoxEnd = Math.min(plotWidth - 6, xBoxStart + fixedBoxW);
+                const boxW = Math.max(54, xBoxEnd - xBoxStart);
 
                 if (yEntry !== null) {
                   // 5A. Exact Structural POI Zone (anchored strictly to real zoneTop / zoneBottom prices!)
@@ -3424,19 +3475,21 @@ TELEGRAM_MIN_SCORE=90</pre>
                   if (yZt !== null && yZb !== null) {
                     const poiTop = Math.min(yZt, yZb);
                     const poiH = Math.max(10, Math.abs(yZb - yZt));
-                    const grayX2 = Math.min(plotWidth - 4, xBoxEnd + 8);
+                    const grayX2 = Math.min(plotWidth - 4, xBoxEnd + 6);
                     ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
-                    ctx.fillRect(xZoneStart, poiTop, Math.max(28, grayX2 - xZoneStart), poiH);
-                    if (xBoxStart - xZoneStart > 55) {
-                      drawCleanTag('POI · ' + zoneLabel, xZoneStart + 6, poiTop + poiH / 2 + 3, '#334155', 'left', true, true, 'rgba(255,255,255,0.78)');
-                    } else {
-                      drawCleanTag('POI · ' + zoneLabel, xBoxStart - 6, poiTop + poiH / 2 + 3, '#334155', 'right', true, true, 'rgba(255,255,255,0.82)');
+                    ctx.fillRect(xZoneStart, poiTop, Math.max(24, grayX2 - xZoneStart), poiH);
+                    if (!isMobCanvas) {
+                      if (xBoxStart - xZoneStart > 55) {
+                        drawCleanTag('POI · ' + zoneLabel, xZoneStart + 6, poiTop + poiH / 2 + 3, '#334155', 'left', true, true, 'rgba(255,255,255,0.78)');
+                      } else {
+                        drawCleanTag('POI · ' + zoneLabel, xBoxStart - 6, poiTop + poiH / 2 + 3, '#334155', 'right', true, true, 'rgba(255,255,255,0.82)');
+                      }
                     }
                   }
 
                   // 5B. Exact Locked Two-Tone Position R:R Box (Exact Entry, Exact SL, Exact TP1/TP2 — ZERO distortion!)
-                  const clampedTp2 = yTp2 !== null ? Math.max(6, Math.min(plotHeight - 6, yTp2)) : (isSetupLong ? 10 : plotHeight - 10);
-                  const clampedSl = ySl !== null ? Math.max(6, Math.min(plotHeight - 6, ySl)) : (isSetupLong ? plotHeight - 10 : 10);
+                  const clampedTp2 = yTp2 !== null ? Math.max(topSafeY + 2, Math.min(plotHeight - 6, yTp2)) : (isSetupLong ? topSafeY + 4 : plotHeight - 10);
+                  const clampedSl = ySl !== null ? Math.max(topSafeY + 2, Math.min(plotHeight - 6, ySl)) : (isSetupLong ? plotHeight - 10 : topSafeY + 4);
 
                   // Profit Zone (Mint-Teal: Exact Entry -> Exact TP2)
                   ctx.fillStyle = 'rgba(72, 200, 174, 0.26)';
@@ -3458,7 +3511,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                   ctx.setLineDash([]);
 
                   // Exact TP1 Intermediate Target Dotted Line
-                  if (yTp1 !== null && yTp1 > 10 && yTp1 < plotHeight - 10 && Math.abs(yTp1 - yEntry) > 12 && Math.abs(yTp1 - clampedTp2) > 12) {
+                  if (yTp1 !== null && yTp1 > topSafeY + 6 && yTp1 < plotHeight - 10 && Math.abs(yTp1 - yEntry) > 14 && Math.abs(yTp1 - clampedTp2) > 14) {
                     const yT1Snap = Math.round(yTp1) + 0.5;
                     ctx.strokeStyle = 'rgba(13, 148, 136, 0.65)';
                     ctx.lineWidth = 0.9;
@@ -3468,20 +3521,25 @@ TELEGRAM_MIN_SCORE=90</pre>
                     ctx.lineTo(xBoxEnd, yT1Snap);
                     ctx.stroke();
                     ctx.setLineDash([]);
-                    drawCleanTag('TP1 ' + tp1Price.toFixed(dec), xBoxEnd - 4, yT1Snap - 3, '#0f766e', 'right', false, true, 'rgba(255,255,255,0.78)');
+                    if (!isMobCanvas) {
+                      drawCleanTag('TP1 ' + tp1Price.toFixed(dec), xBoxEnd - 4, yT1Snap - 3, '#0f766e', 'right', false, true, 'rgba(255,255,255,0.78)');
+                    }
                   }
 
                   // Exact Price Tags cleanly placed on right edge of Locked Box (TP, TP1, Entry, SL — zero collision!)
                   const rrStr = (Math.abs(tp2Price - entryPrice) / Math.max(0.01, Math.abs(entryPrice - stopLoss))).toFixed(1);
-                  drawCleanTag('TP ' + tp2Price.toFixed(dec) + ' (1:' + rrStr + ')', xBoxEnd - 4, isSetupLong ? clampedTp2 + 12 : clampedTp2 - 4, '#065f46', 'right', false, true, 'rgba(255,255,255,0.86)');
+                  const tpTxt = isMobCanvas ? ('TP ' + tp2Price.toFixed(1)) : ('TP ' + tp2Price.toFixed(dec) + ' (1:' + rrStr + ')');
+                  drawCleanTag(tpTxt, xBoxEnd - 3, isSetupLong ? clampedTp2 + 11 : clampedTp2 - 4, '#065f46', 'right', false, true, 'rgba(255,255,255,0.88)');
 
                   const dirWord = isSetupLong ? 'BUY' : 'SELL';
                   const stLabel = statusStr === 'PENDING' ? 'LIMIT' : statusStr.replace('_', ' ');
                   const entBadgeColor = statusStr === 'SL_HIT' ? '#be123c' : (statusStr === 'TP2_HIT' || statusStr === 'TP1_HIT' ? '#047857' : '#0f172a');
-                  drawCleanTag(dirWord + ' ' + stLabel + ' ' + entryPrice.toFixed(dec), xBoxEnd - 4, yEntSnap - 4, entBadgeColor, 'right', false, true, 'rgba(255,255,255,0.92)');
+                  const entTxt = isMobCanvas ? (dirWord + ' ' + entryPrice.toFixed(1)) : (dirWord + ' ' + stLabel + ' ' + entryPrice.toFixed(dec));
+                  drawCleanTag(entTxt, xBoxEnd - 3, yEntSnap - 4, entBadgeColor, 'right', false, true, 'rgba(255,255,255,0.92)');
 
-                  const slLabelY = isSetupLong ? Math.min(plotHeight - 6, clampedSl + 12) : Math.max(26, clampedSl - 4);
-                  drawCleanTag('SL ' + stopLoss.toFixed(dec), xBoxEnd - 4, slLabelY, '#9f1239', 'right', false, true, 'rgba(255,255,255,0.90)');
+                  const slLabelY = isSetupLong ? Math.min(plotHeight - 6, clampedSl + 11) : Math.max(topSafeY + 10, clampedSl - 4);
+                  const slTxt = isMobCanvas ? ('SL ' + stopLoss.toFixed(1)) : ('SL ' + stopLoss.toFixed(dec));
+                  drawCleanTag(slTxt, xBoxEnd - 3, slLabelY, '#9f1239', 'right', false, true, 'rgba(255,255,255,0.90)');
 
                   // 5C. Accurate Projected Path Arrow (ONLY guides from live candle into exact locked Entry -> exact TP2!)
                   const curPrice = (typeof lastKnownBid === 'number' && lastKnownBid > 0) ? lastKnownBid : lastV.close;
@@ -3542,32 +3600,63 @@ TELEGRAM_MIN_SCORE=90</pre>
 
             // --- LAYER 7: Crisp Top-Left TradingView Institutional SMC Header Strip ---
             const isMt5Live = Boolean(window._isMt5LiveFeed || (currentAnalysis && String(currentAnalysis.dataSource || '').includes('MT5 LIVE')));
-            const legendParts = [
-              { label: currentSymbol + ' · ' + String(currentTf || '15m').toUpperCase(), color: '#0f172a', bold: true },
-              { label: isMt5Live ? '● MT5 LIVE' : '● SPOT', color: isMt5Live ? '#059669' : '#64748b', bold: true },
-              ...(lz ? [{ label: '🔒 ' + lz.direction + ' @ ' + lz.entry.toFixed(2) + ' (' + lz.zoneType + ')', color: '#1d3b8b', bold: true }] : []),
-              { label: 'FVG (' + activeCounts.fvg + ')', color: '#0f766e', dot: 'rgba(62,198,170,0.85)' },
-              { label: 'iFVG (' + activeCounts.ifvg + ')', color: '#312e81', dot: 'rgba(99,102,241,0.85)' },
-              { label: 'OB (' + activeCounts.ob + ')', color: '#881337', dot: 'rgba(214,114,130,0.85)' },
-              { label: 'BOS', color: '#1e293b' },
-              { label: 'MSS', color: '#1d3b8b' },
-              { label: 'Sweep', color: '#475569' },
-              ...(activeCounts.cisd > 0 ? [{ label: 'CISD', color: '#312e81' }] : []),
-            ];
-            let lxCursor = 10;
-            const lyTop = 16;
             ctx.textAlign = 'left';
-            for (let i = 0; i < legendParts.length; i++) {
-              const part = legendParts[i];
-              if (part.dot) {
-                ctx.fillStyle = part.dot;
-                ctx.fillRect(lxCursor, lyTop - 7, 7, 7);
-                lxCursor += 10;
+            if (isMobCanvas) {
+              // Compact 2-Line Mobile Header (zero right-edge clipping!)
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+              ctx.fillRect(0, 0, plotWidth, 29);
+
+              let mx = 8;
+              const row1 = [
+                { label: currentSymbol + ' · ' + String(currentTf || '15m').toUpperCase(), color: '#0f172a', bold: true },
+                { label: isMt5Live ? '● MT5' : '● SPOT', color: isMt5Live ? '#059669' : '#64748b', bold: true },
+                { label: 'FVG(' + activeCounts.fvg + ')', color: '#0f766e' },
+                { label: 'iFVG(' + activeCounts.ifvg + ')', color: '#312e81' },
+                { label: 'OB(' + activeCounts.ob + ')', color: '#881337' },
+              ];
+              for (let i = 0; i < row1.length; i++) {
+                const p = row1[i];
+                ctx.font = (p.bold ? '700 ' : '600 ') + '9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+                const w = ctx.measureText(p.label).width;
+                if (mx + w > plotWidth - 4) break;
+                ctx.fillStyle = p.color;
+                ctx.fillText(p.label, mx, 12);
+                mx += w + 7;
               }
-              ctx.font = (part.bold ? '700 ' : '600 ') + '10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
-              ctx.fillStyle = part.color;
-              ctx.fillText(part.label, lxCursor, lyTop);
-              lxCursor += ctx.measureText(part.label).width + 11;
+
+              if (lz) {
+                const line2 = '🔒 ' + lz.direction + ' @ ' + lz.entry.toFixed(2) + ' · ' + lz.zoneType + ' (1:' + lz.rrRatio.toFixed(1) + ')';
+                ctx.font = '700 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+                ctx.fillStyle = '#1d3b8b';
+                ctx.fillText(line2, 8, 24);
+              }
+            } else {
+              const legendParts = [
+                { label: currentSymbol + ' · ' + String(currentTf || '15m').toUpperCase(), color: '#0f172a', bold: true },
+                { label: isMt5Live ? '● MT5 LIVE' : '● SPOT', color: isMt5Live ? '#059669' : '#64748b', bold: true },
+                ...(lz ? [{ label: '🔒 ' + lz.direction + ' @ ' + lz.entry.toFixed(2) + ' (' + lz.zoneType + ')', color: '#1d3b8b', bold: true }] : []),
+                { label: 'FVG (' + activeCounts.fvg + ')', color: '#0f766e', dot: 'rgba(62,198,170,0.85)' },
+                { label: 'iFVG (' + activeCounts.ifvg + ')', color: '#312e81', dot: 'rgba(99,102,241,0.85)' },
+                { label: 'OB (' + activeCounts.ob + ')', color: '#881337', dot: 'rgba(214,114,130,0.85)' },
+                { label: 'BOS', color: '#1e293b' },
+                { label: 'MSS', color: '#1d3b8b' },
+                { label: 'Sweep', color: '#475569' },
+                ...(activeCounts.cisd > 0 ? [{ label: 'CISD', color: '#312e81' }] : []),
+              ];
+              let lxCursor = 10;
+              const lyTop = 16;
+              for (let i = 0; i < legendParts.length; i++) {
+                const part = legendParts[i];
+                if (part.dot) {
+                  ctx.fillStyle = part.dot;
+                  ctx.fillRect(lxCursor, lyTop - 7, 7, 7);
+                  lxCursor += 10;
+                }
+                ctx.font = (part.bold ? '700 ' : '600 ') + '10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+                ctx.fillStyle = part.color;
+                ctx.fillText(part.label, lxCursor, lyTop);
+                lxCursor += ctx.measureText(part.label).width + 11;
+              }
             }
           }
         }
@@ -4530,10 +4619,11 @@ TELEGRAM_MIN_SCORE=90</pre>
           const frameKey = currentSymbol + ':' + data.timeframe + ':' + chartStyle;
           if (chartStyle === 'clean-white' && window._lastFramedChartKey !== frameKey && candles.length > 20) {
             window._lastFramedChartKey = frameKey;
-            const showBars = Math.min(candles.length, 95);
+            const isMobFrame = window.innerWidth < 640;
+            const showBars = Math.min(candles.length, isMobFrame ? 46 : 95);
             priceChart.timeScale().setVisibleLogicalRange({
               from: Math.max(0, candles.length - showBars),
-              to: candles.length + 32,
+              to: candles.length + (isMobFrame ? 16 : 32),
             });
           }
           if (showEmaLines) {
@@ -6113,10 +6203,11 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (!priceChart) return;
       const totalBars = (currentAnalysis && currentAnalysis.series) ? currentAnalysis.series.length : 0;
       if (chartStyle === 'clean-white' && totalBars > 20) {
-        const showBars = Math.min(totalBars, 95);
+        const isMobZoom = window.innerWidth < 640;
+        const showBars = Math.min(totalBars, isMobZoom ? 46 : 95);
         priceChart.timeScale().setVisibleLogicalRange({
           from: Math.max(0, totalBars - showBars),
-          to: totalBars + 32,
+          to: totalBars + (isMobZoom ? 16 : 32),
         });
       } else {
         priceChart.timeScale().fitContent();
