@@ -84,55 +84,66 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   <!-- Institutional Sticky Header -->
   <header class="border-b border-slate-800/80 bg-[#07090e]/95 sticky top-0 z-40 backdrop-blur-md">
     <div class="max-w-[1600px] mx-auto px-3 sm:px-4 py-2 flex flex-col md:flex-row items-center justify-between gap-2">
-      <!-- Left: Brand + Symbol Switcher Segmented Control -->
-      <div class="flex items-center justify-between w-full md:w-auto gap-3">
-        <div class="flex items-center gap-2.5 shrink-0">
-          <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-400 to-amber-500 flex items-center justify-center font-black text-slate-950 text-xs mono shrink-0 shadow-sm shadow-amber-400/20">
-            4C
-          </div>
-          <div>
-            <div class="flex items-center gap-1.5 sm:gap-2">
-              <span id="headerSymbolTitle" class="font-extrabold text-sm sm:text-base tracking-tight text-white">XAU/USD</span>
-              <span class="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                LIVE
-              </span>
+      <!-- Left: Brand + Mobile Utility Row -->
+      <div class="flex flex-col md:flex-row md:items-center gap-2 w-full md:w-auto">
+        <div class="flex items-center justify-between w-full md:w-auto gap-2">
+          <div class="flex items-center gap-2 shrink-0 min-w-0">
+            <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-gradient-to-br from-amber-400 to-amber-500 flex items-center justify-center font-black text-slate-950 text-xs mono shrink-0 shadow-sm shadow-amber-400/20">
+              4C
             </div>
-            <span id="sourceBadge" class="text-[10px] text-slate-400 block truncate max-w-[200px] sm:max-w-none">4-Confluence V3.0 (Sweep + MSS + FVG CE 50%)</span>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span id="headerSymbolTitle" class="font-extrabold text-sm sm:text-base tracking-tight text-white whitespace-nowrap">XAU/USD</span>
+                <span class="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                  LIVE
+                </span>
+              </div>
+              <span id="sourceBadge" class="text-[10px] text-slate-400 block truncate max-w-[165px] sm:max-w-none">4-Confluence V3.0 (Sweep + MSS + FVG)</span>
+            </div>
+          </div>
+
+          <!-- Mobile utility shortcuts -->
+          <div class="flex items-center gap-1 md:hidden shrink-0">
+            <button onclick="openMt5Modal()" class="p-1.5 rounded-lg text-xs font-bold bg-amber-500/10 border border-amber-500/30 text-amber-300 flex items-center gap-1" title="MetaTrader 5 Real-Time Live Feed">
+              <span class="w-1.5 h-1.5 rounded-full bg-slate-500" id="mt5StatusDotMob"></span>
+              <span>⚡</span>
+            </button>
+            <button onclick="openTelegramModal()" class="p-1.5 rounded-lg text-xs font-bold bg-sky-500/10 border border-sky-500/30 text-sky-300" title="Telegram">
+              <span>📱</span>
+            </button>
+            <button onclick="toggleAudio()" class="p-1.5 rounded-lg text-xs font-bold bg-slate-900 border border-slate-700 text-slate-300" title="Sound">
+              <span id="soundIconMob">🔊</span>
+            </button>
+            <button onclick="toggleHotkeysModal(true)" class="p-1.5 rounded-lg text-xs font-bold bg-slate-900 border border-slate-700 text-slate-300" title="Shortcuts">
+              <span>⌨️</span>
+            </button>
           </div>
         </div>
 
-        <!-- Segmented Symbol Selector Pills -->
-        <div class="inline-flex rounded-lg bg-slate-900/90 p-0.5 border border-slate-800/90 gap-0.5">
-          <button onclick="switchSymbol('XAUUSD')" id="sym-XAUUSD" class="px-2.5 py-1 rounded-md text-xs font-black transition-all bg-amber-400 text-slate-950 flex items-center gap-1 shadow-sm">
-            <span>🪙</span><span class="hidden xs:inline">Gold</span>
-          </button>
-          <button onclick="switchSymbol('BTCUSD')" id="sym-BTCUSD" class="px-2.5 py-1 rounded-md text-xs font-bold transition-all text-slate-400 hover:text-white flex items-center gap-1">
-            <span>₿</span><span class="hidden xs:inline">BTC</span>
-          </button>
-          <button onclick="switchSymbol('ETHUSD')" id="sym-ETHUSD" class="px-2.5 py-1 rounded-md text-xs font-bold transition-all text-slate-400 hover:text-white flex items-center gap-1">
-            <span>Ξ</span><span class="hidden xs:inline">ETH</span>
-          </button>
-          <button onclick="switchSymbol('SOLUSD')" id="sym-SOLUSD" class="px-2.5 py-1 rounded-md text-xs font-bold transition-all text-slate-400 hover:text-white flex items-center gap-1">
-            <span>◎</span><span class="hidden xs:inline">SOL</span>
-          </button>
-        </div>
+        <!-- Clean 1-Click XAU vs Crypto Market Filter (Default: XAU) -->
+        <div class="flex items-center gap-1.5 w-full md:w-auto overflow-x-auto scrollbar-none">
+          <div class="inline-flex rounded-lg bg-slate-900/95 p-0.5 border border-slate-700/80 gap-0.5 shadow-inner shrink-0">
+            <button onclick="switchMarketCategory('XAU')" id="mkt-XAU" class="px-2.5 sm:px-3 py-1 rounded-md text-xs font-black transition-all bg-amber-400 text-slate-950 flex items-center gap-1 shadow-sm whitespace-nowrap">
+              <span>◆</span><span>XAU</span>
+            </button>
+            <button onclick="switchMarketCategory('CRYPTO')" id="mkt-CRYPTO" class="px-2.5 sm:px-3 py-1 rounded-md text-xs font-bold transition-all text-slate-300 hover:text-white flex items-center gap-1 whitespace-nowrap">
+              <span>₿</span><span>Crypto</span>
+            </button>
+          </div>
 
-        <!-- Mobile utility shortcuts -->
-        <div class="flex items-center gap-1 md:hidden">
-          <button onclick="openMt5Modal()" class="p-1.5 rounded-lg text-xs font-bold bg-amber-500/10 border border-amber-500/30 text-amber-300 flex items-center gap-1" title="MetaTrader 5 Real-Time Live Feed">
-            <span class="w-1.5 h-1.5 rounded-full bg-slate-500" id="mt5StatusDotMob"></span>
-            <span>⚡</span>
-          </button>
-          <button onclick="openTelegramModal()" class="p-1.5 rounded-lg text-xs font-bold bg-sky-500/10 border border-sky-500/30 text-sky-300" title="Telegram">
-            <span>📱</span>
-          </button>
-          <button onclick="toggleAudio()" class="p-1.5 rounded-lg text-xs font-bold bg-slate-900 border border-slate-700 text-slate-300" title="Sound">
-            <span id="soundIconMob">🔊</span>
-          </button>
-          <button onclick="toggleHotkeysModal(true)" class="p-1.5 rounded-lg text-xs font-bold bg-slate-900 border border-slate-700 text-slate-300" title="Shortcuts">
-            <span>⌨️</span>
-          </button>
+          <!-- Crypto Coin Sub-Pills (Shown automatically when Crypto is selected) -->
+          <div id="cryptoSubSelector" class="hidden inline-flex rounded-lg bg-slate-900/90 p-0.5 border border-indigo-500/40 gap-0.5 shrink-0">
+            <button onclick="switchSymbol('BTCUSD')" id="sym-BTCUSD" class="px-2 py-1 rounded-md text-[11px] font-black transition-all bg-indigo-500 text-white flex items-center gap-0.5 whitespace-nowrap">
+              <span>₿</span><span>BTC</span>
+            </button>
+            <button onclick="switchSymbol('ETHUSD')" id="sym-ETHUSD" class="px-2 py-1 rounded-md text-[11px] font-bold transition-all text-slate-400 hover:text-white flex items-center gap-0.5 whitespace-nowrap">
+              <span>Ξ</span><span>ETH</span>
+            </button>
+            <button onclick="switchSymbol('SOLUSD')" id="sym-SOLUSD" class="px-2 py-1 rounded-md text-[11px] font-bold transition-all text-slate-400 hover:text-white flex items-center gap-0.5 whitespace-nowrap">
+              <span>◎</span><span>SOL</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -252,6 +263,19 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         </div>
 
         <div class="flex items-center gap-1.5 flex-wrap">
+          <!-- Market Filter Pills (Default: XAU) -->
+          <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-950/90 border border-slate-700/80 text-[10px] mono">
+            <button id="radarMktXau" onclick="setRadarMarketFilter('XAU')" class="px-2 py-1 rounded font-black bg-amber-400 text-slate-950 transition">
+              ◆ XAU
+            </button>
+            <button id="radarMktCrypto" onclick="setRadarMarketFilter('CRYPTO')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition">
+              ₿ Crypto
+            </button>
+            <button id="radarMktAll" onclick="setRadarMarketFilter('ALL')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition">
+              All
+            </button>
+          </div>
+
           <!-- Filter Tabs -->
           <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-950/80 border border-slate-800 text-[10px] mono">
             <button id="radarFilterAll" onclick="setRadarFilter('ALL')" class="px-2 py-1 rounded font-black bg-amber-400 text-slate-950 transition">
@@ -1371,7 +1395,9 @@ TELEGRAM_MIN_SCORE=90</pre>
   </div>
 
   <script>
-    let currentSymbol = localStorage.getItem('selectedSymbol') || 'XAUUSD';
+    let currentSymbol = 'XAUUSD';
+    let currentMarketMode = 'XAU'; // Default strictly to XAU (Gold)
+    let lastCryptoSymbol = 'BTCUSD';
     let currentTf = '15m';
     let signalListFilter = 'ALL';
     let chartStyle = localStorage.getItem('chartStyle') || 'clean-white';
@@ -1393,8 +1419,9 @@ TELEGRAM_MIN_SCORE=90</pre>
     let lastKnownVolumeData = [];
     let countdownInterval = null;
 
-    // Cross-Market Signal Radar State
+    // Cross-Market Signal Radar State (Default: XAU Only)
     let radarSignals = [];
+    let radarMarketFilter = 'XAU';
     let radarFilter = 'ALL';
     let isRadarScanning = false;
 
@@ -1414,10 +1441,30 @@ TELEGRAM_MIN_SCORE=90</pre>
       return { mult: 10, unit: 'pips', asset: 'oz', label: 'XAU/USD' };
     }
 
+    function switchMarketCategory(mode) {
+      currentMarketMode = mode === 'CRYPTO' ? 'CRYPTO' : 'XAU';
+      const targetSym = currentMarketMode === 'XAU' ? 'XAUUSD' : (lastCryptoSymbol || 'BTCUSD');
+      setRadarMarketFilter(currentMarketMode, true);
+      if (currentSymbol !== targetSym) {
+        switchSymbol(targetSym);
+      } else {
+        updateSymbolButtons();
+      }
+      showToast(currentMarketMode === 'XAU' ? '🪙 Filter: XAU (Gold)' : '₿ Filter: Crypto (' + targetSym.replace('USD', '') + ')');
+    }
+
     function switchSymbol(sym) {
-      if (currentSymbol === sym) return;
+      const nextMode = sym === 'XAUUSD' ? 'XAU' : 'CRYPTO';
+      currentMarketMode = nextMode;
+      if (nextMode === 'CRYPTO') lastCryptoSymbol = sym;
+      if (radarMarketFilter !== 'ALL' && radarMarketFilter !== nextMode) {
+        setRadarMarketFilter(nextMode, true);
+      }
+      if (currentSymbol === sym) {
+        updateSymbolButtons();
+        return;
+      }
       currentSymbol = sym;
-      localStorage.setItem('selectedSymbol', sym);
       updateSymbolButtons();
       lastKnownBid = null;
       lastGridSig = '';
@@ -1428,27 +1475,50 @@ TELEGRAM_MIN_SCORE=90</pre>
     }
 
     function updateSymbolButtons() {
-      ['XAUUSD', 'BTCUSD', 'ETHUSD', 'SOLUSD'].forEach((s) => {
+      const isXau = currentMarketMode === 'XAU';
+      const btnXau = document.getElementById('mkt-XAU');
+      const btnCrypto = document.getElementById('mkt-CRYPTO');
+      const subBox = document.getElementById('cryptoSubSelector');
+
+      if (btnXau) {
+        btnXau.className = isXau
+          ? 'px-2.5 sm:px-3 py-1 rounded-md text-xs font-black transition-all bg-amber-400 text-slate-950 flex items-center gap-1 shadow-sm whitespace-nowrap'
+          : 'px-2.5 sm:px-3 py-1 rounded-md text-xs font-bold transition-all text-slate-300 hover:text-white flex items-center gap-1 whitespace-nowrap';
+      }
+      if (btnCrypto) {
+        btnCrypto.className = !isXau
+          ? 'px-2.5 sm:px-3 py-1 rounded-md text-xs font-black transition-all bg-indigo-500 text-white flex items-center gap-1 shadow-sm whitespace-nowrap'
+          : 'px-2.5 sm:px-3 py-1 rounded-md text-xs font-bold transition-all text-slate-300 hover:text-white flex items-center gap-1 whitespace-nowrap';
+      }
+      if (subBox) {
+        if (isXau) subBox.classList.add('hidden');
+        else subBox.classList.remove('hidden');
+      }
+
+      ['BTCUSD', 'ETHUSD', 'SOLUSD'].forEach((s) => {
         const btn = document.getElementById('sym-' + s);
         if (!btn) return;
         if (s === currentSymbol) {
-          btn.className = 'px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-xs font-black transition-all bg-amber-400 text-slate-950 flex items-center gap-1 shadow-sm';
+          btn.className = 'px-2 py-1 rounded-md text-[11px] font-black transition-all bg-indigo-500 text-white flex items-center gap-0.5 shadow-sm';
         } else {
-          btn.className = 'px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-xs font-bold transition-all text-slate-400 hover:text-white flex items-center gap-1';
+          btn.className = 'px-2 py-1 rounded-md text-[11px] font-bold transition-all text-slate-400 hover:text-white flex items-center gap-0.5';
         }
       });
+
       const headerTitle = document.getElementById('headerSymbolTitle');
       if (headerTitle) {
-        const map = { XAUUSD: 'XAU/USD MASTER', BTCUSD: 'BTC/USD MASTER', ETHUSD: 'ETH/USD MASTER', SOLUSD: 'SOL/USD MASTER' };
-        headerTitle.textContent = map[currentSymbol] || currentSymbol + ' MASTER';
+        const map = { XAUUSD: 'XAU/USD', BTCUSD: 'BTC/USD', ETHUSD: 'ETH/USD', SOLUSD: 'SOL/USD' };
+        headerTitle.textContent = map[currentSymbol] || currentSymbol;
       }
     }
 
     function switchSymbolAndTf(sym, tf) {
       let changed = false;
+      const nextMode = sym === 'XAUUSD' ? 'XAU' : 'CRYPTO';
+      currentMarketMode = nextMode;
+      if (nextMode === 'CRYPTO') lastCryptoSymbol = sym;
       if (currentSymbol !== sym) {
         currentSymbol = sym;
-        localStorage.setItem('selectedSymbol', sym);
         updateSymbolButtons();
         lastKnownBid = null;
         lastGridSig = '';
@@ -1473,6 +1543,26 @@ TELEGRAM_MIN_SCORE=90</pre>
       const hero = document.getElementById('heroBanner');
       if (hero) {
         hero.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+
+    function setRadarMarketFilter(mkt, silent) {
+      radarMarketFilter = mkt;
+      const map = { XAU: 'radarMktXau', CRYPTO: 'radarMktCrypto', ALL: 'radarMktAll' };
+      ['XAU', 'CRYPTO', 'ALL'].forEach((k) => {
+        const btn = document.getElementById(map[k]);
+        if (!btn) return;
+        if (k === mkt) {
+          btn.className = k === 'CRYPTO'
+            ? 'px-2 py-1 rounded font-black bg-indigo-500 text-white transition'
+            : 'px-2 py-1 rounded font-black bg-amber-400 text-slate-950 transition';
+        } else {
+          btn.className = 'px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition';
+        }
+      });
+      renderSignalRadar();
+      if (!silent) {
+        showToast('🎯 Radar Market: ' + (mkt === 'XAU' ? '🪙 XAU Only' : mkt === 'CRYPTO' ? '₿ Crypto Only' : 'All Markets'));
       }
     }
 
@@ -1504,10 +1594,6 @@ TELEGRAM_MIN_SCORE=90</pre>
         if (data.signals && Array.isArray(data.signals)) {
           radarSignals = data.signals;
           renderSignalRadar();
-          const badge = document.getElementById('radarCountBadge');
-          if (badge && data.summary) {
-            badge.textContent = data.summary.totalSignals + ' Signals (' + data.summary.inZoneCount + ' In Zone • ' + data.summary.aPlusCount + ' A+)';
-          }
         }
       } catch (err) {
         console.warn('Failed to fetch radar signals:', err);
@@ -1521,21 +1607,35 @@ TELEGRAM_MIN_SCORE=90</pre>
       const container = document.getElementById('radarCardsContainer');
       if (!container) return;
 
-      let filtered = radarSignals;
+      let marketScoped = radarSignals;
+      if (radarMarketFilter === 'XAU') {
+        marketScoped = radarSignals.filter((s) => s.symbol === 'XAUUSD');
+      } else if (radarMarketFilter === 'CRYPTO') {
+        marketScoped = radarSignals.filter((s) => s.symbol !== 'XAUUSD');
+      }
+
+      let filtered = marketScoped;
       if (radarFilter === 'IN_ZONE') {
-        filtered = radarSignals.filter((s) => s.proximityState === 'IN_ZONE');
+        filtered = marketScoped.filter((s) => s.proximityState === 'IN_ZONE');
       } else if (radarFilter === 'A_PLUS') {
-        filtered = radarSignals.filter((s) => s.grade === 'A+' || s.score >= 90);
+        filtered = marketScoped.filter((s) => s.grade === 'A+' || s.score >= 90);
       } else if (radarFilter === 'ACTIVE') {
-        filtered = radarSignals.filter((s) => s.isActivated || s.proximityState === 'ACTIVE');
+        filtered = marketScoped.filter((s) => s.isActivated || s.proximityState === 'ACTIVE');
+      }
+
+      const badge = document.getElementById('radarCountBadge');
+      if (badge) {
+        const inZoneCnt = filtered.filter((s) => s.proximityState === 'IN_ZONE').length;
+        const mktTag = radarMarketFilter === 'XAU' ? 'XAU' : radarMarketFilter === 'CRYPTO' ? 'Crypto' : 'All';
+        badge.textContent = mktTag + ': ' + filtered.length + ' Setups (' + inZoneCnt + ' In Zone)';
       }
 
       if (filtered.length === 0) {
         container.innerHTML = [
           '<div class="w-full py-5 text-center text-xs text-slate-400 panel rounded-xl border border-dashed border-slate-800">',
-          '<span>No setups found matching filter: <strong class="text-amber-300">' + radarFilter + '</strong>. Tap </span>',
+          '<span>No <strong class="text-amber-300">' + radarMarketFilter + '</strong> setups matching <strong class="text-amber-300">' + radarFilter + '</strong>. Tap </span>',
           '<button onclick="setRadarFilter(\\'ALL\\')" class="text-amber-400 font-bold underline">All Setups</button>',
-          '<span> to view all live market signals.</span>',
+          '<span> or switch market filter.</span>',
           '</div>'
         ].join('');
         return;
