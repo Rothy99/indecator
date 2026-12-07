@@ -83,6 +83,7 @@ export interface LiveSpotQuote {
   spreadPips: number;
   timestamp: number;
   source: string;
+  isLive?: boolean;
 }
 
 export interface Mt5ConnectionStatus {
@@ -209,6 +210,7 @@ export function ingestMt5Feed(payload: Mt5FeedPayload): { success: boolean; symb
       spreadPips,
       timestamp: now,
       source: `⚡ MT5 LIVE DIRECT (${mt5Status.broker})`,
+      isLive: true,
     };
 
     quotesBySymbol[symbol] = quote;
@@ -224,6 +226,10 @@ export function ingestMt5Feed(payload: Mt5FeedPayload): { success: boolean; symb
       const existing = rawStore.get(storeKey);
       if (existing && existing.isMt5Direct && existing.rawCandles.length > 0) {
         const lastBar = existing.rawCandles[existing.rawCandles.length - 1];
+        // Sanity guard: reject impossible >2.5% single-tick spikes
+        if (lastBar.close > 0 && Math.abs(bid - lastBar.close) / lastBar.close > 0.025) {
+          continue;
+        }
         const step = tfSteps[activeTf];
         const barBucket = Math.floor(nowSec / step) * step;
         if (barBucket > lastBar.time && barBucket - lastBar.time <= step * 3) {
@@ -293,39 +299,43 @@ interface RawTimeframeStore {
 const quotesBySymbol: Record<SupportedSymbol, LiveSpotQuote> = {
   XAUUSD: {
     symbol: 'XAUUSD',
-    bid: 3587.0,
-    ask: 3587.6,
-    mid: 3587.3,
+    bid: 0,
+    ask: 0,
+    mid: 0,
     spreadPips: 6.0,
     timestamp: Date.now(),
-    source: 'MT5 Spot XAU/USD (Swissquote Institutional Feed)',
+    source: 'Awaiting Live XAU/USD Feed',
+    isLive: false,
   },
   BTCUSD: {
     symbol: 'BTCUSD',
-    bid: 67200.0,
-    ask: 67205.0,
-    mid: 67202.5,
+    bid: 0,
+    ask: 0,
+    mid: 0,
     spreadPips: 5.0,
     timestamp: Date.now(),
-    source: 'Kraken / Yahoo Live Spot BTC/USD',
+    source: 'Awaiting Live BTC/USD Feed',
+    isLive: false,
   },
   ETHUSD: {
     symbol: 'ETHUSD',
-    bid: 1910.0,
-    ask: 1910.5,
-    mid: 1910.25,
+    bid: 0,
+    ask: 0,
+    mid: 0,
     spreadPips: 5.0,
     timestamp: Date.now(),
-    source: 'Kraken / Yahoo Live Spot ETH/USD',
+    source: 'Awaiting Live ETH/USD Feed',
+    isLive: false,
   },
   SOLUSD: {
     symbol: 'SOLUSD',
-    bid: 75.8,
-    ask: 75.85,
-    mid: 75.825,
+    bid: 0,
+    ask: 0,
+    mid: 0,
     spreadPips: 5.0,
     timestamp: Date.now(),
-    source: 'Kraken / Yahoo Live Spot SOL/USD',
+    source: 'Awaiting Live SOL/USD Feed',
+    isLive: false,
   },
 };
 
@@ -405,6 +415,7 @@ async function pollSwissquoteSpotXau(): Promise<void> {
         spreadPips,
         timestamp: data?.[0]?.ts || Date.now(),
         source: 'MT5 Live Spot XAU/USD (Swissquote Feed)',
+        isLive: true,
       };
 
       quotesBySymbol.XAUUSD = quote;
@@ -501,6 +512,7 @@ async function pollKrakenCrypto(): Promise<void> {
           spreadPips: round2(a - b),
           timestamp: Date.now(),
           source: 'Kraken Live Institutional Feed (BTC/USD)',
+          isLive: true,
         };
       }
     }
@@ -517,6 +529,7 @@ async function pollKrakenCrypto(): Promise<void> {
           spreadPips: round2((a - b) * 10),
           timestamp: Date.now(),
           source: 'Kraken Live Institutional Feed (ETH/USD)',
+          isLive: true,
         };
       }
     }
@@ -533,6 +546,7 @@ async function pollKrakenCrypto(): Promise<void> {
           spreadPips: round2((a - b) * 10),
           timestamp: Date.now(),
           source: 'Kraken Live Institutional Feed (SOL/USD)',
+          isLive: true,
         };
       }
     }
@@ -1037,10 +1051,13 @@ export async function getMarketCandles(
     let high = isDirectMt5 ? roundSym(c.high) : round2(c.high + basis);
     let low = isDirectMt5 ? roundSym(c.low) : round2(c.low + basis);
 
-    if (isLast && currentQuote.bid > 0) {
-      close = isDirectMt5 ? roundSym(currentQuote.bid) : currentQuote.bid;
-      if (close > high) high = close;
-      if (close < low) low = close;
+    if (isLast && currentQuote.isLive && currentQuote.bid > 0) {
+      const nextClose = isDirectMt5 ? roundSym(currentQuote.bid) : currentQuote.bid;
+      if (close <= 0 || Math.abs(nextClose - close) / close <= 0.025) {
+        close = nextClose;
+        if (close > high) high = close;
+        if (close < low) low = close;
+      }
     }
 
     return {

@@ -1504,6 +1504,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       currentSymbol = sym;
       updateSymbolButtons();
       lastKnownBid = null;
+      lastCandleBar = null;
       lastGridSig = '';
       lastTableSig = '';
       lastHighConfSig = '';
@@ -1576,6 +1577,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         currentSymbol = sym;
         updateSymbolButtons();
         lastKnownBid = null;
+        lastCandleBar = null;
         lastGridSig = '';
         lastTableSig = '';
         lastHighConfSig = '';
@@ -1584,6 +1586,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       if (currentTf !== tf) {
         currentTf = tf;
+        lastCandleBar = null;
         ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].forEach((id) => {
           const btn = document.getElementById('tf-' + id);
           if (btn) {
@@ -2823,9 +2826,11 @@ TELEGRAM_MIN_SCORE=90</pre>
     }
 
     function updateLiveSpotTicker(quote) {
-      if (!quote || !quote.bid) return;
+      if (!quote || !quote.bid || quote.isLive === false) return;
+      if (quote.symbol && quote.symbol !== currentSymbol) return;
       const bid = Number(quote.bid);
-      const ask = Number(quote.ask);
+      if (!Number.isFinite(bid) || bid <= 0) return;
+      const ask = Number(quote.ask) || bid;
       const spread = Number(quote.spreadPips);
       const uInfo = getAssetUnitInfo();
 
@@ -2872,32 +2877,37 @@ TELEGRAM_MIN_SCORE=90</pre>
       lastKnownBid = bid;
 
       if (lastCandleBar && candleSeries) {
-        const tfStepMap = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
-        const stepSec = tfStepMap[currentTf] || 900;
-        const nowSec = Math.floor((quote.timestamp ? quote.timestamp / 1000 : Date.now() / 1000));
-        const bucketTime = Math.floor(nowSec / stepSec) * stepSec;
-        if (bucketTime > lastCandleBar.time && bucketTime - lastCandleBar.time <= stepSec * 4) {
-          lastCandleBar = { time: bucketTime, open: bid, high: bid, low: bid, close: bid };
-          if (currentAnalysis && Array.isArray(currentAnalysis.series)) {
-            currentAnalysis.series.push({ ...lastCandleBar, volume: 1 });
-          }
-        } else {
-          lastCandleBar.close = bid;
-          if (bid > lastCandleBar.high) lastCandleBar.high = bid;
-          if (bid < lastCandleBar.low) lastCandleBar.low = bid;
-          if (currentAnalysis && Array.isArray(currentAnalysis.series) && currentAnalysis.series.length > 0) {
-            const tail = currentAnalysis.series[currentAnalysis.series.length - 1];
-            if (tail.time === lastCandleBar.time) {
-              tail.close = lastCandleBar.close;
-              tail.high = lastCandleBar.high;
-              tail.low = lastCandleBar.low;
+        const refClose = lastCandleBar.close || lastCandleBar.open || 0;
+        // Sanity guard: never allow a stale/rogue >2% instant tick spike to draw a giant vertical wick
+        const isValidTick = refClose <= 0 || Math.abs(bid - refClose) / refClose <= 0.02;
+        if (isValidTick) {
+          const tfStepMap = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
+          const stepSec = tfStepMap[currentTf] || 900;
+          const nowSec = Math.floor((quote.timestamp ? quote.timestamp / 1000 : Date.now() / 1000));
+          const bucketTime = Math.floor(nowSec / stepSec) * stepSec;
+          if (bucketTime > lastCandleBar.time && bucketTime - lastCandleBar.time <= stepSec * 4) {
+            lastCandleBar = { time: bucketTime, open: bid, high: bid, low: bid, close: bid };
+            if (currentAnalysis && Array.isArray(currentAnalysis.series)) {
+              currentAnalysis.series.push({ ...lastCandleBar, volume: 1 });
+            }
+          } else {
+            lastCandleBar.close = bid;
+            if (bid > lastCandleBar.high) lastCandleBar.high = bid;
+            if (bid < lastCandleBar.low) lastCandleBar.low = bid;
+            if (currentAnalysis && Array.isArray(currentAnalysis.series) && currentAnalysis.series.length > 0) {
+              const tail = currentAnalysis.series[currentAnalysis.series.length - 1];
+              if (tail.time === lastCandleBar.time) {
+                tail.close = lastCandleBar.close;
+                tail.high = lastCandleBar.high;
+                tail.low = lastCandleBar.low;
+              }
             }
           }
-        }
-        try { candleSeries.update(lastCandleBar); } catch {}
-        if (chartStyle === 'clean-white') {
-          updateCleanLivePriceLine(bid);
-          if (typeof scheduleRRBoxOverlay === 'function') scheduleRRBoxOverlay();
+          try { candleSeries.update(lastCandleBar); } catch {}
+          if (chartStyle === 'clean-white') {
+            updateCleanLivePriceLine(bid);
+            if (typeof scheduleRRBoxOverlay === 'function') scheduleRRBoxOverlay();
+          }
         }
       }
 
@@ -6349,6 +6359,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function switchTimeframe(tf) {
       currentTf = tf;
+      lastCandleBar = null;
       selectedRRSetup = null;
       ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].forEach((id) => {
         const btn = document.getElementById('tf-' + id);

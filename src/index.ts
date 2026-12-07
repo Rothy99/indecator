@@ -724,10 +724,13 @@ const handleStream = (c: any) => {
       closed = true;
     });
 
-    await stream.writeSSE({
-      event: 'tick',
-      data: JSON.stringify(getLatestSpotQuote(symbol)),
-    });
+    const initQuote = getLatestSpotQuote(symbol);
+    if (initQuote && initQuote.isLive && initQuote.bid > 0) {
+      await stream.writeSSE({
+        event: 'tick',
+        data: JSON.stringify(initQuote),
+      });
+    }
 
     const unsubscribe = subscribeToTicks((quote) => {
       if (!closed && quote.symbol === symbol) {
