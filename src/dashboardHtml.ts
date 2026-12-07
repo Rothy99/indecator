@@ -726,13 +726,13 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </div>
 
               <div onclick="copyValue('setupTp1')" class="cursor-pointer p-2 rounded-lg bg-emerald-950/20 border border-emerald-500/30 hover:border-emerald-400/60 transition">
-                <span class="text-[8px] font-bold uppercase text-emerald-300 block truncate">🎯 TP 1 (1:1.5)</span>
+                <span class="text-[8px] font-bold uppercase text-emerald-300 block truncate">🎯 TP 1 (1:2)</span>
                 <div id="setupTp1" class="mono text-xs sm:text-base font-black text-emerald-400 mt-0.5">$----.--</div>
                 <span id="setupTp1Pips" class="mono text-[9px] text-emerald-300/80 block leading-tight truncate">+-- pt (BE)</span>
               </div>
 
               <div onclick="copyValue('setupTp2')" class="cursor-pointer p-2 rounded-lg bg-emerald-950/30 border border-emerald-400/40 hover:border-emerald-300/60 transition">
-                <span class="text-[8px] font-bold uppercase text-emerald-200 block truncate">🏆 TP 2 (1:2.5)</span>
+                <span class="text-[8px] font-bold uppercase text-emerald-200 block truncate">🏆 TP 2 (1:3)</span>
                 <div id="setupTp2" class="mono text-xs sm:text-base font-black text-emerald-300 mt-0.5">$----.--</div>
                 <span id="setupTp2Pips" class="mono text-[9px] text-emerald-200/90 block leading-tight truncate">+-- pt (Runner)</span>
               </div>
@@ -780,7 +780,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <span id="calcLots" class="mono text-[11px] font-black text-amber-300">0.01 Lots</span>
               </div>
               <div class="p-1 rounded bg-slate-900 border border-slate-800">
-                <span class="text-[8px] text-slate-400 uppercase block">1:1.5 / 1:2.5</span>
+                <span class="text-[8px] text-slate-400 uppercase block">1:2 / 1:3</span>
                 <span id="calcRewardUsd" class="mono text-[10px] sm:text-[11px] font-bold text-emerald-400">+$3.75 / +$6.25</span>
               </div>
             </div>
@@ -859,8 +859,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <th class="py-2.5 px-3 bg-slate-900/90 border-x border-slate-800">Live P&L or Wait Distance</th>
               <th class="py-2.5 px-3 text-amber-300 font-extrabold bg-amber-400/10 border-x border-amber-400/20">📍 Entry Price</th>
               <th class="py-2.5 px-3">Structural SL (+0.2x ATR)</th>
-              <th class="py-2.5 px-3">TP 1 (1:1.5 • 50% + BE)</th>
-              <th class="py-2.5 px-3">TP 2 (1:2.5 • Runner)</th>
+              <th class="py-2.5 px-3">TP 1 (1:2 • 50% + BE)</th>
+              <th class="py-2.5 px-3">TP 2 (1:3 • Runner)</th>
               <th class="py-2.5 px-3">Win Rate</th>
               <th class="py-2.5 px-3 text-right">Copy</th>
             </tr>
@@ -903,7 +903,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <span id="entryFlowCountBadge" class="px-2 py-0.5 rounded text-[10px] font-black mono bg-amber-400 text-slate-950">-- SETUPS</span>
             </div>
             <p class="text-[11px] text-slate-400 mt-0.5">
-              Visual 4-Stage Lifecycle: Sweep ➔ MSS Displacement ➔ FVG CE 50% Entry ➔ TP1 (+1.5R & BE) ➔ TP2 Runner (+2.5R)
+              Visual 4-Stage Lifecycle: Sweep ➔ MSS Displacement ➔ FVG CE 50% Entry ➔ TP1 (+2R & BE) ➔ TP2 Runner (+3R)
             </p>
           </div>
 
@@ -940,8 +940,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1 shrink-0">Status:</span>
             <button id="flt-st-ALL" onclick="filterSignalOutcome('ALL')" class="whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[11px] font-black bg-amber-400 text-slate-950">ALL</button>
             <button id="flt-st-ACTIVE" onclick="filterSignalOutcome('ACTIVE')" class="whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[11px] font-bold text-sky-400 hover:bg-slate-800">⚡ ACTIVE</button>
-            <button id="flt-st-TP2" onclick="filterSignalOutcome('TP2')" class="whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[11px] font-bold text-emerald-300 hover:bg-slate-800">🏆 TP2 (+2.5R)</button>
-            <button id="flt-st-TP1" onclick="filterSignalOutcome('TP1')" class="whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[11px] font-bold text-emerald-400 hover:bg-slate-800">✅ TP1 (+1.5R)</button>
+            <button id="flt-st-TP2" onclick="filterSignalOutcome('TP2')" class="whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[11px] font-bold text-emerald-300 hover:bg-slate-800">🏆 TP2 (+3R)</button>
+            <button id="flt-st-TP1" onclick="filterSignalOutcome('TP1')" class="whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[11px] font-bold text-emerald-400 hover:bg-slate-800">✅ TP1 (+2R)</button>
             <button id="flt-st-BE" onclick="filterSignalOutcome('BE')" class="whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[11px] font-bold text-amber-300 hover:bg-slate-800">🛡️ BE EXITS</button>
             <button id="flt-st-SL" onclick="filterSignalOutcome('SL')" class="whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[11px] font-bold text-rose-400 hover:bg-slate-800">❌ SL</button>
           </div>
@@ -971,8 +971,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <th class="py-2.5 px-3">Grade</th>
                 <th class="py-2.5 px-3 text-amber-300 font-extrabold bg-amber-400/10 border-x border-amber-400/20">📍 Entry Price</th>
                 <th class="py-2.5 px-3 text-rose-400">Structural SL (+0.2x ATR)</th>
-                <th class="py-2.5 px-3 text-emerald-400">TP 1 (1:1.5 • 50% + BE)</th>
-                <th class="py-2.5 px-3 text-emerald-300">TP 2 (1:2.5 • Runner)</th>
+                <th class="py-2.5 px-3 text-emerald-400">TP 1 (1:2 • 50% + BE)</th>
+                <th class="py-2.5 px-3 text-emerald-300">TP 2 (1:3 • Runner)</th>
                 <th class="py-2.5 px-3">Confluence Trigger</th>
                 <th class="py-2.5 px-3">Outcome</th>
                 <th class="py-2.5 px-3 text-right">Net Move</th>
@@ -1104,8 +1104,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <th class="py-2.5 px-3 text-amber-300">Grade & Score</th>
                 <th class="py-2.5 px-3 text-amber-300 font-extrabold bg-amber-400/10 border-x border-amber-400/20">📍 Entry Price</th>
                 <th class="py-2.5 px-3 text-rose-400">Hard SL</th>
-                <th class="py-2.5 px-3 text-emerald-400">TP 1 (1:1.5)</th>
-                <th class="py-2.5 px-3 text-emerald-300">TP 2 (1:2.5)</th>
+                <th class="py-2.5 px-3 text-emerald-400">TP 1 (1:2)</th>
+                <th class="py-2.5 px-3 text-emerald-300">TP 2 (1:3)</th>
                 <th class="py-2.5 px-3">Outcome</th>
                 <th class="py-2.5 px-3">Achieved R:R</th>
                 <th class="py-2.5 px-3 text-right">Net P&L</th>
@@ -3773,7 +3773,10 @@ TELEGRAM_MIN_SCORE=90</pre>
                   ctx.stroke();
                   ctx.setLineDash([]);
 
-                  // Exact TP1 Intermediate Target Dotted Line
+                  // Exact TP1 Intermediate Target Dotted Line (1:2 Primary Target)
+                  const riskPts = Math.abs(entryPrice - stopLoss);
+                  const tp1Pts = tp1Price > 0 ? Math.abs(tp1Price - entryPrice) : riskPts * 2;
+                  const tp2Pts = Math.abs(tp2Price - entryPrice);
                   if (yTp1 !== null && yTp1 > topSafeY + 6 && yTp1 < plotHeight - 10 && Math.abs(yTp1 - yEntry) > 14 && Math.abs(yTp1 - clampedTp2) > 14) {
                     const yT1Snap = Math.round(yTp1) + 0.5;
                     ctx.strokeStyle = 'rgba(13, 148, 136, 0.65)';
@@ -3785,13 +3788,13 @@ TELEGRAM_MIN_SCORE=90</pre>
                     ctx.stroke();
                     ctx.setLineDash([]);
                     if (!isMobCanvas) {
-                      drawCleanTag('TP1 ' + tp1Price.toFixed(dec), xBoxEnd - 4, yT1Snap - 3, '#0f766e', 'right', false, true, 'rgba(255,255,255,0.78)');
+                      drawCleanTag('TP1 ' + tp1Price.toFixed(dec) + ' (1:2 · +' + tp1Pts.toFixed(1) + ')', xBoxEnd - 4, yT1Snap - 3, '#0f766e', 'right', false, true, 'rgba(255,255,255,0.82)');
                     }
                   }
 
                   // Exact Price Tags cleanly placed on right edge of Locked Box (TP, TP1, Entry, SL — zero collision!)
-                  const rrStr = (Math.abs(tp2Price - entryPrice) / Math.max(0.01, Math.abs(entryPrice - stopLoss))).toFixed(1);
-                  const tpTxt = isMobCanvas ? ('TP ' + tp2Price.toFixed(1)) : ('TP ' + tp2Price.toFixed(dec) + ' (1:' + rrStr + ')');
+                  const rrStr = (tp2Pts / Math.max(0.01, riskPts)).toFixed(1);
+                  const tpTxt = isMobCanvas ? ('TP ' + tp2Price.toFixed(1) + ' (+' + tp2Pts.toFixed(0) + ')') : ('TP2 ' + tp2Price.toFixed(dec) + ' (1:' + rrStr + ' · +' + tp2Pts.toFixed(1) + ')');
                   drawCleanTag(tpTxt, xBoxEnd - 3, isSetupLong ? clampedTp2 + 11 : clampedTp2 - 4, '#065f46', 'right', false, true, 'rgba(255,255,255,0.88)');
 
                   const dirWord = isSetupLong ? 'BUY' : 'SELL';
@@ -3801,7 +3804,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                   drawCleanTag(entTxt, xBoxEnd - 3, yEntSnap - 4, entBadgeColor, 'right', false, true, 'rgba(255,255,255,0.92)');
 
                   const slLabelY = isSetupLong ? Math.min(plotHeight - 6, clampedSl + 11) : Math.max(topSafeY + 10, clampedSl - 4);
-                  const slTxt = isMobCanvas ? ('SL ' + stopLoss.toFixed(1)) : ('SL ' + stopLoss.toFixed(dec));
+                  const slTxt = isMobCanvas ? ('SL ' + stopLoss.toFixed(1) + ' (-' + riskPts.toFixed(0) + ')') : ('SL ' + stopLoss.toFixed(dec) + ' (-' + riskPts.toFixed(1) + ')');
                   drawCleanTag(slTxt, xBoxEnd - 3, slLabelY, '#9f1239', 'right', false, true, 'rgba(255,255,255,0.90)');
 
                   // 5C. Accurate Projected Path Arrow (ONLY guides from live candle into exact locked Entry -> exact TP2!)
@@ -4226,7 +4229,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         ctx.font = 'bold 9px JetBrains Mono, monospace';
         ctx.fillStyle = '#34d399';
         ctx.textAlign = 'left';
-        ctx.fillText('TP1 (1:1.5) $' + tp1.toFixed(2), x1 + 6, yTp1 - 3);
+        ctx.fillText('TP1 (1:2) $' + tp1.toFixed(2), x1 + 6, yTp1 - 3);
       }
 
       // 5. Draw 6 TradingView Corner Handle Anchors [ ]
@@ -4537,11 +4540,11 @@ TELEGRAM_MIN_SCORE=90</pre>
                       <span class="font-bold text-rose-400 text-xs">$\${lc.stopLoss.toFixed(2)}</span>
                     </div>
                     <div class="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
-                      <span class="text-[9px] uppercase font-bold text-emerald-400/80">🎯 TP1 (1:1.5)</span>
+                      <span class="text-[9px] uppercase font-bold text-emerald-400/80">🎯 TP1 (1:2)</span>
                       <span class="font-bold text-emerald-400 text-xs">$\${lc.tp1.toFixed(2)}</span>
                     </div>
                     <div class="p-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-between">
-                      <span class="text-[9px] uppercase font-bold text-emerald-300/80">🏆 TP2 (1:2.5)</span>
+                      <span class="text-[9px] uppercase font-bold text-emerald-300/80">🏆 TP2 (1:3)</span>
                       <span class="font-extrabold text-emerald-300 text-xs">$\${lc.tp2.toFixed(2)}</span>
                     </div>
                   </div>
@@ -4576,9 +4579,9 @@ TELEGRAM_MIN_SCORE=90</pre>
                             if (isAct) {
                               outBadge = '<span class="px-1.5 py-0.2 rounded text-[9px] font-black bg-sky-500/25 text-sky-300 border border-sky-400/50 animate-pulse">⚡ LIVE ACTIVATED</span>';
                             } else if (cs.outcome === 'TP2_HIT') {
-                              outBadge = '<span class="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300">🏆 TP2 (1:2.5)</span>';
+                              outBadge = '<span class="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300">🏆 TP2 (1:3)</span>';
                             } else if (cs.outcome === 'TP1_HIT') {
-                              outBadge = '<span class="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300">✅ TP1 (1:1.5)</span>';
+                              outBadge = '<span class="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300">✅ TP1 (1:2)</span>';
                             } else if (cs.outcome === 'BE_EXIT') {
                               outBadge = '<span class="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300">🛡️ BE</span>';
                             } else {
@@ -4768,8 +4771,8 @@ TELEGRAM_MIN_SCORE=90</pre>
         document.getElementById('marketEntryNote').textContent = 'Locked @ Execution • ' + lc.pnlStatusText;
 
         document.getElementById('waitEntryVal').textContent = '$' + lc.tp1.toFixed(2);
-        document.getElementById('waitCardTitle').textContent = 'TARGET 1: 1:1.5 R:R (50% PARTIAL + BE)';
-        document.getElementById('waitOrderTypeTag').textContent = '1:1.5 TP1';
+        document.getElementById('waitCardTitle').textContent = 'TARGET 1: 1:2 R:R (50% PARTIAL + BE)';
+        document.getElementById('waitOrderTypeTag').textContent = '1:2 TP1';
         document.getElementById('waitEntryNote').textContent = 'Move SL to Breakeven @ $' + lc.entryPrice.toFixed(2) + ' when hit';
       } else {
         if (mktTitle) mktTitle.textContent = 'Option A: Market Price (Now)';
@@ -4784,12 +4787,16 @@ TELEGRAM_MIN_SCORE=90</pre>
         document.getElementById('waitEntryNote').textContent = 'Retest to Consequent Encroachment (CE 50%)';
       }
 
+      const slMove = Math.abs(lc.entryPrice - lc.stopLoss);
+      const tp1Move = Math.abs(lc.tp1 - lc.entryPrice);
+      const tp2Move = Math.abs(lc.tp2 - lc.entryPrice);
+      const tp2Rr = (tp2Move / Math.max(0.01, slMove)).toFixed(1);
       document.getElementById('setupSl').textContent = '$' + lc.stopLoss.toFixed(2);
-      document.getElementById('setupSlPips').textContent = 'Structural SL (+0.2x ATR): -' + et.riskPips.toFixed(0) + ' pips ($' + et.riskDollars.toFixed(2) + '/oz)';
+      document.getElementById('setupSlPips').textContent = '-$' + slMove.toFixed(2) + ' (-' + et.riskPips.toFixed(0) + ' ' + uInfo.unit + ')';
       document.getElementById('setupTp1').textContent = '$' + lc.tp1.toFixed(2);
-      document.getElementById('setupTp1Pips').textContent = '+' + et.rewardTp1Pips.toFixed(0) + ' pips (1:1.5 • 50% + BE)';
+      document.getElementById('setupTp1Pips').textContent = '+$' + tp1Move.toFixed(2) + ' (1:2 • 50% + BE)';
       document.getElementById('setupTp2').textContent = '$' + lc.tp2.toFixed(2);
-      document.getElementById('setupTp2Pips').textContent = '+' + et.rewardTp2Pips.toFixed(0) + ' pips (1:2.5 Runner)';
+      document.getElementById('setupTp2Pips').textContent = '+$' + tp2Move.toFixed(2) + ' (1:' + tp2Rr + ' Runner)';
 
       updateRiskCalc();
       updateTradeProgressBar(lc, et, data.currentPrice);
@@ -4936,8 +4943,8 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       // 1 Standard Lot = 100 oz ($1 move = $100)
       const lots = Math.max(0.01, Math.round((riskUsd / (slDollars * 100)) * 100) / 100);
-      const tp1Usd = Math.round(riskUsd * 1.5 * 100) / 100;
-      const tp2Usd = Math.round(riskUsd * 2.5 * 100) / 100;
+      const tp1Usd = Math.round(riskUsd * 2.0 * 100) / 100;
+      const tp2Usd = Math.round(riskUsd * 3.0 * 100) / 100;
 
       document.getElementById('calcRiskUsd').textContent = '-$' + riskUsd.toFixed(2);
       document.getElementById('calcLots').textContent = lots.toFixed(2) + ' Lots';
@@ -5374,9 +5381,9 @@ TELEGRAM_MIN_SCORE=90</pre>
             if (isAct) {
               outBadge = '<span class="px-2 py-0.5 rounded text-[10px] font-black bg-sky-500/25 text-sky-300 border border-sky-400/50 animate-pulse">⚡ LIVE ACTIVATED</span>';
             } else if (s.outcome === 'TP2_HIT') {
-              outBadge = '<span class="px-2 py-0.5 rounded text-[10px] bg-emerald-500/25 text-emerald-300 font-bold">🏆 TP2 (1:2.5)</span>';
+              outBadge = '<span class="px-2 py-0.5 rounded text-[10px] bg-emerald-500/25 text-emerald-300 font-bold">🏆 TP2 (1:3)</span>';
             } else if (s.outcome === 'TP1_HIT') {
-              outBadge = '<span class="px-2 py-0.5 rounded text-[10px] bg-emerald-500/15 text-emerald-400 font-bold">✅ TP1 (1:1.5)</span>';
+              outBadge = '<span class="px-2 py-0.5 rounded text-[10px] bg-emerald-500/15 text-emerald-400 font-bold">✅ TP1 (1:2)</span>';
             } else if (s.outcome === 'BE_EXIT') {
               outBadge = '<span class="px-2 py-0.5 rounded text-[10px] bg-amber-500/15 text-amber-300 font-bold">🛡️ BE</span>';
             } else {
@@ -5443,7 +5450,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                 <div class="flex items-center gap-2.5">
                   <span class="font-black text-amber-300 text-sm mono uppercase">\${title}</span>
                   <span class="px-2 py-0.5 rounded text-[11px] font-black bg-amber-400 text-slate-950">\${sigs.length} Activations</span>
-                  <span class="hidden sm:inline text-xs text-slate-400 font-sans">• Strict 1:1.5 / 1:2.5 R:R</span>
+                  <span class="hidden sm:inline text-xs text-slate-400 font-sans">• Strict 1:2 / 1:3 R:R</span>
                 </div>
                 <div class="flex items-center gap-2">
                   <span class="text-xs text-amber-400/80 font-bold group-open:hidden">Expand ▶</span>
@@ -5579,10 +5586,10 @@ TELEGRAM_MIN_SCORE=90</pre>
               outBadge = '<span class="px-2.5 py-1 rounded-md text-xs font-black bg-sky-500/20 text-sky-300 border border-sky-400/50 animate-pulse flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-sky-400 animate-ping"></span>⚡ LIVE IN FLIGHT</span>';
             } else if (s.outcome === 'TP2_HIT') {
               cardBorder = 'border-emerald-500/40 shadow-emerald-500/5';
-              outBadge = '<span class="px-2.5 py-1 rounded-md text-xs font-black bg-emerald-500/25 text-emerald-300 border border-emerald-500/50">🏆 TP2 RUNNER HIT (+2.5R)</span>';
+              outBadge = '<span class="px-2.5 py-1 rounded-md text-xs font-black bg-emerald-500/25 text-emerald-300 border border-emerald-500/50">🏆 TP2 RUNNER HIT (+3R)</span>';
             } else if (s.outcome === 'TP1_HIT') {
               cardBorder = 'border-emerald-500/30';
-              outBadge = '<span class="px-2.5 py-1 rounded-md text-xs font-black bg-emerald-500/15 text-emerald-400 border border-emerald-500/40">✅ TP1 HIT (+1.5R • BE LOCKED)</span>';
+              outBadge = '<span class="px-2.5 py-1 rounded-md text-xs font-black bg-emerald-500/15 text-emerald-400 border border-emerald-500/40">✅ TP1 HIT (+2R • BE LOCKED)</span>';
             } else if (s.outcome === 'BE_EXIT') {
               cardBorder = 'border-amber-500/30';
               outBadge = '<span class="px-2.5 py-1 rounded-md text-xs font-black bg-amber-500/15 text-amber-300 border border-amber-500/30">🛡️ BREAKEVEN EXIT (+$0.00)</span>';
@@ -5651,11 +5658,11 @@ TELEGRAM_MIN_SCORE=90</pre>
 
                 '<div class="p-2.5 rounded-xl bg-slate-950/80 border ' + (stage3Passed ? 'border-emerald-500/40' : (s.outcome === 'SL_HIT' ? 'border-rose-500/20' : 'border-slate-800')) + ' space-y-1">' +
                   '<div class="flex items-center justify-between text-[10px] uppercase font-extrabold">' +
-                    '<span class="text-emerald-400">3. TP1 (+1.5R) & BE</span>' +
+                    '<span class="text-emerald-400">3. TP1 (+2R) & BE</span>' +
                     '<span class="text-white font-black mono">$' + s.tp1.toFixed(2) + '</span>' +
                   '</div>' +
                   '<p class="text-xs ' + (stage3Passed ? 'text-emerald-300 font-bold' : 'text-slate-300') + '">' +
-                    (stage3Passed ? '✓ 50% Trim & SL Moved to BE' : (s.outcome === 'ACTIVE' ? 'Target in flight' : 'Target +1.5R')) +
+                    (stage3Passed ? '✓ 50% Trim & SL Moved to BE' : (s.outcome === 'ACTIVE' ? 'Target in flight' : 'Target +2R')) +
                   '</p>' +
                   '<div class="flex items-center justify-between text-[10px] text-slate-400">' +
                     '<span>Reward: +' + tp1Pips + ' ' + uInfo.unit + '</span>' +
@@ -5665,11 +5672,11 @@ TELEGRAM_MIN_SCORE=90</pre>
 
                 '<div class="p-2.5 rounded-xl bg-slate-950/80 border ' + (stage4Passed ? 'border-emerald-400/50' : (s.outcome === 'SL_HIT' ? 'border-rose-500/20' : 'border-slate-800')) + ' space-y-1">' +
                   '<div class="flex items-center justify-between text-[10px] uppercase font-extrabold">' +
-                    '<span class="text-emerald-300">4. TP2 (+2.5R RUNNER)</span>' +
+                    '<span class="text-emerald-300">4. TP2 (+3R RUNNER)</span>' +
                     '<span class="text-white font-black mono">$' + s.tp2.toFixed(2) + '</span>' +
                   '</div>' +
                   '<p class="text-xs ' + (stage4Passed ? 'text-emerald-300 font-black' : (s.outcome === 'BE_EXIT' ? 'text-amber-300' : 'text-slate-300')) + '">' +
-                    (stage4Passed ? '🏆 Full Target Hit (+2.5R)' : (s.outcome === 'BE_EXIT' ? 'Protected @ Breakeven' : 'Opposing Liquidity')) +
+                    (stage4Passed ? '🏆 Full Target Hit (+3R)' : (s.outcome === 'BE_EXIT' ? 'Protected @ Breakeven' : 'Opposing Liquidity')) +
                   '</p>' +
                   '<div class="flex items-center justify-between text-[10px] text-slate-400">' +
                     '<span>Reward: +' + tp2Pips + ' ' + uInfo.unit + '</span>' +
@@ -5706,9 +5713,9 @@ TELEGRAM_MIN_SCORE=90</pre>
               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
               : 'bg-rose-500/20 text-rose-300 border border-rose-500/40';
             const outBadge = s.outcome === 'TP2_HIT'
-              ? '<span class="px-2 py-0.5 rounded bg-emerald-500/25 text-emerald-300 font-bold">🏆 1:2.5 RUNNER HIT</span>'
+              ? '<span class="px-2 py-0.5 rounded bg-emerald-500/25 text-emerald-300 font-bold">🏆 1:3 RUNNER HIT</span>'
               : s.outcome === 'TP1_HIT'
-              ? '<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold">✅ 1:1.5 PARTIAL + BE</span>'
+              ? '<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold">✅ 1:2 PARTIAL + BE</span>'
               : s.outcome === 'BE_EXIT'
               ? '<span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-bold">🛡️ BE EXIT</span>'
               : s.outcome === 'SL_HIT'
@@ -6223,9 +6230,9 @@ TELEGRAM_MIN_SCORE=90</pre>
         const dirCls = isB ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold';
         const outStr = String(t.outcome || '').toUpperCase();
         const outBadge = outStr.includes('TP2')
-          ? '<span class="px-2 py-0.5 rounded font-black text-[11px] bg-emerald-500/25 text-emerald-300 border border-emerald-500/40">🏆 TP2 (1:2.5)</span>'
+          ? '<span class="px-2 py-0.5 rounded font-black text-[11px] bg-emerald-500/25 text-emerald-300 border border-emerald-500/40">🏆 TP2 (1:3)</span>'
           : outStr.includes('TP1')
-          ? '<span class="px-2 py-0.5 rounded font-black text-[11px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">✅ TP1 (1:1.5)</span>'
+          ? '<span class="px-2 py-0.5 rounded font-black text-[11px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">✅ TP1 (1:2)</span>'
           : outStr.includes('BE')
           ? '<span class="px-2 py-0.5 rounded font-black text-[11px] bg-amber-500/15 text-amber-300 border border-amber-500/30">🛡️ BE EXIT</span>'
           : outStr.includes('SL')
@@ -6322,8 +6329,8 @@ TELEGRAM_MIN_SCORE=90</pre>
         + '📊 Structure: ' + (r.ictStructure ? r.ictStructure.marketStructure : 'N/A') + ' | ' + lc.statusBadge + '\\n'
         + '📍 Entry (CE 50% FVG): $' + lc.entryPrice.toFixed(2) + ' (' + et.recommendedOrderType + ')\\n'
         + '🛑 Hard Structural SL (+0.2x ATR): $' + lc.stopLoss.toFixed(2) + ' (-' + et.riskPips.toFixed(0) + ' ' + uInfo.unit + ')\\n'
-        + '🎯 TP 1 (1:1.5 RR • Take 50% + Move SL→BE): $' + lc.tp1.toFixed(2) + ' (+' + et.rewardTp1Pips.toFixed(0) + ' ' + uInfo.unit + ')\\n'
-        + '🏆 TP 2 (1:2.5 RR • Runner): $' + lc.tp2.toFixed(2) + ' (+' + et.rewardTp2Pips.toFixed(0) + ' ' + uInfo.unit + ')';
+        + '🎯 TP 1 (1:2 RR • Take 50% + Move SL→BE): $' + lc.tp1.toFixed(2) + ' (+' + et.rewardTp1Pips.toFixed(0) + ' ' + uInfo.unit + ')\\n'
+        + '🏆 TP 2 (1:3 RR • Runner): $' + lc.tp2.toFixed(2) + ' (+' + et.rewardTp2Pips.toFixed(0) + ' ' + uInfo.unit + ')';
       navigator.clipboard.writeText(text);
       showToast('Copied ' + uInfo.label + ' ' + tf.toUpperCase() + ' Setup!');
     }

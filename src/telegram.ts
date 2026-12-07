@@ -320,7 +320,7 @@ export function formatTelegramSignalCard(payload: {
     `• <b>Execution Rule:</b> Close 50% at TP1 & Move SL to Breakeven\n` +
     `• <b>Planned Risk:</b> <code>$${(payload.plannedRiskUsd || 25.0).toFixed(2)}</code> (0.25% Equity Policy)\n` +
     (payload.positionSize ? `• <b>Position Size:</b> <code>${payload.positionSize} ${payload.positionUnit || 'lots'}</code>\n` : '') +
-    `• <b>Net Expectancy:</b> <code>+2.0R Net Payout</code> (1:1.5 TP1 ➔ 1:2.5 TP2)\n` +
+    `• <b>Net Expectancy:</b> <code>+2.0R+ Net Payout</code> (1:2 TP1 ➔ 1:3+ TP2)\n` +
     `━━━━━━━━━━━━━━━━━━━━\n` +
     `🕒 <i>${dateStr} • Indecator Terminal</i>`
   );
@@ -354,7 +354,7 @@ export function formatTelegramMilestone(payload: {
       `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} (${payload.symbol}) [${payload.timeframe.toUpperCase()}]</b>\n` +
       `${dirEmoji} <b>Direction:</b> <b>${dirLabel}</b>\n\n` +
       `📥 <b>Entry Filled:</b> <code>${payload.entry.toFixed(2)}</code>\n` +
-      `🎯 <b>Target 1 (+1.5R):</b> <code>${payload.targetPrice.toFixed(2)}</code>\n\n` +
+      `🎯 <b>Target 1 (1:2):</b> <code>${payload.targetPrice.toFixed(2)}</code>\n\n` +
       `📊 <i>Status: Position is now LIVE RUNNING on MT5.</i>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `🕒 <i>${nowStr} • Indecator Terminal</i>`
@@ -363,13 +363,13 @@ export function formatTelegramMilestone(payload: {
 
   if (payload.stage === 'TP1') {
     return (
-      `🎯 <b>TARGET 1 HIT (+1.5R) — TAKE PROFIT!</b>\n` +
+      `🎯 <b>TARGET 1 HIT (1:2) — TAKE PROFIT!</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} [${payload.timeframe.toUpperCase()}]</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
       `✅ <b>50% Partial Closed @</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(+${(payload.pips || 0).toFixed(0)} ${payload.pipUnit})</i>\n` +
       `🛡️ <b>STOP-LOSS MOVED TO BREAKEVEN @</b> <code>${payload.entry.toFixed(2)}</code>\n\n` +
       `✨ <b>This position is now 100% RISK-FREE.</b>\n` +
-      `🏆 <i>Remaining 50% runner is tracking TP2 target (+2.5R).</i>\n` +
+      `🏆 <i>Remaining 50% runner is tracking TP2 target (1:3+).</i>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `🕒 <i>${nowStr} • Indecator Terminal</i>`
     );
@@ -377,11 +377,11 @@ export function formatTelegramMilestone(payload: {
 
   if (payload.stage === 'TP2') {
     return (
-      `🏆 <b>TARGET 2 HIT (+2.5R) — FULL WIN!</b>\n` +
+      `🏆 <b>TARGET 2 HIT (1:3+) — FULL WIN!</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} [${payload.timeframe.toUpperCase()}]</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
       `🎉 <b>Full Runner Target Reached @</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(+${(payload.pips || 0).toFixed(0)} ${payload.pipUnit})</i>\n` +
-      `💰 <b>Total Gross Expectancy Achieved: +2.0R Net Payout</b>\n\n` +
+      `💰 <b>Total Gross Expectancy Achieved: +2.5R Net Payout</b>\n\n` +
       `✨ <i>Trade concluded with maximum institutional payout.</i>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `🕒 <i>${nowStr} • Indecator Terminal</i>`

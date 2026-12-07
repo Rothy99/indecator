@@ -1467,8 +1467,8 @@ function detectSweepBosFvgProAtBar(
     }
 
     const risk = roundPrice(Math.abs(invPrice - optimalEntry));
-    const tp1 = roundPrice(optimalEntry - risk * 1.5);
-    const tp2 = roundPrice(optimalEntry - risk * 2.5);
+    const tp1 = roundPrice(optimalEntry - risk * 2.0);
+    const tp2 = roundPrice(optimalEntry - risk * 3.0);
 
     const confluencesPassed =
       (sweep.swept ? 1 : 0) +
@@ -1512,7 +1512,7 @@ function detectSweepBosFvgProAtBar(
       riskDollars: risk,
       tp1,
       tp2,
-      statusBadge: isComplete ? '⚡ V3.0 A+ SETUP (90+ PTS • +1.5R/+2.5R)' : '⏳ SWEEP/MSS FORMING',
+      statusBadge: isComplete ? '⚡ V3.0 A+ SETUP (90+ PTS • 1:2 / 1:3+)' : '⏳ SWEEP/MSS FORMING',
       summary: `Bearish ICT 6-Element SMC: ${sweep.statusText} -> ${mss.statusText} -> ${bos.statusText} -> ${fvgPro.detected ? fvgPro.statusText : ifvg.statusText} | CISD: ${cisd.statusText} | SMT: ${smt.statusText}`,
     };
   } else {
@@ -1682,8 +1682,8 @@ function detectSweepBosFvgProAtBar(
     }
 
     const risk = roundPrice(Math.abs(optimalEntry - invPrice));
-    const tp1 = roundPrice(optimalEntry + risk * 1.5);
-    const tp2 = roundPrice(optimalEntry + risk * 2.5);
+    const tp1 = roundPrice(optimalEntry + risk * 2.0);
+    const tp2 = roundPrice(optimalEntry + risk * 3.0);
 
     const confluencesPassed =
       (sweep.swept ? 1 : 0) +
@@ -1727,7 +1727,7 @@ function detectSweepBosFvgProAtBar(
       riskDollars: risk,
       tp1,
       tp2,
-      statusBadge: isComplete ? '⚡ V3.0 A+ SETUP (90+ PTS • +1.5R/+2.5R)' : '⏳ SWEEP/MSS FORMING',
+      statusBadge: isComplete ? '⚡ V3.0 A+ SETUP (90+ PTS • 1:2 / 1:3+)' : '⏳ SWEEP/MSS FORMING',
       summary: `Bullish ICT 6-Element SMC: ${sweep.statusText} -> ${mss.statusText} -> ${bos.statusText} -> ${fvgPro.detected ? fvgPro.statusText : ifvg.statusText} | CISD: ${cisd.statusText} | SMT: ${smt.statusText}`,
     };
   }
@@ -2487,31 +2487,26 @@ function resolveLockedChartSetup(params: {
   }
 
   // Exact structural invalidation SL beyond zone extreme + 0.25x ATR buffer
+  // For Gold (XAUUSD), strictly enforce SL within 5-10 points ($5-$10) so 1:2 TP1 = +10..+20 and TP2 = +15..+30+
   const slBuf = Math.max(minSlDollars * 0.2, atr * 0.25);
   const rawStructuralSl = isLongBias ? (zoneBottom - slBuf) : (zoneTop + slBuf);
   const rawRisk = Math.abs(entry - rawStructuralSl);
-  const clampedRisk = Math.max(minSlDollars, Math.min(maxSlDollars * 2.5, rawRisk));
+  const maxRiskCap = cleanSymbol === 'XAUUSD' ? maxSlDollars : maxSlDollars * 2.0;
+  const clampedRisk = roundSym(Math.max(minSlDollars, Math.min(maxRiskCap, rawRisk)));
   const stopLoss = roundSym(isLongBias ? entry - clampedRisk : entry + clampedRisk);
 
-  // Exact structural liquidity TP (targets external swing liquidity beyond current high/low)
-  const tp1Mult = timeframe === '1m' ? 2.0 : 1.5;
-  const tp2Mult = timeframe === '1m' ? 3.0 : 2.5;
-  let tp1 = roundSym(isLongBias ? entry + clampedRisk * tp1Mult : entry - clampedRisk * tp1Mult);
+  // Strict 1:2 Primary Target (TP1 = 2.0x SL -> +10..+20 for Gold) & 1:3+ Runner (TP2 = 3.0x SL -> +15..+30+)
+  const tp1Mult = 2.0;
+  const tp2Mult = 3.0;
+  const tp1 = roundSym(isLongBias ? entry + clampedRisk * tp1Mult : entry - clampedRisk * tp1Mult);
   let tp2 = roundSym(isLongBias ? entry + clampedRisk * tp2Mult : entry - clampedRisk * tp2Mult);
 
   const extHigh = Math.max(swingHighBar.high, cur.high);
   const extLow = Math.min(swingLowBar.low, cur.low);
   const liqTarget = isLongBias ? roundSym(extHigh + atr * 0.25) : roundSym(extLow - atr * 0.25);
   const liqReward = isLongBias ? (liqTarget - entry) : (entry - liqTarget);
-  if (liqReward >= clampedRisk * 1.8 && liqReward <= clampedRisk * 5.0) {
+  if (liqReward >= clampedRisk * 2.5 && liqReward <= clampedRisk * 4.0) {
     tp2 = liqTarget;
-    tp1 = roundSym(isLongBias ? entry + liqReward * 0.55 : entry - liqReward * 0.55);
-  } else if (isLongBias && tp2 <= extHigh) {
-    tp2 = roundSym(extHigh + atr * 0.4);
-    tp1 = roundSym(entry + (tp2 - entry) * 0.55);
-  } else if (!isLongBias && tp2 >= extLow) {
-    tp2 = roundSym(extLow - atr * 0.4);
-    tp1 = roundSym(entry - (entry - tp2) * 0.55);
   }
 
   const rrRatio = Math.round((Math.abs(tp2 - entry) / Math.max(0.01, Math.abs(entry - stopLoss))) * 10) / 10;
@@ -2718,14 +2713,18 @@ function scanMasterStrategySignals(
         ? roundPrice(Math.min(cur.close, (cur.low + cur.ema50) / 2))
         : roundPrice(Math.max(cur.close, (cur.high + cur.ema50) / 2));
 
-    // V3.0: Hard Stop-Loss placed beyond the sweep extreme + 0.2x ATR buffer
-    let minSl = 2.5;
+    // Strict Risk Model: Gold SL = 5-10 pts, TP1 = 1:2 (2.0x SL = 10-20 pts), TP2 = 1:3 (3.0x SL = 15-30 pts)
+    let minSl = 5.0;
+    let maxSl = 10.0;
     if (symbol === 'BTCUSD') {
       minSl = 50.0;
+      maxSl = 800.0;
     } else if (symbol === 'ETHUSD') {
       minSl = 5.0;
+      maxSl = 80.0;
     } else if (symbol === 'SOLUSD') {
       minSl = 0.5;
+      maxSl = 7.0;
     }
 
     const bufferDollars = roundPrice(atr * 0.2);
@@ -2734,11 +2733,11 @@ function scanMasterStrategySignals(
         ? sweepBos.sweep.sweepWickExtreme
         : type === 'BUY' ? Math.min(cur.low, prev.low) : Math.max(cur.high, prev.high);
     const rawWickDist = Math.abs(entry - sweepExtreme) + bufferDollars;
-    const slDist = roundPrice(Math.max(minSl, Math.min(atr * 1.2, rawWickDist)));
+    const slDist = roundPrice(Math.max(minSl, Math.min(maxSl, Math.min(atr * 1.2, rawWickDist))));
 
-    // V3.0: Conservative 1:1.5 Take Profit (TP1 = 1.5x SL) & 1:2.5 Liquidity Runner (TP2 = 2.5x SL)
-    const tp1Dist = roundPrice(slDist * 1.5);
-    const tp2Dist = roundPrice(slDist * 2.5);
+    // Strict 1:2 Primary Target (TP1 = 2.0x SL) & 1:3 Liquidity Runner (TP2 = 3.0x SL)
+    const tp1Dist = roundPrice(slDist * 2.0);
+    const tp2Dist = roundPrice(slDist * 3.0);
 
     const stopLoss = type === 'BUY' ? roundPrice(entry - slDist) : roundPrice(entry + slDist);
     const tp1 = type === 'BUY' ? roundPrice(entry + tp1Dist) : roundPrice(entry - tp1Dist);
@@ -3493,9 +3492,9 @@ export function analyzeGoldCandles(
     recommendedEntry = waitPullbackEntry;
   }
 
-  // V3.0: Dynamic Stop-Loss Rule adapted to sweep extreme + 0.2x ATR buffer
-  let minSlDollars = timeframe === '1m' ? 1.5 : timeframe === '3m' ? 2.0 : timeframe === '5m' ? 3.0 : timeframe === '15m' ? 3.5 : timeframe === '1d' ? 12.0 : 4.0;
-  let maxSlDollars = timeframe === '1m' ? 2.2 : timeframe === '3m' ? 3.5 : timeframe === '5m' ? 6.5 : timeframe === '15m' ? 7.5 : timeframe === '30m' ? 10.0 : timeframe === '1h' ? 14.0 : timeframe === '4h' ? 25.0 : 55.0;
+  // Strict Gold (XAUUSD) Risk Model: SL clamped strictly to 5-10 points ($5-$10), TP1 = 1:2 (+10..+20), TP2 = 1:3+ (+15..+30+)
+  let minSlDollars = 5.0;
+  let maxSlDollars = 10.0;
 
   let spreadPips = 6.0;
   let maxAllowedSpreadPips = 25.0;
@@ -3521,25 +3520,25 @@ export function analyzeGoldCandles(
     spreadBufferDollars = 0.05;
   }
 
-  // V3.0 Invalidation Stop: structural extreme + 0.2x ATR buffer
+  // V3.0 Invalidation Stop: structural extreme + 0.2x ATR buffer (strictly clamped to 5-10 on Gold)
   const atrBuffer = roundPrice(atr * 0.2);
   let slDistance = roundPrice(Math.min(maxSlDollars, Math.max(minSlDollars, atr * 0.8 + atrBuffer)));
 
   if (evalRes.ict.sweepBosFvgPro?.isValid && evalRes.ict.sweepBosFvgPro.sweep.swept) {
     const rawDist = Math.abs(recommendedEntry - evalRes.ict.sweepBosFvgPro.invalidationPrice);
-    if (rawDist >= minSlDollars && rawDist <= maxSlDollars * 1.35) {
+    if (rawDist >= minSlDollars && rawDist <= maxSlDollars) {
       slDistance = roundPrice(rawDist);
     }
   }
 
   const isSpreadAcceptable = spreadPips <= maxAllowedSpreadPips;
 
-  // V3.0 Target Model: 1m uses exact 1:2 R:R (TP1 = 2.0x SL), other TFs use 1.5x SL
-  const tp1Multiplier = timeframe === '1m' ? 2.0 : 1.5;
-  const tp2Multiplier = timeframe === '1m' ? 3.0 : 2.5;
-  const tp1Distance = roundPrice(slDistance * tp1Multiplier); // 1:2 R:R for 1m
-  const tp2Distance = roundPrice(slDistance * tp2Multiplier); // 1:3 R:R runner
-  const tp3Distance = roundPrice(slDistance * 3.5);
+  // Strict 1:2 / 1:3 Target Model across all timeframes (TP1 = 2.0x SL, TP2 = 3.0x SL)
+  const tp1Multiplier = 2.0;
+  const tp2Multiplier = 3.0;
+  const tp1Distance = roundPrice(slDistance * tp1Multiplier); // 1:2 R:R (+10..+20 on Gold)
+  const tp2Distance = roundPrice(slDistance * tp2Multiplier); // 1:3 R:R runner (+15..+30 on Gold)
+  const tp3Distance = roundPrice(slDistance * 4.0);
 
   // V3.0 Low-Risk Money Management (0.25% Account Risk on $10,000 Equity)
   const accountEquity = 10000;
@@ -3659,7 +3658,7 @@ export function analyzeGoldCandles(
       hitTp2: lockedActive.hitTp2,
       hitSl: lockedActive.hitSl,
       progressPct: Math.max(-100, Math.min(100, Math.round((rawDiff / (Math.abs(lockedActive.tp2 - lockedActive.entry) || 1)) * 100))),
-      summaryText: `Locked ${lockedActive.type} Entry @ $${lockedActive.entry.toFixed(2)} — Currently ${pnlText}. Take 50% at +1.5R ($${lockedActive.tp1.toFixed(2)}) & move SL to BE.`,
+      summaryText: `Locked ${lockedActive.type} Entry @ $${lockedActive.entry.toFixed(2)} — Currently ${pnlText}. Take 50% at 1:2 (+2R @ $${lockedActive.tp1.toFixed(2)}) & move SL to BE.`,
     };
   } else if (timingState === 'ENTER_NOW' && evalRes.setupGrade === 'A+' && evalRes.quantitativeMatrix.allMandatoryConfluencesPassed && session.newsGuardStatus === 'CLEAR' && !backtest.circuitBreakerTripped) {
     // V3.0 New activation: only lock A+ setups with 4/4 mandatory confluences and zero news window at live price
@@ -3917,9 +3916,9 @@ export function analyzeGoldCandles(
         plannedRiskUsd: riskAmountUsd,
         positionSize,
         positionUnit: positionUnitStr,
-        tp1Ratio: '+1.5R',
-        tp2Ratio: '+2.5R',
-        grossExpectancyR: '+2.0R',
+        tp1Ratio: '+2.0R',
+        tp2Ratio: '+3.0R',
+        grossExpectancyR: '+2.5R',
         slBuffer: '0.2x ATR',
         expirationBars: 4,
       },
