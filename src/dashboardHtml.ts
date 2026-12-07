@@ -81,9 +81,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 </head>
 <body class="min-h-screen flex flex-col">
 
-  <!-- Institutional Sticky Header -->
-  <header class="border-b border-slate-800/80 bg-[#07090e]/95 sticky top-0 z-40 backdrop-blur-md">
-    <div class="max-w-[1600px] mx-auto px-3 sm:px-4 py-2 flex flex-col md:flex-row items-center justify-between gap-2">
+  <!-- Institutional Header (Compact Scrollable on Mobile, Sticky on Desktop) -->
+  <header class="border-b border-slate-800/80 bg-[#07090e]/95 relative md:sticky md:top-0 z-40 backdrop-blur-md safe-pt">
+    <div class="max-w-[1600px] mx-auto px-2.5 sm:px-4 py-1.5 sm:py-2 flex flex-col md:flex-row items-center justify-between gap-1.5 sm:gap-2">
       <!-- Left: Brand + Mobile Utility Row -->
       <div class="flex flex-col md:flex-row md:items-center gap-2 w-full md:w-auto">
         <div class="flex items-center justify-between w-full md:w-auto gap-2">
@@ -150,21 +150,21 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       <!-- Right: Live Price Ticker + Desktop Utility Badges -->
       <div class="flex items-center justify-between md:justify-end gap-2.5 w-full md:w-auto">
         <!-- Live Bid / Ask / Spread Combined Ticker Box -->
-        <div id="priceBox" class="flex items-center gap-2 sm:gap-3 px-2.5 py-1 rounded-xl bg-slate-900/80 border border-slate-800/90 transition-colors">
+        <div id="priceBox" class="flex items-center justify-between md:justify-start gap-2 sm:gap-3 px-2.5 py-1 rounded-xl bg-slate-900/80 border border-slate-800/90 transition-colors w-full md:w-auto">
           <div>
             <span class="text-[8px] uppercase font-bold text-slate-400 block leading-none">BID</span>
-            <span id="livePrice" class="mono text-base sm:text-xl font-black text-white tracking-tight">$----.--</span>
+            <span id="livePrice" class="mono text-base sm:text-xl font-black text-white tracking-tight whitespace-nowrap">$----.--</span>
           </div>
           <div class="border-l border-slate-800 pl-2">
             <span class="text-[8px] uppercase font-bold text-slate-400 block leading-none">ASK</span>
-            <span id="liveAsk" class="mono text-xs sm:text-sm font-bold text-amber-300">$----.--</span>
+            <span id="liveAsk" class="mono text-xs sm:text-sm font-bold text-amber-300 whitespace-nowrap">$----.--</span>
           </div>
           <div class="border-l border-slate-800 pl-2">
             <span class="text-[8px] uppercase font-bold text-slate-400 block leading-none">SPREAD</span>
-            <span id="liveSpread" class="mono text-[10px] sm:text-xs font-bold text-emerald-400">-- pt</span>
+            <span id="liveSpread" class="mono text-[10px] sm:text-xs font-bold text-emerald-400 whitespace-nowrap">-- pt</span>
           </div>
-          <span id="spreadGuardBadge" class="px-1.5 py-0.5 rounded text-[8px] sm:text-[9px] font-black mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">OK</span>
-          <span id="priceDirArrow" class="text-xs sm:text-sm font-bold text-amber-400">●</span>
+          <span id="spreadGuardBadge" class="px-1.5 py-0.5 rounded text-[8px] sm:text-[9px] font-black mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 whitespace-nowrap shrink-0">OK</span>
+          <span id="priceDirArrow" class="text-xs sm:text-sm font-bold text-amber-400 shrink-0">●</span>
         </div>
 
         <!-- Desktop Status & Utility Badges -->
@@ -246,39 +246,42 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     <!-- CROSS-MARKET SIGNAL RADAR & QUICK SCANNER (A+ 90%+ & ACTIVE SIGNALS)      -->
     <!-- ========================================================================= -->
     <section id="signalRadarSection" class="panel rounded-xl p-3 sm:p-3.5 space-y-2.5 border border-slate-800/80 shadow-md">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/70 pb-2">
-        <div class="flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <div>
-            <div class="text-xs sm:text-sm font-black tracking-tight text-white flex items-center gap-2">
-              <span>🎯 Cross-Market Signal Radar</span>
-              <span id="radarCountBadge" class="mono text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-400 text-slate-950">
-                Scanning...
-              </span>
+      <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 border-b border-slate-800/70 pb-2">
+        <div class="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+            <div class="min-w-0">
+              <div class="text-xs sm:text-sm font-black tracking-tight text-white flex items-center gap-1.5 flex-wrap">
+                <span class="whitespace-nowrap">🎯 Signal Radar</span>
+                <span id="radarCountBadge" class="mono text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 whitespace-nowrap">
+                  Scanning...
+                </span>
+              </div>
+              <p class="text-[10px] text-slate-400 hidden sm:block">
+                Auto-scans Gold &amp; Crypto across 7 Timeframes (1M → 1D) • One-click switch &amp; trade
+              </p>
             </div>
-            <p class="text-[10px] text-slate-400 hidden xs:block">
-              Auto-scans Gold &amp; Crypto across 7 Timeframes (1M → 1D) • One-click switch &amp; trade
-            </p>
           </div>
+          <button onclick="fetchSignalRadar()" class="sm:hidden px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold shrink-0" title="Rescan">🔄</button>
         </div>
 
-        <div class="flex items-center gap-1.5 flex-wrap">
+        <div class="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none sm:flex-wrap w-full sm:w-auto pb-0.5 sm:pb-0">
           <!-- Market Filter Pills (Default: XAU) -->
-          <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-950/90 border border-slate-700/80 text-[10px] mono">
-            <button id="radarMktXau" onclick="setRadarMarketFilter('XAU')" class="px-2 py-1 rounded font-black bg-amber-400 text-slate-950 transition">
+          <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-950/90 border border-slate-700/80 text-[10px] mono shrink-0">
+            <button id="radarMktXau" onclick="setRadarMarketFilter('XAU')" class="px-2 py-1 rounded font-black bg-amber-400 text-slate-950 transition whitespace-nowrap">
               ◆ XAU
             </button>
-            <button id="radarMktCrypto" onclick="setRadarMarketFilter('CRYPTO')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition">
+            <button id="radarMktCrypto" onclick="setRadarMarketFilter('CRYPTO')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition whitespace-nowrap">
               ₿ Crypto
             </button>
-            <button id="radarMktAll" onclick="setRadarMarketFilter('ALL')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition">
+            <button id="radarMktAll" onclick="setRadarMarketFilter('ALL')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition whitespace-nowrap">
               All
             </button>
           </div>
 
           <!-- Timeframe Filter Pills (1M up to 1D) -->
-          <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[10px] mono overflow-x-auto scrollbar-none max-w-full">
-            <button id="radarTfALL" onclick="setRadarTfFilter('ALL')" class="px-1.5 py-1 rounded font-black bg-amber-400 text-slate-950 transition shrink-0">All TF</button>
+          <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[10px] mono shrink-0">
+            <button id="radarTfALL" onclick="setRadarTfFilter('ALL')" class="px-1.5 py-1 rounded font-black bg-amber-400 text-slate-950 transition shrink-0 whitespace-nowrap">All TF</button>
             <button id="radarTf1m" onclick="setRadarTfFilter('1m')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">1M</button>
             <button id="radarTf5m" onclick="setRadarTfFilter('5m')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">5M</button>
             <button id="radarTf15m" onclick="setRadarTfFilter('15m')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">15M</button>
@@ -289,22 +292,22 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
 
           <!-- Filter Tabs -->
-          <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-950/80 border border-slate-800 text-[10px] mono">
-            <button id="radarFilterAll" onclick="setRadarFilter('ALL')" class="px-2 py-1 rounded font-black bg-amber-400 text-slate-950 transition">
+          <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-950/80 border border-slate-800 text-[10px] mono shrink-0">
+            <button id="radarFilterAll" onclick="setRadarFilter('ALL')" class="px-2 py-1 rounded font-black bg-amber-400 text-slate-950 transition whitespace-nowrap">
               All
             </button>
-            <button id="radarFilterInZone" onclick="setRadarFilter('IN_ZONE')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition">
+            <button id="radarFilterInZone" onclick="setRadarFilter('IN_ZONE')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition whitespace-nowrap">
               🔥 In Zone
             </button>
-            <button id="radarFilterAPlus" onclick="setRadarFilter('A_PLUS')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition">
+            <button id="radarFilterAPlus" onclick="setRadarFilter('A_PLUS')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition whitespace-nowrap">
               ⭐ A+ 90%
             </button>
-            <button id="radarFilterActive" onclick="setRadarFilter('ACTIVE')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition">
+            <button id="radarFilterActive" onclick="setRadarFilter('ACTIVE')" class="px-2 py-1 rounded font-bold text-slate-400 hover:text-white transition whitespace-nowrap">
               ⚡ In Flight
             </button>
           </div>
 
-          <button onclick="fetchSignalRadar()" id="btnRadarRefresh" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-bold transition flex items-center gap-1" title="Rescan all symbols and timeframes">
+          <button onclick="fetchSignalRadar()" id="btnRadarRefresh" class="hidden sm:flex px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-bold transition items-center gap-1 shrink-0" title="Rescan all symbols and timeframes">
             <span id="radarRefreshIcon">🔄</span>
             <span class="hidden sm:inline text-[11px]">Rescan</span>
           </button>
@@ -401,8 +404,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <!-- Interactive Big Pro Chart Container -->
         <div id="chartPanelWrapper" class="panel rounded-xl p-2 sm:p-3.5 flex flex-col gap-2 sm:gap-2.5 border border-slate-800/80 shadow-md">
           <!-- Top Row: Timeframe, EMA legends, Crosshair Inspection Pill & Controls -->
-          <div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 border-b border-slate-800/80 pb-2">
-            <div class="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2.5 text-xs overflow-x-auto scrollbar-none">
+          <div id="chartToolbarWrap" class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 border-b border-slate-800/80 pb-2">
+            <div id="chartToolbarPrimary" class="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2.5 text-xs overflow-x-auto scrollbar-none shrink-0">
               <span class="font-extrabold text-white flex items-center gap-1.5 shrink-0">
                 <span id="chartTfLabel" class="px-1.5 sm:px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black mono text-[10px] sm:text-xs">15M</span>
                 <span class="text-[11px] sm:text-xs hidden sm:inline">PRO CHART</span>
@@ -453,7 +456,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
 
             <!-- Toolbar Controls: Single-Row Swipeable on Mobile, Wrapped on Desktop -->
-            <div class="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none pb-0.5 sm:pb-0 sm:flex-wrap">
+            <div id="chartToolbarControls" class="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none pb-0.5 sm:pb-0 sm:flex-wrap">
               <!-- True Fullscreen Button (Desktop & Mobile) -->
               <button onclick="toggleChartFocusMode()" id="btnChartFocus" class="px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-amber-400/20 border border-amber-400/50 text-amber-300 hover:bg-amber-400/30 transition flex items-center gap-1 shrink-0 whitespace-nowrap" title="Toggle Fullscreen Chart (Press ESC to exit)">
                 <span>⛶</span>
@@ -513,7 +516,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <!-- Active Institutional 6-Element SMC Telemetry Strip (Single Swipeable Row on Mobile) -->
           <div id="chartSmartMoneyStrip" class="flex overflow-x-auto scrollbar-none gap-1.5 sm:grid sm:grid-cols-3 lg:grid-cols-6 sm:gap-2 text-xs">
             <!-- 1. Liquidity Sweep Telemetry -->
-            <div id="chartActiveSweepCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
+            <div id="chartActiveSweepCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[155px] max-w-[225px] sm:min-w-0 sm:max-w-none">
               <div class="flex items-center gap-1 min-w-0">
                 <span class="text-amber-400 font-black text-[10px] sm:text-[11px] shrink-0">⚡ SWEEP:</span>
                 <span id="chartActiveSweepText" class="mono text-[10px] text-slate-300 truncate">Scanning...</span>
@@ -522,7 +525,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
 
             <!-- 2. Market Structure Shift (MSS) Telemetry -->
-            <div id="chartActiveMssCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
+            <div id="chartActiveMssCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[155px] max-w-[225px] sm:min-w-0 sm:max-w-none">
               <div class="flex items-center gap-1 min-w-0">
                 <span class="text-cyan-400 font-black text-[10px] sm:text-[11px] shrink-0">🔄 MSS:</span>
                 <span id="chartActiveMssText" class="mono text-[10px] text-slate-300 truncate">Scanning...</span>
@@ -531,7 +534,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
 
             <!-- 3. Break of Structure (BOS) Telemetry -->
-            <div id="chartActiveBosCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
+            <div id="chartActiveBosCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[155px] max-w-[225px] sm:min-w-0 sm:max-w-none">
               <div class="flex items-center gap-1 min-w-0">
                 <span class="text-blue-400 font-black text-[10px] sm:text-[11px] shrink-0">📈 BOS:</span>
                 <span id="chartActiveBosText" class="mono text-[10px] text-slate-300 truncate">Scanning...</span>
@@ -540,7 +543,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
 
             <!-- 4. Inversion FVG (iFVG) Telemetry -->
-            <div id="chartActiveIfvgCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
+            <div id="chartActiveIfvgCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[155px] max-w-[225px] sm:min-w-0 sm:max-w-none">
               <div class="flex items-center gap-1 min-w-0">
                 <span class="text-teal-400 font-black text-[10px] sm:text-[11px] shrink-0">🔄 iFVG:</span>
                 <span id="chartActiveIfvgText" class="mono text-[10px] text-slate-300 truncate">Scanning...</span>
@@ -549,7 +552,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
 
             <!-- 5. Change In State of Delivery (CISD) Telemetry -->
-            <div id="chartActiveCisdCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
+            <div id="chartActiveCisdCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[155px] max-w-[225px] sm:min-w-0 sm:max-w-none">
               <div class="flex items-center gap-1 min-w-0">
                 <span class="text-indigo-400 font-black text-[10px] sm:text-[11px] shrink-0">🚚 CISD:</span>
                 <span id="chartActiveCisdText" class="mono text-[10px] text-slate-300 truncate">Scanning...</span>
@@ -558,7 +561,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
 
             <!-- 6. SMT Divergence (XAU vs XAG) Telemetry -->
-            <div id="chartActiveSmtCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[148px] sm:min-w-0">
+            <div id="chartActiveSmtCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[155px] max-w-[225px] sm:min-w-0 sm:max-w-none">
               <div class="flex items-center gap-1 min-w-0">
                 <span class="text-yellow-400 font-black text-[10px] sm:text-[11px] shrink-0">⚖️ SMT:</span>
                 <span id="chartActiveSmtText" class="mono text-[10px] text-slate-300 truncate">XAU/XAG Sync</span>
@@ -754,7 +757,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
 
             <!-- Quick Equity & Risk Presets -->
-            <div class="flex items-center gap-1 pt-0.5 overflow-x-auto scrollbar-none pb-0.5 text-[10px]">
+            <div class="flex items-center flex-wrap gap-1 pt-0.5 text-[10px]">
               <span class="text-[9px] text-slate-500 uppercase font-bold mr-0.5 shrink-0">Preset:</span>
               <button type="button" onclick="setEquityPreset(500)" id="preset-eq-500" class="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 font-bold mono border border-slate-800 shrink-0">$500</button>
               <button type="button" onclick="setEquityPreset(1000)" id="preset-eq-1000" class="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 font-black mono border border-amber-400/40 shrink-0">$1K</button>
@@ -812,7 +815,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <span>Historical &amp; Multi-Timeframe Analysis Hub</span>
           </h2>
           <p class="text-[11px] text-slate-400 mt-0.5">
-            Access the 6-TF Matrix, 85%+ high-confidence setups, activated signals log, and 20-trade discipline journal.
+            Access the 7-TF Matrix (1M → 1D), 85%+ high-confidence setups, activated signals log, and D1 trade journal.
           </p>
         </div>
 
@@ -822,7 +825,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               📊 Multi-TF Table
             </button>
             <button id="btnViewGrid" onclick="setMtfView('grid')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-slate-400 hover:text-white transition">
-              🔲 6-TF Grid
+              🔲 7-TF Cards
             </button>
             <button id="btnViewConfident" onclick="setMtfView('confident')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-slate-400 hover:text-white transition">
               ⭐ 85%+ Setups
@@ -1406,7 +1409,10 @@ TELEGRAM_MIN_SCORE=90</pre>
         </div>
       </div>
     </div>
-    <div class="flex items-center gap-1.5">
+    <div class="flex items-center gap-1">
+      <button onclick="toggleChartFocusMode()" class="px-2 py-1.5 rounded-lg bg-slate-800 border border-amber-400/40 text-amber-300 font-black text-xs transition active:scale-95" title="Fullscreen Chart">
+        <span>⛶</span>
+      </button>
       <button onclick="copyTradeSignal()" class="px-2.5 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-black text-xs transition active:scale-95 shadow-md flex items-center gap-1">
         <span>📋</span><span>Copy</span>
       </button>
@@ -1757,10 +1763,10 @@ TELEGRAM_MIN_SCORE=90</pre>
           : '<span class="px-1.5 py-0.5 rounded text-[9px] font-black mono bg-slate-800 text-slate-300">' + s.grade + ' ' + s.score + 'pts</span>';
 
         return [
-          '<div onclick="switchSymbolAndTf(\\'' + s.symbol + '\\', \\'' + s.timeframe + '\\')" class="min-w-[270px] sm:min-w-[290px] max-w-[310px] shrink-0 p-3 rounded-xl border ' + cardBorder + ' ' + cardBg + ' space-y-2 cursor-pointer transition active:scale-[0.99] snap-start">',
+          '<div onclick="switchSymbolAndTf(\\'' + s.symbol + '\\', \\'' + s.timeframe + '\\')" class="min-w-[260px] sm:min-w-[290px] max-w-[300px] sm:max-w-[310px] shrink-0 p-2.5 sm:p-3 rounded-xl border ' + cardBorder + ' ' + cardBg + ' space-y-2 cursor-pointer transition active:scale-[0.99] snap-start">',
           '<div class="flex items-center justify-between">',
           '<div class="flex items-center gap-1.5">',
-          '<span class="text-base">' + s.symbolIcon + '</span>',
+          '<span class="text-sm font-black text-amber-400">' + (s.symbol === 'XAUUSD' ? '◆' : s.symbolIcon) + '</span>',
           '<span class="font-extrabold text-xs text-white">' + s.symbolName + '</span>',
           '<span class="px-1.5 py-0.2 rounded text-[10px] font-black mono bg-slate-800 text-amber-300">' + s.timeframe.toUpperCase() + '</span>',
           '</div>',
@@ -1841,7 +1847,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       });
     }
 
-    let mtfViewMode = 'table';
+    let mtfViewMode = window.innerWidth < 768 ? 'grid' : 'table';
     let terminalTickCount = 0;
 
     function appendTerminalLog(type, text) {
@@ -1978,6 +1984,32 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (!silent) showToast('📐 Chart Height: ' + h + 'px');
     }
 
+    function syncFullscreenChrome() {
+      const strip = document.getElementById('chartSmartMoneyStrip');
+      const tbWrap = document.getElementById('chartToolbarWrap');
+      const tbCtrl = document.getElementById('chartToolbarControls');
+      const mobBar = document.getElementById('mobileBottomBar');
+      const vh = (window.visualViewport && window.visualViewport.height) ? window.visualViewport.height : window.innerHeight;
+      const isCompactLandscapeFs = isChartFocusMode && vh < 560;
+
+      if (mobBar) mobBar.style.display = isChartFocusMode ? 'none' : '';
+      if (strip) strip.style.display = isCompactLandscapeFs ? 'none' : '';
+      if (tbWrap) {
+        if (isCompactLandscapeFs) {
+          tbWrap.className = 'flex flex-row flex-nowrap items-center gap-1.5 border-b border-slate-800/80 pb-1.5 overflow-x-auto scrollbar-none shrink-0';
+        } else {
+          tbWrap.className = 'flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 border-b border-slate-800/80 pb-2 shrink-0';
+        }
+      }
+      if (tbCtrl) {
+        if (isCompactLandscapeFs) {
+          tbCtrl.className = 'flex items-center gap-1 flex-nowrap shrink-0';
+        } else {
+          tbCtrl.className = 'flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none pb-0.5 sm:pb-0 sm:flex-wrap';
+        }
+      }
+    }
+
     function applyChartFocusModeState(enable, requestNativeFs) {
       isChartFocusMode = Boolean(enable);
       const wrapper = document.getElementById('chartPanelWrapper');
@@ -1987,13 +2019,14 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       if (isChartFocusMode) {
         if (wrapper) {
-          wrapper.classList.add('fixed', 'inset-0', 'z-50', 'rounded-none', 'bg-[#07090e]', 'h-screen', 'w-screen', 'overflow-hidden');
+          wrapper.classList.add('fixed', 'inset-0', 'z-50', 'rounded-none', 'bg-[#07090e]', 'h-[100dvh]', 'w-[100vw]', 'overflow-hidden');
           wrapper.classList.remove('rounded-xl');
         }
         if (fsMarketBar) fsMarketBar.classList.remove('hidden');
         document.body.style.overflow = 'hidden';
         if (btn) btn.className = 'px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-amber-400 text-slate-950 transition flex items-center gap-1 shadow-sm shrink-0 whitespace-nowrap';
-        if (label) label.textContent = 'Exit Fullscreen';
+        if (label) label.textContent = window.innerWidth < 640 ? 'Exit' : 'Exit Fullscreen';
+        syncFullscreenChrome();
         if (requestNativeFs && wrapper && typeof wrapper.requestFullscreen === 'function' && !document.fullscreenElement) {
           try {
             const p = wrapper.requestFullscreen();
@@ -2004,7 +2037,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           syncChartCanvasSize(true);
           setTimeout(() => syncChartCanvasSize(false), 140);
         });
-        showToast('⛶ Chart Fullscreen ON (Press ESC to exit)');
+        showToast('⛶ Chart Fullscreen ON');
       } else {
         if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
           try {
@@ -2013,13 +2046,14 @@ TELEGRAM_MIN_SCORE=90</pre>
           } catch {}
         }
         if (wrapper) {
-          wrapper.classList.remove('fixed', 'inset-0', 'z-50', 'rounded-none', 'bg-[#07090e]', 'h-screen', 'w-screen', 'overflow-hidden');
+          wrapper.classList.remove('fixed', 'inset-0', 'z-50', 'rounded-none', 'bg-[#07090e]', 'h-[100dvh]', 'w-[100vw]', 'overflow-hidden');
           wrapper.classList.add('rounded-xl');
         }
         if (fsMarketBar) fsMarketBar.classList.add('hidden');
         document.body.style.overflow = '';
         if (btn) btn.className = 'px-2.5 py-1 rounded-md text-[10px] sm:text-xs font-black bg-amber-400/20 border border-amber-400/50 text-amber-300 hover:bg-amber-400/30 transition flex items-center gap-1 shrink-0 whitespace-nowrap';
         if (label) label.textContent = 'Fullscreen';
+        syncFullscreenChrome();
         requestAnimationFrame(() => {
           syncChartCanvasSize(true);
           setTimeout(() => syncChartCanvasSize(false), 120);
@@ -2735,6 +2769,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
         function handleResponsiveChartResize() {
           if (!priceChart || !priceEl) return;
+          if (typeof syncFullscreenChrome === 'function') syncFullscreenChrome();
           const isMob = window.innerWidth < 640;
           const newH = getResponsiveChartHeight();
           priceEl.style.height = newH + 'px';
@@ -2798,17 +2833,21 @@ TELEGRAM_MIN_SCORE=90</pre>
       const liveDec = (currentSymbol === 'XAUUSD' && window._isMt5LiveFeed) ? 3 : 2;
       document.getElementById('livePrice').textContent = '$' + bid.toFixed(liveDec);
       document.getElementById('liveAsk').textContent = '$' + ask.toFixed(liveDec);
+      const mobPriceEl = document.getElementById('mobPrice');
+      if (mobPriceEl) mobPriceEl.textContent = '$' + bid.toFixed(liveDec);
       const spreadPoints = (spread * uInfo.mult).toFixed(0);
-      document.getElementById('liveSpread').textContent = spreadPoints + ' ' + uInfo.unit + ' (' + spread.toFixed(1) + ')';
+      document.getElementById('liveSpread').textContent = window.innerWidth < 640
+        ? spreadPoints + uInfo.unit[0]
+        : spreadPoints + ' ' + uInfo.unit + ' (' + spread.toFixed(1) + ')';
       const spBadge = document.getElementById('spreadGuardBadge');
       if (spBadge) {
         const maxSp = currentSymbol === 'BTCUSD' ? 10.0 : currentSymbol === 'ETHUSD' ? 15.0 : 25.0;
         if (spread <= maxSp) {
-          spBadge.textContent = 'SPREAD OK';
-          spBadge.className = 'px-1.5 sm:px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-black mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+          spBadge.textContent = window.innerWidth < 640 ? 'OK' : 'SPREAD OK';
+          spBadge.className = 'px-1.5 sm:px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-black mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 whitespace-nowrap shrink-0';
         } else {
-          spBadge.textContent = 'WIDE SPREAD';
-          spBadge.className = 'px-1.5 sm:px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-black mono bg-rose-500 text-white animate-pulse';
+          spBadge.textContent = window.innerWidth < 640 ? 'WIDE' : 'WIDE SPREAD';
+          spBadge.className = 'px-1.5 sm:px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-black mono bg-rose-500 text-white animate-pulse whitespace-nowrap shrink-0';
         }
       }
 
@@ -5216,7 +5255,9 @@ TELEGRAM_MIN_SCORE=90</pre>
       const pnlEl = document.getElementById('mobPnl');
 
       if (tfEl) tfEl.textContent = (currentTf || '15m').toUpperCase();
-      if (priceEl && data && data.price) priceEl.textContent = '$' + Number(data.price).toFixed(2);
+      const liveVal = Number(lastKnownBid || data?.currentPrice || data?.price || 0);
+      const liveDec = (currentSymbol === 'XAUUSD' && window._isMt5LiveFeed) ? 3 : 2;
+      if (priceEl && liveVal > 0) priceEl.textContent = '$' + liveVal.toFixed(liveDec);
       if (typeEl && data) {
         const isB = (data.tradeSetup?.direction || 'BUY') === 'LONG' || data.signal === 'BUY';
         typeEl.textContent = isB ? 'BUY' : 'SELL';

@@ -28,7 +28,7 @@ export const SYMBOL_CONFIGS: Record<SupportedSymbol, SymbolConfig> = {
     ticker: 'GC=F',
     krakenPair: 'PAXGUSD',
     category: 'COMMODITY',
-    icon: '🪙',
+    icon: '◆',
     pipMultiplier: 10,
     unitLabel: 'oz',
     priceDecimals: 2,
