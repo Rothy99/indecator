@@ -26,6 +26,7 @@ export const SYMBOL_CONFIGS: Record<SupportedSymbol, SymbolConfig> = {
     displayName: 'XAU/USD',
     assetName: 'Gold Spot',
     ticker: 'GC=F',
+    krakenPair: 'PAXGUSD',
     category: 'COMMODITY',
     icon: '🪙',
     pipMultiplier: 10,
@@ -285,6 +286,8 @@ interface RawTimeframeStore {
   calibratedBasis: number;
   fetchedAt: number;
   isMt5Direct?: boolean;
+  isSimulated?: boolean;
+  provider?: string;
 }
 
 const quotesBySymbol: Record<SupportedSymbol, LiveSpotQuote> = {
@@ -347,19 +350,7 @@ export function getLatestSilverQuote() {
 }
 
 const rawStore = new Map<string, RawTimeframeStore>();
-
-// Pre-populate rawStore with baseline candles so serverless cold starts never block
-for (const sym of ALL_SYMBOLS) {
-  for (const tf of ALL_TIMEFRAMES) {
-    const sim = generateSimulatedCandles(sym, tf, 240);
-    rawStore.set(`${sym}_${tf}`, {
-      rawCandles: sim,
-      lastRawClose: sim[sim.length - 1].close,
-      calibratedBasis: 0,
-      fetchedAt: Date.now(),
-    });
-  }
-}
+// Do NOT pre-populate rawStore with fake simulated candles; fetch real OHLCV on-demand from MT5/Kraken/Yahoo.
 
 let basisOffset = 0;
 let isInitialized = false;
@@ -552,16 +543,80 @@ async function pollKrakenCrypto(): Promise<void> {
 }
 
 /**
- * Fetch raw OHLCV candles from Yahoo Finance for any symbol and timeframe
+ * Fetch real OHLCV candles from Kraken Public OHLC API (works reliably on Vercel & local without geo-blocks)
+ * Supports XAUUSD via PAXGUSD (1:1 physical gold token calibrated to Swissquote spot), BTCUSD, ETHUSD, SOLUSD.
  */
-async function fetchYahooCandlesForSymbolTf(symbol: SupportedSymbol, tf: SupportedTimeframe): Promise<void> {
-  // Never overwrite active live direct MT5 broker candles with delayed Yahoo Finance data
-  const existingStore = rawStore.get(`${symbol}_${tf}`);
-  if (isMt5Connected() && existingStore?.isMt5Direct && Date.now() - existingStore.fetchedAt < 60000) {
-    return;
-  }
-
+async function fetchKrakenRawCandles(symbol: SupportedSymbol, tf: SupportedTimeframe): Promise<Candle[] | null> {
   const cfg = SYMBOL_CONFIGS[symbol];
+  const pair = cfg.krakenPair;
+  if (!pair) return null;
+
+  const intervalMap: Record<SupportedTimeframe, number> = {
+    '1m': 1,
+    '3m': 5,
+    '5m': 5,
+    '15m': 15,
+    '30m': 30,
+    '1h': 60,
+    '4h': 240,
+    '1d': 1440,
+  };
+  const interval = intervalMap[tf] || 15;
+  const url = `https://api.kraken.com/0/public/OHLC?pair=${encodeURIComponent(pair)}&interval=${interval}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as any;
+    if (Array.isArray(data?.error) && data.error.length > 0) return null;
+    const result = data?.result;
+    if (!result || typeof result !== 'object') return null;
+
+    const pairKey = Object.keys(result).find((k) => k !== 'last');
+    if (!pairKey || !Array.isArray(result[pairKey])) return null;
+
+    const parsed: Candle[] = [];
+    for (const row of result[pairKey]) {
+      if (!Array.isArray(row) || row.length < 7) continue;
+      const t = Number(row[0]);
+      const o = Number(row[1]);
+      const h = Number(row[2]);
+      const l = Number(row[3]);
+      const c = Number(row[4]);
+      const v = Number(row[6]);
+      if (Number.isFinite(t) && Number.isFinite(o) && Number.isFinite(h) && Number.isFinite(l) && Number.isFinite(c)) {
+        parsed.push({
+          time: t,
+          open: round2(o),
+          high: round2(h),
+          low: round2(l),
+          close: round2(c),
+          volume: round2(Number.isFinite(v) ? v : 100),
+        });
+      }
+    }
+
+    if (parsed.length < 25) return null;
+    return parsed.slice(-260);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * Fetch real OHLCV candles from Yahoo Finance (tries query1 then query2)
+ */
+async function fetchYahooRawCandles(ticker: string, tf: SupportedTimeframe): Promise<Candle[] | null> {
   const queryInterval = tf === '4h' ? '1h' : tf;
   const range =
     tf === '1m'
@@ -578,51 +633,93 @@ async function fetchYahooCandlesForSymbolTf(symbol: SupportedSymbol, tf: Support
       ? '3mo'
       : '1y';
 
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${cfg.ticker}?interval=${queryInterval}&range=${range}`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 4500);
+  const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
+  for (const host of hosts) {
+    const url = `https://${host}/v8/finance/chart/${ticker}?interval=${queryInterval}&range=${range}`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    try {
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          Accept: 'application/json',
+        },
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as any;
+      const result = data?.chart?.result?.[0];
+      const timestamps: number[] = result?.timestamp ?? [];
+      const quote = result?.indicators?.quote?.[0] ?? {};
 
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-        Accept: 'application/json',
-      },
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as any;
-    const result = data?.chart?.result?.[0];
-    const timestamps: number[] = result?.timestamp ?? [];
-    const quote = result?.indicators?.quote?.[0] ?? {};
-
-    const parsed: Candle[] = [];
-    for (let i = 0; i < timestamps.length; i++) {
-      const o = quote.open?.[i];
-      const h = quote.high?.[i];
-      const l = quote.low?.[i];
-      const c = quote.close?.[i];
-      const v = quote.volume?.[i] ?? 100;
-      if (o != null && h != null && l != null && c != null) {
-        parsed.push({
-          time: timestamps[i],
-          open: round2(Number(o)),
-          high: round2(Number(h)),
-          low: round2(Number(l)),
-          close: round2(Number(c)),
-          volume: round2(Number(v)),
-        });
+      const parsed: Candle[] = [];
+      for (let i = 0; i < timestamps.length; i++) {
+        const o = quote.open?.[i];
+        const h = quote.high?.[i];
+        const l = quote.low?.[i];
+        const c = quote.close?.[i];
+        const v = quote.volume?.[i] ?? 100;
+        if (o != null && h != null && l != null && c != null) {
+          parsed.push({
+            time: timestamps[i],
+            open: round2(Number(o)),
+            high: round2(Number(h)),
+            low: round2(Number(l)),
+            close: round2(Number(c)),
+            volume: round2(Number(v)),
+          });
+        }
       }
+
+      if (parsed.length < 25) continue;
+
+      let finalCandles = parsed;
+      if (tf === '4h') {
+        finalCandles = aggregate1hTo4h(parsed);
+      }
+      return finalCandles.slice(-260);
+    } catch {
+      continue;
+    } finally {
+      clearTimeout(timeout);
     }
+  }
+  return null;
+}
 
-    if (parsed.length < 25) return;
+/**
+ * Fetch raw OHLCV candles with multi-provider fallback (MT5 -> Kraken/Yahoo -> Simulated offline-only)
+ */
+async function fetchYahooCandlesForSymbolTf(symbol: SupportedSymbol, tf: SupportedTimeframe): Promise<void> {
+  // Never overwrite active live direct MT5 broker candles with delayed external feeds
+  const existingStore = rawStore.get(`${symbol}_${tf}`);
+  if (isMt5Connected() && existingStore?.isMt5Direct && Date.now() - existingStore.fetchedAt < 60000) {
+    return;
+  }
 
-    let finalCandles = parsed;
-    if (tf === '4h') {
-      finalCandles = aggregate1hTo4h(parsed);
+  const cfg = SYMBOL_CONFIGS[symbol];
+  const preferKrakenFirst = Boolean(process.env.VERCEL) || cfg.category === 'CRYPTO';
+
+  let sliced: Candle[] | null = null;
+  let provider = '';
+
+  if (preferKrakenFirst) {
+    sliced = await fetchKrakenRawCandles(symbol, tf);
+    if (sliced) provider = 'Kraken';
+    if (!sliced) {
+      sliced = await fetchYahooRawCandles(cfg.ticker, tf);
+      if (sliced) provider = 'Yahoo';
     }
+  } else {
+    sliced = await fetchYahooRawCandles(cfg.ticker, tf);
+    if (sliced) provider = 'Yahoo';
+    if (!sliced) {
+      sliced = await fetchKrakenRawCandles(symbol, tf);
+      if (sliced) provider = 'Kraken';
+    }
+  }
 
-    const sliced = finalCandles.slice(-260);
+  if (sliced && sliced.length >= 25) {
     const lastRawClose = sliced[sliced.length - 1].close;
     const currentQuote = quotesBySymbol[symbol] || latestSpotQuote;
     const basis = currentQuote.bid > 0 ? round2(currentQuote.bid - lastRawClose) : (symbol === 'XAUUSD' ? basisOffset : 0);
@@ -632,24 +729,27 @@ async function fetchYahooCandlesForSymbolTf(symbol: SupportedSymbol, tf: Support
       lastRawClose,
       calibratedBasis: basis,
       fetchedAt: Date.now(),
+      isSimulated: false,
+      provider,
     });
 
     if (symbol === 'XAUUSD' && currentQuote.bid > 0) {
       basisOffset = basis;
     }
-  } catch {
-    // Fallback if offline
-    if (!rawStore.has(`${symbol}_${tf}`)) {
-      const sim = generateSimulatedCandles(symbol, tf, 240);
-      rawStore.set(`${symbol}_${tf}`, {
-        rawCandles: sim,
-        lastRawClose: sim[sim.length - 1].close,
-        calibratedBasis: 0,
-        fetchedAt: Date.now(),
-      });
-    }
-  } finally {
-    clearTimeout(timeout);
+    return;
+  }
+
+  // Absolute offline last-resort fallback (marked isSimulated so next request retries real feeds)
+  if (!existingStore) {
+    const sim = generateSimulatedCandles(symbol, tf, 240);
+    rawStore.set(`${symbol}_${tf}`, {
+      rawCandles: sim,
+      lastRawClose: sim[sim.length - 1].close,
+      calibratedBasis: 0,
+      fetchedAt: Date.now(),
+      isSimulated: true,
+      provider: 'Simulated',
+    });
   }
 }
 
@@ -823,21 +923,29 @@ function generateSimulatedCandles(symbol: SupportedSymbol, timeframe: SupportedT
 
   const quote = quotesBySymbol[symbol] || latestSpotQuote;
   let price = quote.bid || SYMBOL_CONFIGS[symbol].defaultPrice;
-  const pctScale = timeframe === '1m' ? 0.0006 : timeframe === '5m' ? 0.0015 : timeframe === '15m' ? 0.0028 : 0.005;
+  const pctScale = timeframe === '1m' ? 0.0005 : timeframe === '5m' ? 0.0012 : timeframe === '15m' ? 0.0022 : timeframe === '1d' ? 0.009 : 0.004;
   const volScale = price * pctScale;
+
+  // Deterministic pseudo-random walk (only used when completely offline with zero live feeds)
+  let seed = (symbol.charCodeAt(0) * 9301 + stepSec * 49297 + 233280) % 2147483647;
+  const nextRand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
 
   const candles: Candle[] = [];
   for (let i = count - 1; i >= 0; i--) {
     const t = currentBarTime - i * stepSec;
-    const idx = count - 1 - i;
-    const wave1 = Math.sin(idx / 12) * (volScale * 0.6);
-    const wave2 = Math.cos(idx / 6) * (volScale * 0.35);
-    const delta = wave1 + wave2;
+    const r1 = nextRand() - 0.49;
+    const r2 = nextRand() - 0.5;
+    const delta = (r1 * 1.4 + r2 * 0.7) * volScale;
     const open = round2(price);
     const close = round2(open + delta);
-    const high = round2(Math.max(open, close) + volScale * 0.5);
-    const low = round2(Math.min(open, close) - volScale * 0.5);
-    candles.push({ time: t, open, high, low, close, volume: 150 });
+    const upperWick = (0.15 + nextRand() * 0.65) * volScale;
+    const lowerWick = (0.15 + nextRand() * 0.65) * volScale;
+    const high = round2(Math.max(open, close) + upperWick);
+    const low = round2(Math.min(open, close) - lowerWick);
+    candles.push({ time: t, open, high, low, close, volume: Math.round(80 + nextRand() * 240) });
     price = close;
   }
   return candles;
@@ -857,14 +965,14 @@ export async function initRealtimeMarketEngine(): Promise<void> {
   // 1. Fetch live Swissquote Spot XAU/USD & Spot XAG/USD & Kraken Crypto immediately
   await Promise.all([pollSwissquoteSpotXau(), pollSwissquoteSpotXag(), pollKrakenCrypto()]);
 
-  // 2. Fetch Yahoo candles in background for all symbols and Silver
-  void Promise.all([
-    ...ALL_SYMBOLS.flatMap((sym) => ALL_TIMEFRAMES.map((tf) => fetchYahooCandlesForSymbolTf(sym, tf))),
-    ...ALL_TIMEFRAMES.map((tf) => fetchYahooCandlesForSilver(tf)),
-  ]);
-
-  // 3. Periodic polling for long-running / local instances
+  // 2. On long-running local server, warm up caches and run periodic polling.
+  //    On Vercel serverless, fetch on-demand per request to avoid 429 rate-limit bursts.
   if (!process.env.VERCEL) {
+    void Promise.all([
+      ...ALL_SYMBOLS.flatMap((sym) => ALL_TIMEFRAMES.map((tf) => fetchYahooCandlesForSymbolTf(sym, tf))),
+      ...ALL_TIMEFRAMES.map((tf) => fetchYahooCandlesForSilver(tf)),
+    ]);
+
     setInterval(() => {
       void pollSwissquoteSpotXau();
       void pollSwissquoteSpotXag();
@@ -899,7 +1007,11 @@ export async function getMarketCandles(
 
   const key = `${symbol}_${timeframe}`;
   let stored = rawStore.get(key);
-  if (!stored) {
+  const needsRefresh =
+    !stored ||
+    stored.isSimulated ||
+    (!stored.isMt5Direct && Date.now() - stored.fetchedAt > 30000);
+  if (needsRefresh) {
     await fetchYahooCandlesForSymbolTf(symbol, timeframe);
     stored = rawStore.get(key);
   }
