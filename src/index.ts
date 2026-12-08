@@ -409,6 +409,8 @@ const handleMtf = async (c: any) => {
   }
 
   // Automatic Telegram Channel Broadcast for High-Confidence Setups (Strictly 1H & 15M)
+  // Collect and await promises before returning so Vercel serverless never freezes outgoing Telegram requests mid-flight.
+  const tgTasks: Promise<any>[] = [];
   for (const { tf, analysis } of results) {
     if (tf !== '1h' && tf !== '15m') continue;
     const uInfo = SYMBOL_CONFIGS[symbol];
@@ -424,7 +426,7 @@ const handleMtf = async (c: any) => {
       ts &&
       ts.isActionable
     ) {
-      void checkAndBroadcastSetup({
+      tgTasks.push(checkAndBroadcastSetup({
         symbol,
         displayName: uInfo.displayName,
         assetIcon: uInfo.icon,
@@ -447,13 +449,13 @@ const handleMtf = async (c: any) => {
         positionSize: ts.v3Config?.positionSize,
         positionUnit: ts.v3Config?.positionUnit,
         time: Math.floor(Date.now() / 1000),
-      });
+      }));
     }
 
     // Check & broadcast trade activation and milestones (Strictly 1H & 15M)
     if (lc && lc.isActivated) {
       // 1. Broadcast Trade Activated (Entry Tapped & Filled)
-      void checkAndBroadcastMilestone({
+      tgTasks.push(checkAndBroadcastMilestone({
         symbol,
         displayName: uInfo.displayName,
         assetIcon: uInfo.icon,
@@ -465,10 +467,10 @@ const handleMtf = async (c: any) => {
         signalTime: lc.activatedTime || 0,
         pips: 0,
         pipUnit: uInfo.unitLabel || 'pips',
-      });
+      }));
 
       if (lc.hitTp2) {
-        void checkAndBroadcastMilestone({
+        tgTasks.push(checkAndBroadcastMilestone({
           symbol,
           displayName: uInfo.displayName,
           assetIcon: uInfo.icon,
@@ -480,9 +482,9 @@ const handleMtf = async (c: any) => {
           signalTime: lc.activatedTime || 0,
           pips: ts.rewardTp2Pips,
           pipUnit: uInfo.unitLabel || 'pips',
-        });
+        }));
       } else if (lc.hitTp1) {
-        void checkAndBroadcastMilestone({
+        tgTasks.push(checkAndBroadcastMilestone({
           symbol,
           displayName: uInfo.displayName,
           assetIcon: uInfo.icon,
@@ -494,9 +496,9 @@ const handleMtf = async (c: any) => {
           signalTime: lc.activatedTime || 0,
           pips: ts.rewardTp1Pips,
           pipUnit: uInfo.unitLabel || 'pips',
-        });
+        }));
       } else if (lc.hitSl) {
-        void checkAndBroadcastMilestone({
+        tgTasks.push(checkAndBroadcastMilestone({
           symbol,
           displayName: uInfo.displayName,
           assetIcon: uInfo.icon,
@@ -508,9 +510,12 @@ const handleMtf = async (c: any) => {
           signalTime: lc.activatedTime || 0,
           pips: ts.riskPips,
           pipUnit: uInfo.unitLabel || 'pips',
-        });
+        }));
       }
     }
+  }
+  if (tgTasks.length > 0) {
+    await Promise.allSettled(tgTasks);
   }
 
   return c.json({
@@ -1251,7 +1256,19 @@ async function runAutonomousTelegramScanner() {
   }
 }
 
-// Run autonomous scanner every 15 seconds
-setInterval(runAutonomousTelegramScanner, 15000);
+// Serverless-friendly HTTP endpoint for 24/7 external cron / Vercel Cron signal scanning
+app.get('/api/cron/telegram-scan', async (c: any) => {
+  await runAutonomousTelegramScanner();
+  return c.json({
+    ok: true,
+    telegram: getTelegramStatus(),
+    scannedAt: new Date().toISOString(),
+  });
+});
+
+// Run autonomous scanner every 15 seconds on long-running local Node servers (serverless uses /api/cron/telegram-scan)
+if (!process.env.VERCEL) {
+  setInterval(runAutonomousTelegramScanner, 15000);
+}
 
 export default app;

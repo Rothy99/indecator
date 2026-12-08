@@ -21,7 +21,10 @@ export interface TelegramBroadcastResult {
 }
 
 // Persistent deduplication cache: `${symbol}:${timeframe}:${normalizedBarTime}:${direction}:${stage}`
-const CACHE_FILE = path.join(process.cwd(), 'data', 'sent_alerts.json');
+// On Vercel serverless, process.cwd() is read-only so use /tmp for warm-instance persistence.
+const CACHE_FILE = process.env.VERCEL
+  ? path.join('/tmp', 'sent_alerts.json')
+  : path.join(process.cwd(), 'data', 'sent_alerts.json');
 function loadSentAlertCache(): Set<string> {
   try {
     if (fs.existsSync(CACHE_FILE)) {
