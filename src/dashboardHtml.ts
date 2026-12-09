@@ -787,8 +787,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <span id="calcLots" class="mono text-[11px] font-black text-amber-300">0.01 Lots</span>
               </div>
               <div class="p-1 rounded bg-slate-900 border border-slate-800">
-                <span class="text-[8px] text-slate-400 uppercase block">1:2 / 1:3</span>
-                <span id="calcRewardUsd" class="mono text-[10px] sm:text-[11px] font-bold text-emerald-400">+$3.75 / +$6.25</span>
+                <span class="text-[8px] text-slate-400 uppercase block">1:2 / Full TP</span>
+                <span id="calcRewardUsd" class="mono text-[10px] sm:text-[11px] font-bold text-emerald-400">+$20 / +$50</span>
               </div>
             </div>
           </div>
@@ -5034,12 +5034,16 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       // 1 Standard Lot = 100 oz ($1 move = $100)
       const lots = Math.max(0.01, Math.round((riskUsd / (slDollars * 100)) * 100) / 100);
+      const ts = currentAnalysis.tradeSetup;
+      const liveRr = (ts && ts.lockedZone && ts.lockedZone.rrRatio)
+        ? Math.max(2.0, Math.min(10.0, Number(ts.lockedZone.rrRatio)))
+        : 3.0;
       const tp1Usd = Math.round(riskUsd * 2.0 * 100) / 100;
-      const tp2Usd = Math.round(riskUsd * 3.0 * 100) / 100;
+      const tp2Usd = Math.round(riskUsd * liveRr * 100) / 100;
 
       document.getElementById('calcRiskUsd').textContent = '-$' + riskUsd.toFixed(2);
       document.getElementById('calcLots').textContent = lots.toFixed(2) + ' Lots';
-      document.getElementById('calcRewardUsd').textContent = '+$' + tp1Usd.toFixed(2) + ' / +$' + tp2Usd.toFixed(2);
+      document.getElementById('calcRewardUsd').textContent = '+$' + tp1Usd.toFixed(2) + ' / +$' + tp2Usd.toFixed(2) + ' (1:' + liveRr.toFixed(1) + ')';
       updatePresetActiveStyles();
     }
 

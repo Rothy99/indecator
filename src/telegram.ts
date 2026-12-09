@@ -298,39 +298,43 @@ export function formatTelegramSignalCard(payload: {
     ? `<code>${payload.timeframe.toUpperCase()}</code> • ⚡ <b>5M CONFIRMED ENTRY ✓</b>`
     : `<code>${payload.timeframe.toUpperCase()}</code>`;
 
+  const slPts = Math.abs(payload.entry - payload.stopLoss);
+  const tp1Pts = Math.abs(payload.tp1 - payload.entry);
+  const tp2Pts = Math.abs(payload.tp2 - payload.entry);
+  const fullRr = Math.max(2.0, Math.min(10.0, Math.round((tp2Pts / Math.max(0.01, slPts)) * 10) / 10));
+
   return (
-    `🏆 <b>INSTITUTIONAL SMC ALERT</b> 🏆\n` +
+    `🏆 <b>INSTITUTIONAL SMC ENTRY</b> 🏆\n` +
     `━━━━━━━━━━━━━━━━━━━━\n` +
     `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} (${payload.symbol})</b> • ${tfBadge}\n` +
     `${dirEmoji} <b>ACTION: ${actionLabel.toUpperCase()}</b>\n` +
     `🎯 <b>SETUP QUALITY:</b> <code>${gradeBadge} • ${payload.score}/100 PTS</code>\n` +
-    `🛡️ <b>CONFLUENCE STATUS:</b> <code>${payload.allMandatoryPassed ? 'ALL 6 MANDATORY PASSED ✓' : 'VERIFIED INSTITUTIONAL ✓'}</code>\n` +
+    `🛡️ <b>LOCKED ENTRY:</b> <code>1 Entry Only (Holds until BE / SL / Full TP)</code>\n` +
     `━━━━━━━━━━━━━━━━━━━━\n\n` +
     `📥 <b>ENTRY PRICE:</b> <code>${payload.entry.toFixed(2)}</code> <i>(Tap to copy)</i>\n` +
-    `🛑 <b>STOP LOSS:</b> <code>${payload.stopLoss.toFixed(2)}</code> <i>(-${payload.riskPips.toFixed(0)} ${payload.pipUnit})</i>\n` +
-    `🎯 <b>TAKE PROFIT 1:</b> <code>${payload.tp1.toFixed(2)}</code> <i>(+${payload.rewardTp1Pips.toFixed(0)} ${payload.pipUnit})</i>\n` +
-    `🏆 <b>TAKE PROFIT 2:</b> <code>${payload.tp2.toFixed(2)}</code> <i>(+${payload.rewardTp2Pips.toFixed(0)} ${payload.pipUnit} Runner)</i>\n\n` +
+    `🛑 <b>STOP LOSS:</b> <code>${payload.stopLoss.toFixed(2)}</code> <i>(-$${slPts.toFixed(2)} / -${payload.riskPips.toFixed(0)} ${payload.pipUnit})</i>\n` +
+    `🎯 <b>TP 1 (1:2):</b> <code>${payload.tp1.toFixed(2)}</code> <i>(+$${tp1Pts.toFixed(2)} • 50% + Move SL→BE)</i>\n` +
+    `🏆 <b>FULL TP 2 (1:${fullRr.toFixed(1)}):</b> <code>${payload.tp2.toFixed(2)}</code> <i>(+$${tp2Pts.toFixed(2)} Runner)</i>\n\n` +
     `━━━━━━━━━━━━━━━━━━━━\n` +
-    `💎 <b>ICT 6-ELEMENT CONFLUENCES:</b>\n` +
-    (payload.entryConfirmedBy5m ? `├ ⚡ <b>5M Execution Trigger:</b> <code>Confirmed Live LTF Shift & Timing ✓</code>\n` : '') +
-    `├ ⚡ <b>Liquidity Sweep:</b> <code>${sweepText}</code>\n` +
-    `├ 🔄 <b>MSS (Shift):</b> <code>${mssText}</code>\n` +
-    `├ 📈 <b>BOS (Break):</b> <code>${bosText}</code>\n` +
-    `├ 🎯 <b>iFVG (Inversion):</b> <code>${ifvgText}</code>\n` +
-    `├ 🚚 <b>CISD (Delivery):</b> <code>${cisdText}</code>\n` +
-    `└ ⚖️ <b>SMT (XAU/XAG):</b> <code>${smtText}</code>\n\n` +
+    `💎 <b>5-POINT ALL-SESSION CONFLUENCES:</b>\n` +
+    (payload.entryConfirmedBy5m ? `├ ⚡ <b>5M Execution Trigger:</b> <code>Confirmed Live LTF Shift ✓</code>\n` : '') +
+    `├ ⚡ <b>HTF Liquidity Sweep:</b> <code>${sweepText}</code>\n` +
+    `├ 🔄 <b>MSS / CHoCH:</b> <code>${mssText}</code>\n` +
+    `├ 📈 <b>BOS / Displacement:</b> <code>${bosText}</code>\n` +
+    `├ 🎯 <b>FVG / iFVG POI:</b> <code>${ifvgText}</code>\n` +
+    `└ 🚚 <b>Heatmap + Delivery:</b> <code>${cisdText}</code>\n\n` +
     `💼 <b>TRADE & RISK MANAGEMENT:</b>\n` +
-    `• <b>Execution Rule:</b> Close 50% at TP1 & Move SL to Breakeven\n` +
+    `• <b>BE Rule:</b> Move SL to Breakeven at +1R / TP1 (1:2)\n` +
     `• <b>Planned Risk:</b> <code>$${(payload.plannedRiskUsd || 25.0).toFixed(2)}</code> (0.25% Equity Policy)\n` +
     (payload.positionSize ? `• <b>Position Size:</b> <code>${payload.positionSize} ${payload.positionUnit || 'lots'}</code>\n` : '') +
-    `• <b>Net Expectancy:</b> <code>+2.0R+ Net Payout</code> (1:2 TP1 ➔ 1:3+ TP2)\n` +
+    `• <b>P&amp;L Model:</b> <code>1:2 TP1 ➔ 1:${fullRr.toFixed(1)} Full TP (1:2 – 1:10)</code>\n` +
     `━━━━━━━━━━━━━━━━━━━━\n` +
     `🕒 <i>${dateStr} • Indecator Terminal</i>`
   );
 }
 
 /**
- * Format a Milestone notification (e.g. TP1 Hit & Moved SL to Breakeven, or TP2 Runner Hit)
+ * Format a Milestone notification (ACTIVATED, BE_LOCKED, TP1, TP2, SL, BE_EXIT)
  */
 export function formatTelegramMilestone(payload: {
   symbol: string;
@@ -338,17 +342,19 @@ export function formatTelegramMilestone(payload: {
   assetIcon: string;
   timeframe: string;
   type: 'BUY' | 'SELL';
-  stage: 'ACTIVATED' | 'TP1' | 'TP2' | 'SL' | 'BE_EXIT';
+  stage: 'ACTIVATED' | 'BE_LOCKED' | 'TP1' | 'TP2' | 'SL' | 'BE_EXIT';
   entry: number;
   targetPrice: number;
   pnlDollars?: number;
   pips?: number;
+  rrRatio?: number;
   pipUnit: string;
 }): string {
   const isBuy = payload.type === 'BUY';
   const dirLabel = isBuy ? 'BUY / LONG' : 'SELL / SHORT';
   const dirEmoji = isBuy ? '🟢' : '🔴';
   const nowStr = new Date().toUTCString();
+  const rrTxt = payload.rrRatio ? `1:${payload.rrRatio.toFixed(1)}` : '1:2 – 1:10';
 
   if (payload.stage === 'ACTIVATED') {
     return (
@@ -358,7 +364,19 @@ export function formatTelegramMilestone(payload: {
       `${dirEmoji} <b>Direction:</b> <b>${dirLabel}</b>\n\n` +
       `📥 <b>Entry Filled:</b> <code>${payload.entry.toFixed(2)}</code>\n` +
       `🎯 <b>Target 1 (1:2):</b> <code>${payload.targetPrice.toFixed(2)}</code>\n\n` +
-      `📊 <i>Status: Position is now LIVE RUNNING on MT5.</i>\n` +
+      `📊 <i>Status: Position is now LIVE RUNNING. Holding until BE, SL, or Full TP.</i>\n` +
+      `━━━━━━━━━━━━━━━━━━━━\n` +
+      `🕒 <i>${nowStr} • Indecator Terminal</i>`
+    );
+  }
+
+  if (payload.stage === 'BE_LOCKED') {
+    return (
+      `🛡️ <b>BREAKEVEN PROTECTED (SL → ENTRY)</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━\n` +
+      `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} [${payload.timeframe.toUpperCase()}]</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
+      `✅ <b>Price reached +1R! Move Stop-Loss to Breakeven @</b> <code>${payload.entry.toFixed(2)}</code>\n` +
+      `✨ <b>Position is now 100% RISK-FREE — running for TP1 (1:2) &amp; Full TP (${rrTxt}).</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `🕒 <i>${nowStr} • Indecator Terminal</i>`
     );
@@ -366,13 +384,12 @@ export function formatTelegramMilestone(payload: {
 
   if (payload.stage === 'TP1') {
     return (
-      `🎯 <b>TARGET 1 HIT (1:2) — TAKE PROFIT!</b>\n` +
+      `🎯 <b>TP 1 HIT (1:2) — TAKE PARTIAL PROFIT!</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} [${payload.timeframe.toUpperCase()}]</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
       `✅ <b>50% Partial Closed @</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(+${(payload.pips || 0).toFixed(0)} ${payload.pipUnit})</i>\n` +
-      `🛡️ <b>STOP-LOSS MOVED TO BREAKEVEN @</b> <code>${payload.entry.toFixed(2)}</code>\n\n` +
-      `✨ <b>This position is now 100% RISK-FREE.</b>\n` +
-      `🏆 <i>Remaining 50% runner is tracking TP2 target (1:3+).</i>\n` +
+      `🛡️ <b>STOP-LOSS LOCKED AT BREAKEVEN @</b> <code>${payload.entry.toFixed(2)}</code>\n\n` +
+      `🏆 <i>Remaining 50% runner tracking Full TP (${rrTxt}).</i>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `🕒 <i>${nowStr} • Indecator Terminal</i>`
     );
@@ -380,12 +397,12 @@ export function formatTelegramMilestone(payload: {
 
   if (payload.stage === 'TP2') {
     return (
-      `🏆 <b>TARGET 2 HIT (1:3+) — FULL WIN!</b>\n` +
+      `🏆 <b>FULL TP HIT (${rrTxt}) — TARGET COMPLETE!</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} [${payload.timeframe.toUpperCase()}]</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
-      `🎉 <b>Full Runner Target Reached @</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(+${(payload.pips || 0).toFixed(0)} ${payload.pipUnit})</i>\n` +
-      `💰 <b>Total Gross Expectancy Achieved: +2.5R Net Payout</b>\n\n` +
-      `✨ <i>Trade concluded with maximum institutional payout.</i>\n` +
+      `🎉 <b>Full Target Reached @</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(+${(payload.pips || 0).toFixed(0)} ${payload.pipUnit})</i>\n` +
+      `💰 <b>Achieved R:R:</b> <code>${rrTxt} FULL WIN ✓</code>\n\n` +
+      `🔄 <i>Trade closed — Engine unlocked &amp; scanning for next single entry.</i>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `🕒 <i>${nowStr} • Indecator Terminal</i>`
     );
@@ -398,18 +415,18 @@ export function formatTelegramMilestone(payload: {
       `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} (${payload.symbol}) [${payload.timeframe.toUpperCase()}]</b>\n` +
       `${dirEmoji} <b>Direction:</b> <b>${dirLabel}</b>\n\n` +
       `🛑 <b>Stop Loss Hit @</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(-${(payload.pips || 0).toFixed(0)} ${payload.pipUnit})</i>\n` +
-      `📉 <b>Risk Managed:</b> <code>0.25% Max Risk Policy Preserved ✓</code>\n\n` +
-      `🛡️ <i>Hard structural stop triggered. Capital protected for next Grade A+ setup.</i>\n` +
+      `🔄 <i>Trade closed — Engine unlocked &amp; scanning for next single entry.</i>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `🕒 <i>${nowStr} • Indecator Terminal</i>`
     );
   }
 
   return (
-    `🛡️ <b>BREAKEVEN EXIT — CAPITAL PRESERVED</b>\n` +
+    `🛡️ <b>BREAKEVEN (BE) HIT — RISK-FREE EXIT</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━\n` +
-    `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} [${payload.timeframe.toUpperCase()}]</b>\n\n` +
-    `Position closed at Breakeven entry price <code>${payload.entry.toFixed(2)}</code>. Capital fully preserved.\n` +
+    `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} [${payload.timeframe.toUpperCase()}]</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
+    `🛡️ <b>Closed at Breakeven Entry:</b> <code>${payload.entry.toFixed(2)}</code>\n` +
+    `🔄 <i>Capital preserved — Engine unlocked &amp; scanning for next single entry.</i>\n` +
     `━━━━━━━━━━━━━━━━━━━━\n` +
     `🕒 <i>${nowStr} • Indecator Terminal</i>`
   );
@@ -446,6 +463,7 @@ export async function checkAndBroadcastSetup(signal: {
   isActionable?: boolean;
   isActivated?: boolean;
   entryConfirmedBy5m?: boolean;
+  forceLockedPush?: boolean;
 }): Promise<TelegramBroadcastResult | null> {
   const cfg = getTelegramConfig();
   if (!cfg.botToken || !cfg.chatId || !cfg.autoBroadcast) {
@@ -459,13 +477,14 @@ export async function checkAndBroadcastSetup(signal: {
     return null;
   }
 
-  // Strict Quality Filter: Push ONLY 95%+ High-Confidence setups to Telegram
-  const minRequiredScore = Math.max(95, cfg.minScore || 95);
-  const isHighConfidence95Plus =
-    (signal.score >= minRequiredScore || signal.probability >= minRequiredScore) &&
-    (signal.grade === 'A+' || signal.grade === 'A');
+  // Push locked single-entry setups when either high score OR 4/5+ institutional confirmation passes
+  const minRequiredScore = cfg.minScore || 90;
+  const isQualifying =
+    Boolean(signal.forceLockedPush) ||
+    ((signal.score >= minRequiredScore || signal.probability >= minRequiredScore) &&
+      (signal.grade === 'A+' || signal.grade === 'A'));
 
-  if (!isHighConfidence95Plus) {
+  if (!isQualifying) {
     return null;
   }
 
@@ -508,11 +527,12 @@ export async function checkAndBroadcastMilestone(milestone: {
   assetIcon: string;
   timeframe: string;
   type: 'BUY' | 'SELL';
-  stage: 'ACTIVATED' | 'TP1' | 'TP2' | 'SL' | 'BE_EXIT';
+  stage: 'ACTIVATED' | 'BE_LOCKED' | 'TP1' | 'TP2' | 'SL' | 'BE_EXIT';
   entry: number;
   targetPrice: number;
   signalTime: number;
   pips?: number;
+  rrRatio?: number;
   pipUnit: string;
 }): Promise<TelegramBroadcastResult | null> {
   const cfg = getTelegramConfig();

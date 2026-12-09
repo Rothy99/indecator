@@ -943,7 +943,9 @@ async function runAutonomousTelegramScanner() {
   try {
     const symbol: SupportedSymbol = 'XAUUSD';
     const uInfo = SYMBOL_CONFIGS[symbol];
-    const scanTfs: SupportedTimeframe[] = ['1h', '15m'];
+    const allowedTfs = (cfg.allowedTimeframes && cfg.allowedTimeframes.length > 0 ? cfg.allowedTimeframes : ['5m', '15m', '1h', '4h', '1d'])
+      .filter((t): t is SupportedTimeframe => ALL_TIMEFRAMES.includes(t as SupportedTimeframe));
+    const scanTfs: SupportedTimeframe[] = allowedTfs.length > 0 ? allowedTfs : ['15m', '1h'];
 
     for (const tf of scanTfs) {
       const { candles, source } = await getMarketCandles(symbol, tf);
@@ -952,133 +954,112 @@ async function runAutonomousTelegramScanner() {
       const analysis = analyzeGoldCandles(candles, tf, source, symbol, silverCandles);
       const qm = analysis.scoringMatrix;
       const ts = analysis.tradeSetup;
+      const lz = ts?.lockedZone;
       const lc = ts?.entryTiming?.lifecycle;
+      const conf5 = analysis.confirmation5;
 
-      // Strictly push ONLY when 95%+ AND fully CONFIRMED (ENTER_NOW)
-      const score = qm?.totalScore ?? analysis.score;
-      const prob = analysis.probability;
-      const is95Plus = ts && (score >= 95 || prob >= 95) && (analysis.setupGrade === 'A+' || analysis.setupGrade === 'A');
-      const isConfirmed = ts?.entryTiming?.state === 'ENTER_NOW';
-
-      // 5M Entry Confirmation Gate: 5-minute candle confirms the entry for 15M and 1H
-      const { candles: candles5m, source: source5m } = await getMarketCandles(symbol, '5m');
-      const silverCandles5m = await getSilverCandles('5m');
-      const analysis5m = analyzeGoldCandles(candles5m, '5m', source5m, symbol, silverCandles5m);
-      const ts5m = analysis5m.tradeSetup;
-      const lc5m = ts5m?.entryTiming?.lifecycle;
-
-      const is5mAligned = ts5m && ts5m.direction === ts.direction;
-      const is5mEntryConfirmed = is5mAligned && (
-        ts5m?.entryTiming?.state === 'ENTER_NOW' ||
-        Boolean(lc5m?.isActivated)
-      );
-
-      // Patiently wait: do NOT broadcast unless 15M/1H is 95%+ Grade A+ AND 5M confirms the entry
-      if (is95Plus && isConfirmed && is5mEntryConfirmed) {
-        const entryPrice = lc?.isActivated && lc?.entryPrice ? lc.entryPrice : analysis.currentPrice;
-        const orderType = ts.direction === 'LONG' ? 'BUY MARKET' : 'SELL MARKET';
-        const lastBarTime = lc?.isActivated && lc?.activatedTime
-          ? lc.activatedTime
-          : (candles[candles.length - 1]?.time || Math.floor(Date.now() / 1000));
+      // 1. PUSH ENTRY GIVEN (once per unique locked entry when 4/5+ high-prob confirmation passes)
+      if (lz && (conf5?.isHighProbability || (qm?.totalScore || 0) >= 80)) {
+        const dirType: 'BUY' | 'SELL' = lz.direction === 'LONG' ? 'BUY' : 'SELL';
+        const orderType =
+          lz.status === 'ACTIVE' || lz.status === 'TP1_HIT'
+            ? (dirType === 'BUY' ? 'BUY MARKET' : 'SELL MARKET')
+            : (dirType === 'BUY' ? 'BUY LIMIT' : 'SELL LIMIT');
 
         await checkAndBroadcastSetup({
           symbol,
           displayName: uInfo.displayName,
           assetIcon: uInfo.icon,
           timeframe: tf,
-          type: ts.direction === 'LONG' ? 'BUY' : 'SELL',
+          type: dirType,
           orderType,
-          grade: analysis.setupGrade || 'A',
+          grade: analysis.setupGrade || 'A+',
           probability: analysis.probability,
-          score: qm?.totalScore || analysis.score || 80,
-          allMandatoryPassed: qm?.allMandatoryConfluencesPassed ?? true,
-          entry: entryPrice,
-          stopLoss: ts.stopLoss,
-          tp1: ts.tp1,
-          tp2: ts.tp2,
+          score: qm?.totalScore || analysis.score || 90,
+          allMandatoryPassed: Boolean(conf5?.isHighProbability || qm?.allMandatoryConfluencesPassed),
+          entry: lz.entry,
+          stopLoss: lz.stopLoss,
+          tp1: lz.tp1,
+          tp2: lz.tp2,
           riskPips: ts.riskPips,
           rewardTp1Pips: ts.rewardTp1Pips,
           rewardTp2Pips: ts.rewardTp2Pips,
           pipUnit: uInfo.unitLabel || 'pips',
-          reason: analysis.summaryReason || `${tf.toUpperCase()} SMC Institutional Setup`,
+          reason: lz.reason || analysis.summaryReason || `${tf.toUpperCase()} Locked Institutional Setup`,
           plannedRiskUsd: ts.v3Config?.plannedRiskUsd,
           positionSize: ts.v3Config?.positionSize,
           positionUnit: ts.v3Config?.positionUnit,
           smcSuite: analysis.smartMoney?.smcSuite,
-          time: lastBarTime,
-          isActivated: Boolean(lc?.isActivated),
-          entryConfirmedBy5m: true,
+          time: lz.anchorTime || Math.floor(Date.now() / 1000),
+          isActivated: lz.status === 'ACTIVE' || lz.status === 'TP1_HIT',
+          entryConfirmedBy5m: Boolean(conf5?.isHighProbability),
+          forceLockedPush: true,
         });
       }
 
-      // 1. Broadcast trade activation (Entry Tapped & Filled) - only for fresh activations within 5 minutes
-      if (lc && lc.isActivated && lc.activatedTime && (Date.now() / 1000 - lc.activatedTime) < 300) {
+      // 2. PUSH ACTIVATION (once when the locked entry is tapped & goes live)
+      if (lz && (lz.status === 'ACTIVE' || lz.status === 'TP1_HIT')) {
+        const dirType: 'BUY' | 'SELL' = lz.direction === 'LONG' ? 'BUY' : 'SELL';
+        const actTime = lz.activatedTime || Math.floor(Date.now() / 1000);
+
         await checkAndBroadcastMilestone({
           symbol,
           displayName: uInfo.displayName,
           assetIcon: uInfo.icon,
           timeframe: tf,
-          type: lc.direction as 'BUY' | 'SELL',
+          type: dirType,
           stage: 'ACTIVATED',
-          entry: lc.entryPrice,
-          targetPrice: lc.tp1,
-          signalTime: lc.activatedTime || Math.floor(Date.now() / 1000),
+          entry: lz.entry,
+          targetPrice: lz.tp1,
+          signalTime: actTime,
           pips: 0,
+          rrRatio: lz.rrRatio,
           pipUnit: uInfo.unitLabel || 'pips',
         });
-      }
 
-      // 2. Broadcast milestone notifications (TP1 hit, TP2 hit, SL hit) for currently active trade
-      if (lc) {
-        if (lc.hitTp2 || lc.activationState === 'TP2_HIT_PROFIT') {
+        // 3. PUSH BE PROTECTED (once when SL moves to Breakeven at +1R)
+        if (lz.beLocked) {
           await checkAndBroadcastMilestone({
             symbol,
             displayName: uInfo.displayName,
             assetIcon: uInfo.icon,
             timeframe: tf,
-            type: lc.direction as 'BUY' | 'SELL',
-            stage: 'TP2',
-            entry: lc.entryPrice,
-            targetPrice: lc.tp2,
-            signalTime: lc.activatedTime || Math.floor(Date.now() / 1000),
-            pips: Math.abs(lc.currentPrice - lc.entryPrice) * (uInfo.pipMultiplier || 10),
+            type: dirType,
+            stage: 'BE_LOCKED',
+            entry: lz.entry,
+            targetPrice: lz.entry,
+            signalTime: actTime,
+            pips: 0,
+            rrRatio: lz.rrRatio,
             pipUnit: uInfo.unitLabel || 'pips',
           });
-        } else if (lc.hitTp1 || lc.activationState === 'TP1_HIT_RUNNING') {
+        }
+
+        // 4. PUSH TP1 HIT (1:2 target reached)
+        if (lz.status === 'TP1_HIT') {
           await checkAndBroadcastMilestone({
             symbol,
             displayName: uInfo.displayName,
             assetIcon: uInfo.icon,
             timeframe: tf,
-            type: lc.direction as 'BUY' | 'SELL',
+            type: dirType,
             stage: 'TP1',
-            entry: lc.entryPrice,
-            targetPrice: lc.tp1,
-            signalTime: lc.activatedTime || Math.floor(Date.now() / 1000),
-            pips: Math.abs(lc.currentPrice - lc.entryPrice) * (uInfo.pipMultiplier || 10),
-            pipUnit: uInfo.unitLabel || 'pips',
-          });
-        } else if (lc.hitSl || lc.activationState === 'SL_HIT_LOSS') {
-          await checkAndBroadcastMilestone({
-            symbol,
-            displayName: uInfo.displayName,
-            assetIcon: uInfo.icon,
-            timeframe: tf,
-            type: lc.direction as 'BUY' | 'SELL',
-            stage: 'SL',
-            entry: lc.entryPrice,
-            targetPrice: lc.stopLoss,
-            signalTime: lc.activatedTime || Math.floor(Date.now() / 1000),
-            pips: Math.abs(lc.entryPrice - lc.stopLoss) * (uInfo.pipMultiplier || 10),
+            entry: lz.entry,
+            targetPrice: lz.tp1,
+            signalTime: actTime,
+            pips: Math.abs(lz.tp1 - lz.entry) * (uInfo.pipMultiplier || 10),
+            rrRatio: lz.rrRatio,
             pipUnit: uInfo.unitLabel || 'pips',
           });
         }
       }
 
-      // 3. Check recently closed trade history (catches trades archived right upon hitting SL/TP/BE)
+      // 5. PUSH CLOSED RESOLUTION (FULL TP / SL / BE_EXIT) once archived right upon resolving!
       const closedHistory = getLockedClosedHistory(symbol, tf);
       const lastClosed = closedHistory && closedHistory.length > 0 ? closedHistory[0] : null;
-      if (lastClosed && lastClosed.time && (Date.now() / 1000 - lastClosed.time) < 1800) {
+      if (lastClosed && lastClosed.time && (Date.now() / 1000 - lastClosed.time) < 3600) {
+        const closedRisk = Math.max(0.01, Math.abs(lastClosed.entry - lastClosed.stopLoss));
+        const closedRr = Math.max(2.0, Math.min(10.0, Math.round((Math.abs(lastClosed.tp2 - lastClosed.entry) / closedRisk) * 10) / 10));
         if (lastClosed.outcome === 'TP2_HIT') {
           await checkAndBroadcastMilestone({
             symbol,
@@ -1091,6 +1072,7 @@ async function runAutonomousTelegramScanner() {
             targetPrice: lastClosed.tp2,
             signalTime: lastClosed.time,
             pips: Math.abs(lastClosed.tp2 - lastClosed.entry) * (uInfo.pipMultiplier || 10),
+            rrRatio: closedRr,
             pipUnit: uInfo.unitLabel || 'pips',
           });
         } else if (lastClosed.outcome === 'TP1_HIT') {
@@ -1105,6 +1087,7 @@ async function runAutonomousTelegramScanner() {
             targetPrice: lastClosed.tp1,
             signalTime: lastClosed.time,
             pips: Math.abs(lastClosed.tp1 - lastClosed.entry) * (uInfo.pipMultiplier || 10),
+            rrRatio: closedRr,
             pipUnit: uInfo.unitLabel || 'pips',
           });
         } else if (lastClosed.outcome === 'SL_HIT') {
@@ -1119,6 +1102,7 @@ async function runAutonomousTelegramScanner() {
             targetPrice: lastClosed.stopLoss,
             signalTime: lastClosed.time,
             pips: Math.abs(lastClosed.entry - lastClosed.stopLoss) * (uInfo.pipMultiplier || 10),
+            rrRatio: closedRr,
             pipUnit: uInfo.unitLabel || 'pips',
           });
         } else if (lastClosed.outcome === 'BE_EXIT') {
@@ -1133,6 +1117,7 @@ async function runAutonomousTelegramScanner() {
             targetPrice: lastClosed.entry,
             signalTime: lastClosed.time,
             pips: 0,
+            rrRatio: closedRr,
             pipUnit: uInfo.unitLabel || 'pips',
           });
         }

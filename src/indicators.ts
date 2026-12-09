@@ -2438,10 +2438,11 @@ function resolveLockedChartSetup(params: {
   currentPrice: number;
   minSlDollars: number;
   maxSlDollars: number;
+  liquidityLevels?: KeyLiquidityLevels;
   setupGrade?: SetupGrade;
   probability?: number;
 }): LockedChartSetup {
-  const { cleanSymbol, timeframe, series, smartMoney, isLongBias, atr, currentPrice, minSlDollars, maxSlDollars } = params;
+  const { cleanSymbol, timeframe, series, smartMoney, isLongBias, atr, currentPrice, minSlDollars, maxSlDollars, liquidityLevels } = params;
   const tfKey = getCanonicalTfKey(cleanSymbol, timeframe);
   const roundSym = (n: number) => (cleanSymbol === 'XAUUSD' ? Math.round(n * 1000) / 1000 : roundPrice(n));
   const cur = series[series.length - 1];
@@ -2652,21 +2653,58 @@ function resolveLockedChartSetup(params: {
   const clampedRisk = roundSym(Math.max(minSlDollars, Math.min(maxRiskCap, rawRisk)));
   const stopLoss = roundSym(isLongBias ? entry - clampedRisk : entry + clampedRisk);
 
-  // Strict 1:2 Primary Target (TP1 = 2.0x SL -> +10..+20 for Gold) & 1:3+ Runner (TP2 = 3.0x SL -> +15..+30+)
+  // Strict 1:2 Primary Target (TP1 = 2.0x SL) & Structural Full TP Runner in exact 1:2 to 1:10 P&L range!
   const tp1Mult = 2.0;
-  const tp2Mult = 3.0;
-  const tp1 = roundSym(isLongBias ? entry + clampedRisk * tp1Mult : entry - clampedRisk * tp1Mult);
-  let tp2 = roundSym(isLongBias ? entry + clampedRisk * tp2Mult : entry - clampedRisk * tp2Mult);
+  const tfDefaultMult =
+    timeframe === '5m' ? 3.0
+    : timeframe === '15m' ? 4.0
+    : timeframe === '1h' ? 5.0
+    : timeframe === '4h' ? 7.0
+    : 10.0; // 1d targets full 1:10 institutional expansion
+  const tfMaxMult =
+    timeframe === '5m' ? 5.0
+    : timeframe === '15m' ? 6.5
+    : timeframe === '1h' ? 8.5
+    : 10.0; // 4h & 1d up to 1:10
 
+  const tp1 = roundSym(isLongBias ? entry + clampedRisk * tp1Mult : entry - clampedRisk * tp1Mult);
+  let tp2 = roundSym(isLongBias ? entry + clampedRisk * tfDefaultMult : entry - clampedRisk * tfDefaultMult);
+
+  // Target real opposing structural liquidity pools within strict [1:2.0, 1:10.0] P&L window
   const extHigh = Math.max(swingHighBar.high, cur.high);
   const extLow = Math.min(swingLowBar.low, cur.low);
-  const liqTarget = isLongBias ? roundSym(extHigh + atr * 0.25) : roundSym(extLow - atr * 0.25);
-  const liqReward = isLongBias ? (liqTarget - entry) : (entry - liqTarget);
-  if (liqReward >= clampedRisk * 2.5 && liqReward <= clampedRisk * 4.0) {
-    tp2 = liqTarget;
+  const candidateTargets: number[] = [];
+  if (isLongBias) {
+    candidateTargets.push(extHigh + atr * 0.25);
+    if (liquidityLevels?.pdh) candidateTargets.push(liquidityLevels.pdh);
+    if (liquidityLevels?.majorResistance) candidateTargets.push(liquidityLevels.majorResistance);
+    if (liquidityLevels?.asianHigh) candidateTargets.push(liquidityLevels.asianHigh);
+  } else {
+    candidateTargets.push(extLow - atr * 0.25);
+    if (liquidityLevels?.pdl) candidateTargets.push(liquidityLevels.pdl);
+    if (liquidityLevels?.majorSupport) candidateTargets.push(liquidityLevels.majorSupport);
+    if (liquidityLevels?.asianLow) candidateTargets.push(liquidityLevels.asianLow);
   }
 
-  const rrRatio = Math.round((Math.abs(tp2 - entry) / Math.max(0.01, Math.abs(entry - stopLoss))) * 10) / 10;
+  const validLiqTargets = candidateTargets
+    .filter((p) => Number.isFinite(p) && p > 0)
+    .map((p) => ({ price: roundSym(p), rr: (isLongBias ? (p - entry) : (entry - p)) / Math.max(0.01, clampedRisk) }))
+    .filter((t) => t.rr >= 2.0 && t.rr <= tfMaxMult)
+    .sort((a, b) => b.rr - a.rr);
+
+  if (validLiqTargets.length > 0) {
+    tp2 = validLiqTargets[0].price;
+  }
+
+  // Final hard clamp guaranteeing P&L is strictly within 1:2.0 to 1:10.0
+  const rawTp2Rr = Math.abs(tp2 - entry) / Math.max(0.01, clampedRisk);
+  if (rawTp2Rr < 2.0) {
+    tp2 = roundSym(isLongBias ? entry + clampedRisk * 2.0 : entry - clampedRisk * 2.0);
+  } else if (rawTp2Rr > 10.0) {
+    tp2 = roundSym(isLongBias ? entry + clampedRisk * 10.0 : entry - clampedRisk * 10.0);
+  }
+
+  const rrRatio = Math.max(2.0, Math.min(10.0, Math.round((Math.abs(tp2 - entry) / Math.max(0.01, Math.abs(entry - stopLoss))) * 10) / 10));
 
   const beTrigger = roundSym(isLongBias ? entry + clampedRisk : entry - clampedRisk);
   const isAlreadyAtEntry = Math.abs(currentPrice - entry) <= atr * 0.15;
@@ -3753,6 +3791,7 @@ export function analyzeGoldCandles(
     currentPrice,
     minSlDollars,
     maxSlDollars,
+    liquidityLevels,
     setupGrade: evalRes.setupGrade,
     probability: evalRes.probability,
   });
