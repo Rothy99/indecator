@@ -24,13 +24,11 @@ CLOUD_URL = os.environ.get("INDECATOR_CLOUD_URL", "https://indecator-lke5.vercel
 TARGET_SYMBOLS = ["XAUUSD", "BTCUSD", "ETHUSD", "SOLUSD"]
 
 FAST_TIMEFRAMES = [
-    ("1m", mt5.TIMEFRAME_M1, 180),
     ("5m", mt5.TIMEFRAME_M5, 180),
     ("15m", mt5.TIMEFRAME_M15, 180),
 ]
 
 SLOW_TIMEFRAMES = [
-    ("30m", mt5.TIMEFRAME_M30, 180),
     ("1h", mt5.TIMEFRAME_H1, 180),
     ("4h", mt5.TIMEFRAME_H4, 180),
     ("1d", mt5.TIMEFRAME_D1, 180),

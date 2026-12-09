@@ -122,10 +122,10 @@ app.post('/api/reset-entry', (c: any) => {
 });
 
 app.get('/api/scalp', async (c: any) => {
-  const rawTf = (c.req.query('tf') || c.req.query('timeframe') || '1m').toLowerCase();
+  const rawTf = (c.req.query('tf') || c.req.query('timeframe') || '5m').toLowerCase();
   const tf: SupportedTimeframe = ALL_TIMEFRAMES.includes(rawTf as SupportedTimeframe)
     ? (rawTf as SupportedTimeframe)
-    : '1m';
+    : '5m';
   const symbol = parseSymbol(c.req.query('symbol'));
   const { candles, source } = await getMarketCandles(symbol, tf);
   const silverCandles = symbol === 'XAUUSD' ? await getSilverCandles(tf) : undefined;
@@ -135,30 +135,28 @@ app.get('/api/scalp', async (c: any) => {
   const price = analysis.currentPrice;
   let dir: string = ts?.direction || 'NONE';
 
-  const is1m = tf === '1m';
+  const is5m = tf === '5m';
 
-  // --- Multi-Timeframe High-Probability Filter for 1M Scalping ---
+  // --- Multi-Timeframe High-Probability Filter for 5M Scalping ---
   let htfAligned = true;
   let htfReason = 'HTF Aligned';
-  if (is1m) {
+  if (is5m) {
     try {
-      const m5Data = await getMarketCandles(symbol, '5m');
-      const m5Analysis = analyzeGoldCandles(m5Data.candles, '5m', m5Data.source, symbol);
-      const m5Dir = m5Analysis.tradeSetup?.direction || 'NONE';
-      const m5Ema50 = m5Analysis.indicators?.ema50 || price;
-      const m5Rsi = m5Analysis.indicators?.rsi14 || 50;
+      const m15Data = await getMarketCandles(symbol, '15m');
+      const m15Analysis = analyzeGoldCandles(m15Data.candles, '15m', m15Data.source, symbol);
+      const m15Dir = m15Analysis.tradeSetup?.direction || 'NONE';
+      const m15Ema50 = m15Analysis.indicators?.ema50 || price;
+      const m15Rsi = m15Analysis.indicators?.rsi14 || 50;
 
       if (dir === 'LONG' || dir === 'BUY') {
-        // Disallow buying if 5m is clearly bearish (below EMA50 and RSI < 45)
-        if (m5Dir === 'SHORT' || (price < m5Ema50 && m5Rsi < 45)) {
+        if (m15Dir === 'SHORT' || (price < m15Ema50 && m15Rsi < 45)) {
           htfAligned = false;
-          htfReason = '5M Bearish Momentum (Counter-Trend Blocked)';
+          htfReason = '15M Bearish Momentum (Counter-Trend Blocked)';
         }
       } else if (dir === 'SHORT' || dir === 'SELL') {
-        // Disallow selling if 5m is clearly bullish (above EMA50 and RSI > 55)
-        if (m5Dir === 'LONG' || (price > m5Ema50 && m5Rsi > 55)) {
+        if (m15Dir === 'LONG' || (price > m15Ema50 && m15Rsi > 55)) {
           htfAligned = false;
-          htfReason = '5M Bullish Momentum (Counter-Trend Blocked)';
+          htfReason = '15M Bullish Momentum (Counter-Trend Blocked)';
         }
       }
     } catch {
@@ -166,11 +164,10 @@ app.get('/api/scalp', async (c: any) => {
     }
   }
 
-  // --- Dynamic Real-Time 1M Scalping Momentum & Direction Engine ---
-  // In 1m high-speed scalping, refresh live candle momentum on every tick
+  // --- Dynamic Real-Time 5M Scalping Momentum & Direction Engine ---
   let scalpScore = analysis.score;
   let scalpGrade = analysis.setupGrade;
-  if (is1m && candles.length >= 20) {
+  if (is5m && candles.length >= 20) {
     const closes = candles.map((x: any) => x.close);
     const calcEma = (period: number, data: number[]) => {
       const k = 2 / (period + 1);
@@ -221,10 +218,8 @@ app.get('/api/scalp', async (c: any) => {
   // On Gold 1m, average candle ATR is ~$1.20 - $1.60 and spread is ~$0.20.
   // Tight $1.50 SL is 1x ATR, easily tagged by random noise.
   // Optimal high-prob SL is 1.6x ATR (min $2.00, max $2.60) to survive spread & wicks.
-  const atr = analysis.indicators?.atr14 || (is1m ? 1.40 : 3.00);
-  const adaptiveSlDist = is1m
-    ? Math.max(2.00, Math.min(2.60, Math.round(atr * 1.5 * 10) / 10))
-    : 3.50;
+  const atr = analysis.indicators?.atr14 || (is5m ? 3.50 : 5.00);
+  const adaptiveSlDist = Math.max(5.00, Math.min(10.00, Math.round(atr * 1.2 * 10) / 10));
 
   let safeSl = (dir === 'LONG' || dir === 'BUY')
     ? Math.round((price - adaptiveSlDist) * 100) / 100

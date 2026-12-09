@@ -1,3 +1,5 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import {
   archiveD1ClosedTrade,
   loadInitialD1State,
@@ -266,12 +268,14 @@ export interface LockedChartSetup {
   stopLoss: number;
   tp1: number;
   tp2: number;
+  beTrigger: number;
+  beLocked: boolean;
   zoneTop: number;
   zoneBottom: number;
   zoneType: string;
   anchorTime: number;
   rrRatio: number;
-  status: 'PENDING' | 'ACTIVE' | 'TP1_HIT' | 'TP2_HIT' | 'SL_HIT';
+  status: 'PENDING' | 'ACTIVE' | 'TP1_HIT' | 'TP2_HIT' | 'BE_EXIT' | 'SL_HIT';
   activatedTime?: number;
   resolvedTime?: number;
   reason: string;
@@ -2373,19 +2377,55 @@ export function deleteLockedActiveTrade(cleanSymbol: string, timeframe: string):
   }
 }
 
-// Non-Repainting Structural Chart Setup Lock (Fixed Entry / SL / TP anchored to closed SMC zones)
+// Non-Repainting Single-Entry Lock per Timeframe (5m, 15m, 1h, 4h, 1d)
+// Strictly holds ONE locked entry until it hits BE (Breakeven), SL, or FULL TP (TP2), then finds a new entry.
+const LOCKED_SETUPS_FILE = process.env.VERCEL
+  ? path.join('/tmp', 'locked_chart_setups.json')
+  : path.join(process.cwd(), 'data', 'locked_chart_setups.json');
+
 const lockedChartSetupsByTf = new Map<string, LockedChartSetup>();
+
+function loadPersistedLockedSetups(): void {
+  try {
+    if (fs.existsSync(LOCKED_SETUPS_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(LOCKED_SETUPS_FILE, 'utf8'));
+      if (raw && typeof raw === 'object') {
+        for (const [k, v] of Object.entries(raw)) {
+          if (v && typeof v === 'object' && (v as any).entry > 0 && (v as any).stopLoss > 0 && (v as any).tp2 > 0) {
+            lockedChartSetupsByTf.set(k, v as LockedChartSetup);
+          }
+        }
+      }
+    }
+  } catch {}
+}
+
+function persistLockedSetups(): void {
+  try {
+    const dir = path.dirname(LOCKED_SETUPS_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const obj: Record<string, LockedChartSetup> = {};
+    for (const [k, v] of lockedChartSetupsByTf.entries()) {
+      obj[k] = v;
+    }
+    fs.writeFileSync(LOCKED_SETUPS_FILE, JSON.stringify(obj, null, 2), 'utf8');
+  } catch {}
+}
+
+loadPersistedLockedSetups();
 
 export function clearLockedChartSetup(cleanSymbol: string, timeframe?: string): void {
   if (timeframe) {
     const tfKey = getCanonicalTfKey(cleanSymbol, timeframe);
     lockedChartSetupsByTf.delete(tfKey);
+    persistLockedSetups();
     return;
   }
   const prefix = `${(cleanSymbol || 'XAUUSD').replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}_`;
   for (const k of Array.from(lockedChartSetupsByTf.keys())) {
     if (k.startsWith(prefix)) lockedChartSetupsByTf.delete(k);
   }
+  persistLockedSetups();
 }
 
 function resolveLockedChartSetup(params: {
@@ -2398,6 +2438,8 @@ function resolveLockedChartSetup(params: {
   currentPrice: number;
   minSlDollars: number;
   maxSlDollars: number;
+  setupGrade?: SetupGrade;
+  probability?: number;
 }): LockedChartSetup {
   const { cleanSymbol, timeframe, series, smartMoney, isLongBias, atr, currentPrice, minSlDollars, maxSlDollars } = params;
   const tfKey = getCanonicalTfKey(cleanSymbol, timeframe);
@@ -2406,54 +2448,118 @@ function resolveLockedChartSetup(params: {
   const closed = series.length > 2 ? series.slice(0, -1) : series;
   const lastClosed = closed[closed.length - 1];
 
+  const archiveResolvedSetup = (
+    setup: LockedChartSetup,
+    outcome: 'TP2_HIT' | 'BE_EXIT' | 'SL_HIT',
+    pnlDollars: number
+  ) => {
+    const closedPos: LockedActivePosition = {
+      id: setup.id,
+      timeframe: tfKey,
+      time: setup.activatedTime || setup.anchorTime || cur.time,
+      type: setup.direction === 'LONG' ? 'BUY' : 'SELL',
+      grade: params.setupGrade || 'A+',
+      probability: params.probability || 92,
+      confidence: params.probability || 92,
+      entry: setup.entry,
+      stopLoss: setup.stopLoss,
+      tp1: setup.tp1,
+      tp2: setup.tp2,
+      beTrigger: setup.beTrigger,
+      hitBeLock: setup.beLocked,
+      hitTp1: setup.status === 'TP1_HIT' || outcome === 'TP2_HIT',
+      hitTp2: outcome === 'TP2_HIT',
+      hitSl: outcome === 'SL_HIT',
+      outcome,
+      pnlDollarsPerOz: roundPrice(pnlDollars),
+      reason: setup.reason,
+    };
+    archiveClosedTrade(cleanSymbol, timeframe, closedPos);
+  };
+
   const existing = lockedChartSetupsByTf.get(tfKey);
   if (existing) {
-    const isLong = existing.direction === 'LONG';
-    // Track live state transitions WITHOUT EVER moving entry / stopLoss / tp1 / tp2 / anchorTime
-    if (existing.status === 'PENDING') {
-      const tapped = isLong
-        ? (cur.low <= existing.entry || currentPrice <= existing.entry)
-        : (cur.high >= existing.entry || currentPrice >= existing.entry);
-      const invalidatedBeforeFill = isLong
-        ? (lastClosed.close < existing.stopLoss || lastClosed.close > existing.tp2 + atr * 1.5)
-        : (lastClosed.close > existing.stopLoss || lastClosed.close < existing.tp2 - atr * 1.5);
-
-      if (tapped && !invalidatedBeforeFill) {
-        existing.status = 'ACTIVE';
-        existing.activatedTime = cur.time;
-      } else if (invalidatedBeforeFill) {
-        lockedChartSetupsByTf.delete(tfKey);
-      } else {
-        return existing;
-      }
-    }
-
-    if (lockedChartSetupsByTf.has(tfKey)) {
-      if (existing.status === 'ACTIVE' || existing.status === 'TP1_HIT') {
-        const hitSl = isLong ? (cur.low <= existing.stopLoss || currentPrice <= existing.stopLoss) : (cur.high >= existing.stopLoss || currentPrice >= existing.stopLoss);
-        const hitTp2 = isLong ? (cur.high >= existing.tp2 || currentPrice >= existing.tp2) : (cur.low <= existing.tp2 || currentPrice <= existing.tp2);
-        const hitTp1 = isLong ? (cur.high >= existing.tp1 || currentPrice >= existing.tp1) : (cur.low <= existing.tp1 || currentPrice <= existing.tp1);
-
-        if (hitSl) {
-          existing.status = 'SL_HIT';
-          existing.resolvedTime = cur.time;
-        } else if (hitTp2) {
-          existing.status = 'TP2_HIT';
-          existing.resolvedTime = cur.time;
-        } else if (hitTp1 && existing.status === 'ACTIVE') {
-          existing.status = 'TP1_HIT';
-        }
-        return existing;
+    // Sanity guard: if persisted setup is way off current symbol price (>10% drift), reset cleanly
+    if (currentPrice > 0 && Math.abs(existing.entry - currentPrice) / currentPrice > 0.10) {
+      lockedChartSetupsByTf.delete(tfKey);
+      persistLockedSetups();
+    } else {
+      const isLong = existing.direction === 'LONG';
+      const riskDist = Math.max(0.01, Math.abs(existing.entry - existing.stopLoss));
+      if (!existing.beTrigger || existing.beTrigger <= 0) {
+        existing.beTrigger = roundSym(isLong ? existing.entry + riskDist : existing.entry - riskDist);
       }
 
-      if (existing.status === 'SL_HIT' || existing.status === 'TP2_HIT') {
-        const barsSinceResolve = existing.resolvedTime
-          ? series.filter((b) => b.time > existing.resolvedTime!).length
-          : 3;
-        if (barsSinceResolve < 3) {
+      // 1. PENDING: Wait strictly for price to tap our ONE locked entry (only invalidate if closed beyond SL before fill)
+      if (existing.status === 'PENDING') {
+        const tapped = isLong
+          ? (cur.low <= existing.entry || currentPrice <= existing.entry)
+          : (cur.high >= existing.entry || currentPrice >= existing.entry);
+        const invalidatedBeforeFill = isLong
+          ? (lastClosed.close < existing.stopLoss)
+          : (lastClosed.close > existing.stopLoss);
+
+        if (tapped && !invalidatedBeforeFill) {
+          existing.status = 'ACTIVE';
+          existing.activatedTime = cur.time;
+          existing.beLocked = false;
+          persistLockedSetups();
+          return existing;
+        } else if (invalidatedBeforeFill) {
+          // Invalidated before fill — release lock and find a new single entry
+          lockedChartSetupsByTf.delete(tfKey);
+          persistLockedSetups();
+        } else {
           return existing;
         }
-        lockedChartSetupsByTf.delete(tfKey);
+      }
+
+      // 2. ACTIVE / TP1_HIT: Strictly hold this ONE entry until it hits BE, SL, or FULL TP (TP2)
+      if (lockedChartSetupsByTf.has(tfKey) && (existing.status === 'ACTIVE' || existing.status === 'TP1_HIT')) {
+        const isLaterBar = existing.activatedTime ? cur.time > existing.activatedTime : false;
+        const hiCheck = isLaterBar ? Math.max(cur.high, currentPrice) : currentPrice;
+        const loCheck = isLaterBar ? Math.min(cur.low, currentPrice) : currentPrice;
+
+        const hitBeTrigger = isLong ? hiCheck >= existing.beTrigger : loCheck <= existing.beTrigger;
+        const hitTp1 = isLong ? hiCheck >= existing.tp1 : loCheck <= existing.tp1;
+        const hitTp2 = isLong ? hiCheck >= existing.tp2 : loCheck <= existing.tp2;
+        const hitSl = isLong ? loCheck <= existing.stopLoss : hiCheck >= existing.stopLoss;
+        const hitBeRetrace = isLong ? currentPrice <= existing.entry : currentPrice >= existing.entry;
+
+        // Protect SL at Breakeven once price reaches +1R or TP1 (1:2)
+        let changed = false;
+        if ((hitBeTrigger || hitTp1) && !existing.beLocked) {
+          existing.beLocked = true;
+          changed = true;
+        }
+        if (hitTp1 && existing.status === 'ACTIVE') {
+          existing.status = 'TP1_HIT';
+          changed = true;
+        }
+
+        // Terminal Exit 1: FULL TP (TP2) HIT -> archive & immediately find a new entry!
+        if (hitTp2) {
+          const fullProfit = Math.abs(existing.tp2 - existing.entry);
+          archiveResolvedSetup(existing, 'TP2_HIT', fullProfit);
+          lockedChartSetupsByTf.delete(tfKey);
+          persistLockedSetups();
+        }
+        // Terminal Exit 2: BE HIT (after BE protection was locked) -> archive & immediately find a new entry!
+        else if (existing.beLocked && hitBeRetrace) {
+          const partialPnl = existing.status === 'TP1_HIT' ? Math.abs(existing.tp1 - existing.entry) * 0.5 : 0;
+          archiveResolvedSetup(existing, 'BE_EXIT', partialPnl);
+          lockedChartSetupsByTf.delete(tfKey);
+          persistLockedSetups();
+        }
+        // Terminal Exit 3: HARD SL HIT (before BE protection) -> archive & immediately find a new entry!
+        else if (!existing.beLocked && hitSl) {
+          archiveResolvedSetup(existing, 'SL_HIT', -riskDist);
+          lockedChartSetupsByTf.delete(tfKey);
+          persistLockedSetups();
+        } else {
+          if (changed) persistLockedSetups();
+          return existing;
+        }
       }
     }
   }
@@ -2562,6 +2668,7 @@ function resolveLockedChartSetup(params: {
 
   const rrRatio = Math.round((Math.abs(tp2 - entry) / Math.max(0.01, Math.abs(entry - stopLoss))) * 10) / 10;
 
+  const beTrigger = roundSym(isLongBias ? entry + clampedRisk : entry - clampedRisk);
   const isAlreadyAtEntry = Math.abs(currentPrice - entry) <= atr * 0.15;
   const created: LockedChartSetup = {
     id: `LOCK_${tfKey}_${anchorTime}_${Math.round(entry * 10)}`,
@@ -2570,6 +2677,8 @@ function resolveLockedChartSetup(params: {
     stopLoss,
     tp1,
     tp2,
+    beTrigger,
+    beLocked: false,
     zoneTop,
     zoneBottom,
     zoneType,
@@ -2581,6 +2690,7 @@ function resolveLockedChartSetup(params: {
   };
 
   lockedChartSetupsByTf.set(tfKey, created);
+  persistLockedSetups();
   return created;
 }
 
@@ -3631,7 +3741,8 @@ export function analyzeGoldCandles(
 
   evalRes.quantitativeMatrix.accountRisk = accountRiskProfile;
 
-  // Accurate, Non-Dynamic Locked Structural Entry Analysis (anchored to closed SMC FVG/iFVG/OB/OTE)
+  // Accurate, Non-Dynamic Single-Entry Structural Lock (1 Entry per TF: 5m, 15m, 1h, 4h, 1d)
+  // Stays strictly locked until it hits BE, SL, or FULL TP (TP2), then finds a fresh new entry.
   const lockedChartSetup = resolveLockedChartSetup({
     cleanSymbol,
     timeframe,
@@ -3642,6 +3753,8 @@ export function analyzeGoldCandles(
     currentPrice,
     minSlDollars,
     maxSlDollars,
+    setupGrade: evalRes.setupGrade,
+    probability: evalRes.probability,
   });
 
   let finalDirection: TradeSetup['direction'] = lockedChartSetup.direction;
@@ -3662,101 +3775,31 @@ export function analyzeGoldCandles(
   slDistance = roundPrice(lockedRiskDist);
   const lockedTp1Dist = Math.abs(tp1 - finalEntry);
   const lockedTp2Dist = Math.abs(tp2 - finalEntry);
-  let tp3 = isLongBias ? roundPrice(finalEntry + lockedRiskDist * 3.5) : roundPrice(finalEntry - lockedRiskDist * 3.5);
+  let tp3 = isLongBias ? roundPrice(finalEntry + lockedRiskDist * 4.0) : roundPrice(finalEntry - lockedRiskDist * 4.0);
 
-  // Check if an active trade is already tracked for running position telemetry
-  const lockedActive = getLockedActiveTrade(cleanSymbol, timeframe);
+  // Unified Single-Entry Lifecycle (100% synced with lockedChartSetup — strictly 1 entry until BE / SL / FULL TP!)
   let lifecycle: EntryLifecycleTracker;
 
-  if (lockedActive && lockedActive.outcome === 'ACTIVE') {
-    const rawDiff = lockedActive.type === 'BUY' ? currentPrice - lockedActive.entry : lockedActive.entry - currentPrice;
-    const livePips = roundPrice(rawDiff * pipMult);
-    const liveDollars = roundPrice(rawDiff);
-
-    let actState: EntryActivationState = livePips >= 0 ? 'ACTIVATED_PROFIT' : 'ACTIVATED_LOSS';
-    if (lockedActive.hitTp2) {
-      actState = 'TP2_HIT_PROFIT';
-    } else if (lockedActive.hitTp1) {
-      actState = 'TP1_HIT_RUNNING';
-    } else if (lockedActive.hitSl) {
-      actState = 'SL_HIT_LOSS';
-    }
-    const badge = lockedActive.hitTp2
-      ? '🏆 TP2 RUNNER HIT'
-      : lockedActive.hitTp1
-      ? '🎯 TP1 HIT (SL @ BE)'
-      : lockedActive.hitSl
-      ? '🛑 SL HIT'
-      : livePips >= 0 ? '🟢 ACTIVATED • IN PROFIT' : '🔴 ACTIVATED • IN LOSS';
-    const pnlText = `${livePips >= 0 ? '+' : ''}${livePips.toFixed(1)} ${pipUnit} (${liveDollars >= 0 ? '+' : ''}$${liveDollars.toFixed(2)}/${unitLabel})`;
-
-    lifecycle = {
-      activationState: actState,
-      isActivated: true,
-      statusBadge: badge,
-      pnlStatusText: pnlText,
-      direction: lockedActive.type,
-      entryPrice: lockedActive.entry,
-      activatedTime: lockedActive.time,
-      currentPrice,
-      stopLoss: lockedActive.stopLoss,
-      tp1: lockedActive.tp1,
-      tp2: lockedActive.tp2,
-      floatingPips: livePips,
-      floatingDollarsPerOz: liveDollars,
-      distanceToEntryPips: 0,
-      hitTp1: lockedActive.hitTp1,
-      hitTp2: lockedActive.hitTp2,
-      hitSl: lockedActive.hitSl,
-      progressPct: Math.max(-100, Math.min(100, Math.round((rawDiff / (Math.abs(lockedActive.tp2 - lockedActive.entry) || 1)) * 100))),
-      summaryText: `Locked ${lockedActive.type} Entry @ $${lockedActive.entry.toFixed(2)} — Currently ${pnlText}. Take 50% at 1:2 (+2R @ $${lockedActive.tp1.toFixed(2)}) & move SL to BE.`,
-    };
-  } else if (timingState === 'ENTER_NOW' && evalRes.setupGrade === 'A+' && evalRes.quantitativeMatrix.allMandatoryConfluencesPassed && session.newsGuardStatus === 'CLEAR' && !backtest.circuitBreakerTripped) {
-    // V3.0 New activation: only lock A+ setups with 4/4 mandatory confluences and zero news window at live price
-    finalEntry = currentPrice;
-    finalDirection = isLongBias ? 'LONG' : 'SHORT';
-    finalOrderType = isLongBias ? 'BUY MARKET' : 'SELL MARKET';
-    const newLocked: LockedActivePosition = {
-      id: `TF_${tfKey}_${cur.time}`,
-      timeframe: tfKey,
-      time: cur.time,
-      type: isLongBias ? 'BUY' : 'SELL',
-      grade: evalRes.setupGrade,
-      probability: evalRes.probability,
-      confidence: evalRes.probability,
-      entry: finalEntry, // Live MT5 price!
-      stopLoss,
-      tp1,
-      tp2,
-      beTrigger: isLongBias ? roundPrice(finalEntry + slDistance * 1.0) : roundPrice(finalEntry - slDistance * 1.0),
-      hitBeLock: false,
-      hitTp1: false,
-      hitTp2: false,
-      hitSl: false,
-      outcome: 'ACTIVE',
-      pnlDollarsPerOz: 0,
-      reason: `V3.0 ${evalRes.setupGrade} (${evalRes.score}/100 Quality) • 4/4 Mandatory Confluences • 0.25% Risk ($${riskAmountUsd}) • Live Entry @ $${finalEntry.toFixed(2)}`,
-    };
-    setLockedActiveTrade(cleanSymbol, timeframe, newLocked);
-
+  if (lockedChartSetup.status === 'ACTIVE' || lockedChartSetup.status === 'TP1_HIT') {
+    const dirType: 'BUY' | 'SELL' = isLongBias ? 'BUY' : 'SELL';
     const rawDiff = isLongBias ? currentPrice - finalEntry : finalEntry - currentPrice;
     const livePips = roundPrice(rawDiff * pipMult);
     const liveDollars = roundPrice(rawDiff);
-    let actState: EntryActivationState = livePips >= 0 ? 'ACTIVATED_PROFIT' : 'ACTIVATED_LOSS';
-    if (newLocked.hitTp2) {
-      actState = 'TP2_HIT_PROFIT';
-    } else if (newLocked.hitTp1) {
-      actState = 'TP1_HIT_RUNNING';
-    } else if (newLocked.hitSl) {
-      actState = 'SL_HIT_LOSS';
-    }
-    const badge = newLocked.hitTp2
-      ? '🏆 TP2 RUNNER HIT'
-      : newLocked.hitTp1
-      ? '🎯 TP1 HIT (SL @ BE)'
-      : newLocked.hitSl
-      ? '🛑 SL HIT'
-      : livePips >= 0 ? '🟢 ACTIVATED • IN PROFIT' : '🔴 ACTIVATED • IN LOSS';
+    const hitTp1Flag = lockedChartSetup.status === 'TP1_HIT';
+    const beProtected = Boolean(lockedChartSetup.beLocked);
+
+    const actState: EntryActivationState = hitTp1Flag
+      ? 'TP1_HIT_RUNNING'
+      : livePips >= 0
+      ? 'ACTIVATED_PROFIT'
+      : 'ACTIVATED_LOSS';
+    const badge = hitTp1Flag
+      ? '🎯 TP1 HIT (1:2) • SL @ BE'
+      : beProtected
+      ? '🛡️ BE PROTECTED (SL @ ENTRY)'
+      : livePips >= 0
+      ? '🟢 1 ENTRY ACTIVE • IN PROFIT'
+      : '🔴 1 ENTRY ACTIVE • IN LOSS';
     const pnlText = `${livePips >= 0 ? '+' : ''}${livePips.toFixed(1)} ${pipUnit} (${liveDollars >= 0 ? '+' : ''}$${liveDollars.toFixed(2)}/${unitLabel})`;
 
     lifecycle = {
@@ -3764,47 +3807,49 @@ export function analyzeGoldCandles(
       isActivated: true,
       statusBadge: badge,
       pnlStatusText: pnlText,
-      direction: isLongBias ? 'BUY' : 'SELL',
+      direction: dirType,
       entryPrice: finalEntry,
-      activatedTime: cur.time,
+      activatedTime: lockedChartSetup.activatedTime || cur.time,
       currentPrice,
-      stopLoss,
+      stopLoss: beProtected ? finalEntry : stopLoss,
       tp1,
       tp2,
       floatingPips: livePips,
       floatingDollarsPerOz: liveDollars,
       distanceToEntryPips: 0,
-      hitTp1: false,
+      hitTp1: hitTp1Flag,
       hitTp2: false,
       hitSl: false,
-      progressPct: Math.max(-100, Math.min(100, Math.round((rawDiff / (Math.abs(tp2 - finalEntry) || 1)) * 100))),
-      summaryText: `Locked ${isLongBias ? 'BUY' : 'SELL'} Entry @ $${finalEntry.toFixed(2)}. Currently ${pnlText}. Hard SL $${stopLoss.toFixed(2)}, +1.5R TP1 $${tp1.toFixed(2)} (50% trim + SL->BE), +2.5R Runner $${tp2.toFixed(2)}.`,
+      progressPct: Math.max(-100, Math.min(100, Math.round((rawDiff / Math.max(0.01, Math.abs(tp2 - finalEntry))) * 100))),
+      summaryText: `🔒 Single Locked ${dirType} @ $${finalEntry.toFixed(2)} (${lockedChartSetup.zoneType}) — Currently ${pnlText}. ${beProtected ? 'SL protected at BE ($' + finalEntry.toFixed(2) + ').' : 'Hard SL $' + stopLoss.toFixed(2) + '.'} Holds until BE, SL, or Full TP ($${tp2.toFixed(2)}).`,
     };
   } else {
-    const distPips = roundPrice(Math.abs(currentPrice - waitPullbackEntry) * pipMult);
+    const distPips = roundPrice(Math.abs(currentPrice - finalEntry) * pipMult);
     const latestClosed = getLockedClosedHistory(cleanSymbol, timeframe)[0] ||
       historicalSignals.find((s) => s.outcome !== 'ACTIVE');
     const prevClosed = latestClosed
       ? latestClosed.outcome === 'TP2_HIT'
-        ? `Prev: 🏆 1:3 Runner Hit (+$${latestClosed.pnlDollarsPerOz.toFixed(2)})`
+        ? `Prev: 🏆 Full TP Hit (+$${latestClosed.pnlDollarsPerOz.toFixed(2)})`
+        : latestClosed.outcome === 'BE_EXIT'
+        ? `Prev: 🛡️ BE Hit ($${latestClosed.pnlDollarsPerOz >= 0 ? '+' : ''}${latestClosed.pnlDollarsPerOz.toFixed(2)})`
         : latestClosed.outcome === 'TP1_HIT'
         ? `Prev: ✅ 1:2 TP1 Hit (+$${latestClosed.pnlDollarsPerOz.toFixed(2)})`
         : `Prev: ❌ SL Hit (-$${Math.abs(latestClosed.pnlDollarsPerOz).toFixed(2)})`
       : '';
 
-    const fvgBadge = evalRes.ict.sweepBosFvgPro?.fvgPro.detected
-      ? '⚡ WAIT FVG PRO (CE 50%)'
-      : prevClosed ? '🔄 NEW ENTRY • WAIT FVG/OB' : '⏳ ENTRY WAIT CONFIRMATION';
+    const fvgBadge = prevClosed
+      ? `🔒 NEW ENTRY • ${lockedChartSetup.zoneType}`
+      : `🔒 1 ENTRY LOCKED • ${lockedChartSetup.zoneType}`;
 
     lifecycle = {
       activationState: 'WAIT_CONFIRMATION',
       isActivated: false,
       statusBadge: fvgBadge,
       pnlStatusText: prevClosed
-        ? `${prevClosed} → Wait @ $${waitPullbackEntry.toFixed(2)} (${distPips.toFixed(1)}${pipUnit[0]})`
-        : `Wait ${distPips.toFixed(1)}${pipUnit[0]} for FVG PRO @ $${waitPullbackEntry.toFixed(2)}`,
+        ? `${prevClosed} → Locked @ $${finalEntry.toFixed(2)} (${distPips.toFixed(1)}${pipUnit[0]})`
+        : `Locked @ $${finalEntry.toFixed(2)} (${distPips.toFixed(1)}${pipUnit[0]} away)`,
       direction: isLongBias ? 'BUY' : 'SELL',
-      entryPrice: waitPullbackEntry,
+      entryPrice: finalEntry,
       activatedTime: null,
       currentPrice,
       stopLoss,
@@ -3817,7 +3862,7 @@ export function analyzeGoldCandles(
       hitTp2: false,
       hitSl: false,
       progressPct: 0,
-      summaryText: `${prevClosed ? prevClosed + ' — ' : ''}Wait for price ($${currentPrice.toFixed(2)}) to tap FVG PRO CE 50% at $${waitPullbackEntry.toFixed(2)} (${distPips.toFixed(1)}${pipUnit[0]}) + rejection confirmation.`,
+      summaryText: `${prevClosed ? prevClosed + ' — ' : ''}🔒 Single Locked Entry @ $${finalEntry.toFixed(2)} (${lockedChartSetup.zoneType}, ${distPips.toFixed(1)}${pipUnit[0]} away). Will NOT change until BE, SL ($${stopLoss.toFixed(2)}), or Full TP ($${tp2.toFixed(2)}) is hit.`,
     };
   }
 
