@@ -207,14 +207,28 @@ def get_lane_pending_orders(broker_sym, magic):
     return [o for o in orders if o.magic == magic]
 
 
+_local_fail_streak = 0
+
+
 def fetch_mtf_signals():
-    for base in (LOCAL_API_BASE, CLOUD_API_BASE):
+    global _local_fail_streak
+    try:
+        r = http_session.get(f"{LOCAL_API_BASE}/api/mtf?symbol={SYMBOL}", timeout=6.0)
+        if r.status_code == 200:
+            _local_fail_streak = 0
+            return r.json(), LOCAL_API_BASE
+    except Exception:
+        _local_fail_streak += 1
+
+    # Only fall back to Vercel cloud if local server is genuinely down (>= 3 consecutive failures)
+    # Prevents local-vs-cloud locked entry flip-flopping on transient 1s local busy spikes!
+    if _local_fail_streak >= 3:
         try:
-            r = http_session.get(f"{base}/api/mtf?symbol={SYMBOL}", timeout=3.0)
+            r = http_session.get(f"{CLOUD_API_BASE}/api/mtf?symbol={SYMBOL}", timeout=6.0)
             if r.status_code == 200:
-                return r.json(), base
+                return r.json(), CLOUD_API_BASE
         except Exception:
-            continue
+            pass
     return None, None
 
 
