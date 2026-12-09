@@ -495,6 +495,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <button onclick="toggleObZones()" id="toggleObBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 transition hover:bg-purple-500/30 shrink-0 whitespace-nowrap" title="Toggle Order Block Zones">
                 🧱 OB: ON
               </button>
+              <button onclick="toggleHeatmap()" id="toggleHeatmapBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 transition hover:bg-amber-500/30 shrink-0 whitespace-nowrap" title="Toggle Liquidity Heatmap & Volume Profile (POC / HVN)">
+                🔥 Heatmap: ON
+              </button>
               <button onclick="toggleRRBox()" id="toggleRRBoxBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition hover:bg-emerald-500/30 shrink-0 whitespace-nowrap" title="Toggle TradingView-Style Long/Short Risk:Reward Position Tool">
                 📐 R:R Tool: ON
               </button>
@@ -568,6 +571,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </div>
               <span id="chartActiveSmtBadge" class="mono text-[8px] font-black px-1 py-0.2 rounded bg-slate-800 text-slate-400 shrink-0">--</span>
             </div>
+          </div>
+
+          <!-- 5-Point High-Probability Confirmation Strip (ALL SESSIONS 24/7) -->
+          <div id="confirmation5Bar" class="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-1 px-2 rounded-lg bg-slate-950/80 border border-slate-800/90 text-[10px] mono shrink-0">
+            <span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-black shrink-0 whitespace-nowrap">🌐 ALL SESSIONS</span>
+            <span id="conf5GradeBadge" class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black shrink-0 whitespace-nowrap">Scanning 5/5...</span>
+            <div id="conf5Pills" class="flex items-center gap-1 shrink-0"></div>
+            <span id="conf5HeatmapMeta" class="ml-auto text-slate-400 font-bold shrink-0 whitespace-nowrap pl-2">POC -- • Vol --</span>
           </div>
 
           <!-- Big Pro Chart Canvas -->
@@ -1449,6 +1460,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     let showVolume = chartStyle !== 'clean-white';
     let showFvgZones = true;
     let showObZones = true;
+    let showHeatmap = true;
     let showEmaLines = chartStyle !== 'clean-white';
     let showSessions = chartStyle !== 'clean-white';
     let lastKnownVolumeData = [];
@@ -1989,6 +2001,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function syncFullscreenChrome() {
       const strip = document.getElementById('chartSmartMoneyStrip');
+      const conf5Bar = document.getElementById('confirmation5Bar');
       const tbWrap = document.getElementById('chartToolbarWrap');
       const tbCtrl = document.getElementById('chartToolbarControls');
       const mobBar = document.getElementById('mobileBottomBar');
@@ -1997,6 +2010,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       if (mobBar) mobBar.style.display = isChartFocusMode ? 'none' : '';
       if (strip) strip.style.display = isCompactLandscapeFs ? 'none' : '';
+      if (conf5Bar) conf5Bar.style.display = isCompactLandscapeFs ? 'none' : '';
       if (tbWrap) {
         if (isCompactLandscapeFs) {
           tbWrap.className = 'flex flex-row flex-nowrap items-center gap-1.5 border-b border-slate-800/80 pb-1.5 overflow-x-auto scrollbar-none shrink-0';
@@ -3349,6 +3363,48 @@ TELEGRAM_MIN_SCORE=90</pre>
             const allowStruct = fMode === 'ALL' || fMode === 'SIGNALS';
 
             const activeCounts = { fvg: 0, ifvg: 0, ob: 0, bos: 0, mss: 0, sweep: 0, cisd: 0 };
+
+            // --- LAYER 0: Liquidity Heatmap & Volume Profile (POC / HVN / Liquidity Clusters) ---
+            const hm = currentAnalysis && currentAnalysis.volumeHeatmap;
+            if (showHeatmap && hm && Array.isArray(hm.levels) && hm.levels.length > 0) {
+              const maxBarW = Math.min(isMobCanvas ? 58 : 118, Math.round(plotWidth * 0.16));
+              for (const lv of hm.levels) {
+                const yHi = resolveY(lv.priceHigh);
+                const yLo = resolveY(lv.priceLow);
+                if (yHi === null || yLo === null) continue;
+                const yTop = Math.min(yHi, yLo);
+                const barH = Math.max(3, Math.abs(yLo - yHi) - 1);
+                if (yTop + barH < topSafeY || yTop > plotHeight - 4) continue;
+
+                const intensity = Math.max(0.08, Math.min(1, (lv.heatIntensity || 10) / 100));
+                const barW = Math.max(6, Math.round(maxBarW * intensity));
+                const barX = plotWidth - barW - 2;
+
+                if (lv.isPoc) {
+                  // POC gold heat bar + subtle full-width POC line
+                  ctx.fillStyle = 'rgba(245, 158, 11, 0.32)';
+                  ctx.fillRect(barX, yTop, barW, barH);
+                  const yPoc = Math.round(yTop + barH / 2) + 0.5;
+                  ctx.strokeStyle = 'rgba(217, 119, 6, 0.45)';
+                  ctx.lineWidth = 1;
+                  ctx.setLineDash([4, 4]);
+                  ctx.beginPath();
+                  ctx.moveTo(8, yPoc);
+                  ctx.lineTo(plotWidth - 2, yPoc);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                  if (!isMobCanvas) {
+                    drawCleanTag('POC ' + hm.pocPrice.toFixed(dec), 10, yPoc - 3, '#b45309', 'left', false, true, 'rgba(255,255,255,0.82)');
+                  }
+                } else if (lv.isHvn || lv.heatIntensity >= 65) {
+                  ctx.fillStyle = lv.delta >= 0 ? 'rgba(245, 158, 11, 0.22)' : 'rgba(225, 29, 72, 0.18)';
+                  ctx.fillRect(barX, yTop, barW, barH);
+                } else {
+                  ctx.fillStyle = lv.delta >= 0 ? 'rgba(13, 148, 136, 0.10)' : 'rgba(100, 116, 139, 0.10)';
+                  ctx.fillRect(barX, yTop, barW, barH);
+                }
+              }
+            }
 
             // --- LAYER 1A: Demand & Order Block (OB) Zones ---
             if (allowOb) {
@@ -4929,6 +4985,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           }
 
           updateChartSmartMoneyMarkers(data);
+          renderConfirmation5Bar(data);
           drawSetupPriceLines(ts, data.liquidityLevels);
           if (typeof scheduleRRBoxOverlay === 'function') scheduleRRBoxOverlay();
         } catch (chartErr) {
@@ -4937,6 +4994,38 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       restoreAllScrollStates();
       requestAnimationFrame(restoreAllScrollStates);
+    }
+
+    function renderConfirmation5Bar(data) {
+      const c5 = data && data.confirmation5;
+      const hm = data && data.volumeHeatmap;
+      const gradeEl = document.getElementById('conf5GradeBadge');
+      const pillsEl = document.getElementById('conf5Pills');
+      const metaEl = document.getElementById('conf5HeatmapMeta');
+      if (!c5 || !pillsEl) return;
+
+      if (gradeEl) {
+        gradeEl.textContent = c5.gradeLabel || (c5.passedCount + '/5');
+        gradeEl.className = c5.passedCount >= 5
+          ? 'px-2 py-0.5 rounded bg-emerald-400 text-slate-950 font-black shrink-0 whitespace-nowrap'
+          : c5.passedCount >= 4
+          ? 'px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black shrink-0 whitespace-nowrap'
+          : 'px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0 whitespace-nowrap';
+      }
+
+      pillsEl.innerHTML = (c5.items || []).map((item, idx) => {
+        const cls = item.passed
+          ? 'px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 font-bold whitespace-nowrap'
+          : 'px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 font-semibold whitespace-nowrap';
+        const icon = item.passed ? '✓' : '○';
+        return '<span class="' + cls + '" title="' + String(item.detail || '').replace(/"/g, '&quot;') + '">' + icon + ' ' + (idx + 1) + '. ' + item.label + '</span>';
+      }).join('');
+
+      if (metaEl && hm) {
+        const dSign = hm.netDeltaPct >= 0 ? '+' : '';
+        metaEl.textContent = 'POC $' + Number(hm.pocPrice || 0).toFixed(2) + ' • Vol ' + Number(hm.relativeVolume || 1).toFixed(2) + 'x • Δ ' + dSign + hm.netDeltaPct + '%';
+        metaEl.className = 'ml-auto font-bold shrink-0 whitespace-nowrap pl-2 ' + (hm.volumeSpikeConfirmed ? 'text-amber-300' : 'text-slate-400');
+      }
     }
 
     function updateRiskCalc() {
@@ -6417,6 +6506,19 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       scheduleRRBoxOverlay();
       showToast('🧱 Order Block Zones: ' + (showObZones ? 'ON' : 'OFF'));
+    }
+
+    function toggleHeatmap() {
+      showHeatmap = !showHeatmap;
+      const btn = document.getElementById('toggleHeatmapBtn');
+      if (btn) {
+        btn.textContent = '🔥 Heatmap: ' + (showHeatmap ? 'ON' : 'OFF');
+        btn.className = showHeatmap
+          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 transition hover:bg-amber-500/30 shrink-0 whitespace-nowrap'
+          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700 shrink-0 whitespace-nowrap';
+      }
+      scheduleRRBoxOverlay();
+      showToast('🔥 Liquidity Heatmap & Volume Profile: ' + (showHeatmap ? 'ON' : 'OFF'));
     }
 
     function toggleEmaLines() {

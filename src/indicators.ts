@@ -27,7 +27,15 @@ export type EntryActivationState =
   | 'SL_HIT_LOSS';
 
 export interface SessionInfo {
-  name: 'ASIAN SESSION' | 'LONDON KILLZONE' | 'LONDON / NY TRANSITION' | 'NY OVERLAP KILLZONE' | 'LATE NY / OFF-PEAK' | 'NO-TRADE WINDOW (1:00 AM – 7:00 AM GMT+7)';
+  name:
+    | 'SYDNEY / EARLY ASIAN (ALL SESSIONS)'
+    | 'ASIAN SESSION (ALL SESSIONS)'
+    | 'ASIAN SESSION'
+    | 'LONDON KILLZONE'
+    | 'LONDON / NY TRANSITION'
+    | 'NY OVERLAP KILLZONE'
+    | 'LATE NY / OFF-PEAK'
+    | 'NO-TRADE WINDOW (1:00 AM – 7:00 AM GMT+7)';
   isKillzone: boolean;
   isNoTradeWindow: boolean;
   gmt7Time: string;
@@ -379,6 +387,51 @@ export interface IdentifiedCandle {
   ictSignificance: string;
 }
 
+export interface HeatmapLevel {
+  priceLow: number;
+  priceHigh: number;
+  midPrice: number;
+  totalVolume: number;
+  buyVolume: number;
+  sellVolume: number;
+  delta: number;
+  heatIntensity: number; // 0-100
+  isPoc: boolean;
+  isHvn: boolean;
+  tag?: string;
+}
+
+export interface VolumeHeatmapSummary {
+  pocPrice: number;
+  vahPrice: number;
+  valPrice: number;
+  relativeVolume: number;
+  avgVolume20: number;
+  latestVolume: number;
+  volumeSpikeConfirmed: boolean;
+  deltaBias: 'BULLISH_ABSORPTION' | 'BEARISH_ABSORPTION' | 'NEUTRAL';
+  netDeltaPct: number;
+  levels: HeatmapLevel[];
+  summaryText: string;
+}
+
+export interface ConfirmationChecklist5Item {
+  id: 'htfSweep' | 'displacement' | 'mssOrChoch' | 'fvg' | 'heatmapVolume';
+  label: string;
+  passed: boolean;
+  status: string;
+  detail: string;
+}
+
+export interface ConfirmationChecklist5 {
+  sessionMode: 'ALL_SESSIONS_24_7';
+  passedCount: number;
+  totalCount: 5;
+  isHighProbability: boolean;
+  gradeLabel: string;
+  items: ConfirmationChecklist5Item[];
+}
+
 export interface GoldSignalAnalysis {
   symbol: string;
   timeframe: string;
@@ -421,6 +474,8 @@ export interface GoldSignalAnalysis {
   backtest: BacktestSummary;
   series: IndicatorSeriesPoint[];
   smartMoney?: SmartMoneyStructure;
+  volumeHeatmap?: VolumeHeatmapSummary;
+  confirmation5?: ConfirmationChecklist5;
 }
 
 export interface SmtDivergenceDetails {
@@ -750,25 +805,24 @@ export function evaluateSessionTiming(now = new Date()): SessionInfo {
       ? '⚠️ Inside US High-Impact News Window (7:15–8:45 PM GMT+7). Stay flat 15m before/after Red Folder CPI/NFP/GDP!'
       : '✅ Outside Red Folder release minute window — Always verify ForexFactory calendar.';
 
-  // Rule 4: Enforce "No-Trade" Session Window (1:00 AM – 7:00 AM GMT+7)
-  // Completely ban new entries between 1:00 AM and 7:00 AM GMT+7 (Late NY through Sydney open / Rollover spread spike)
-  const isNoTradeWindow = gmt7Hours >= 1 && gmt7Hours < 7;
-  if (isNoTradeWindow) {
+  // ALL SESSIONS ENABLED (24/7 — Sydney, Asian, London, NY Overlap, Late NY): never block setups by session clock
+  const isSydneyWindow = gmt7Hours >= 1 && gmt7Hours < 7;
+  if (isSydneyWindow) {
     return {
-      name: 'NO-TRADE WINDOW (1:00 AM – 7:00 AM GMT+7)',
-      isKillzone: false,
-      isNoTradeWindow: true,
+      name: 'SYDNEY / EARLY ASIAN (ALL SESSIONS)',
+      isKillzone: true,
+      isNoTradeWindow: false,
       gmt7Time,
       utcTime,
       windowGmt7: '1:00 AM – 7:00 AM GMT+7',
       windowUtc: '18:00 – 00:00 UTC',
-      behaviorAndAction: '⛔ NO-TRADE WINDOW (Dead Volume & Rollover Spread Widening). Completely ban new entries until 7:00 AM GMT+7!',
+      behaviorAndAction: '🌐 All-Session Mode Active: Scanning HTF Sweeps, Displacement, MSS/CHoCH, FVG & Heatmap Volume 24/7.',
       newsGuardStatus,
-      newsGuardNote: '⛔ NO-TRADE WINDOW ACTIVE: 1:00 AM – 7:00 AM GMT+7. High spread risk / false breakouts.',
+      newsGuardNote,
     };
   }
 
-  // Session Windows in GMT+7:
+  // Session Windows in GMT+7 (All Sessions Active):
   // Asian Session: 7:00 AM – 2:00 PM GMT+7 (00:00 – 07:00 UTC)
   // London Killzone: 2:00 PM – 5:00 PM GMT+7 (07:00 – 10:00 UTC)
   // London / NY Transition: 5:00 PM – 7:00 PM GMT+7 (10:00 – 12:00 UTC)
@@ -776,14 +830,14 @@ export function evaluateSessionTiming(now = new Date()): SessionInfo {
   // Late NY Transition: 11:00 PM – 1:00 AM GMT+7 (16:00 – 18:00 UTC)
   if (gmt7Hours >= 7 && gmt7Hours < 14) {
     return {
-      name: 'ASIAN SESSION',
-      isKillzone: false,
+      name: 'ASIAN SESSION (ALL SESSIONS)',
+      isKillzone: true,
       isNoTradeWindow: false,
       gmt7Time,
       utcTime,
       windowGmt7: '7:00 AM – 2:00 PM GMT+7',
       windowUtc: '00:00 – 07:00 UTC',
-      behaviorAndAction: 'Low volume consolidation. Draw box around Asian High & Asian Low; do NOT chase breakouts.',
+      behaviorAndAction: '🌐 All-Session Active: Trade clean Asian High/Low sweeps + Displacement + MSS/CHoCH + FVG + Volume Heatmap.',
       newsGuardStatus,
       newsGuardNote,
     };
@@ -2139,20 +2193,17 @@ function analyzeMasterConfluenceAtBar(
     notes: h4TrendAligned ? `Aligned with HTF ${marketStructure}` : 'HTF structure neutral or transitioning (5/10 pts)',
   };
 
-  // 6. Trading Session & News Conditions (5 pts): London/NY active, outside 30m high-impact news window
+  // 6. Trading Session & News Conditions (5 pts): ALL SESSIONS (24/7) enabled, check news clarity
   const newsClear = session.newsGuardStatus === 'CLEAR';
-  const sessionActive = session.isKillzone || (!session.isNoTradeWindow);
-  let sessionNewsPts = 0;
-  if (newsClear && sessionActive) sessionNewsPts = 5;
-  else if (newsClear) sessionNewsPts = 3;
+  const sessionNewsPts = newsClear ? 5 : 3;
   const sessionNewsPillar: QuantitativePillarScore = {
-    name: '6. Trading Session & News Conditions',
+    name: '6. All-Session & News Guard (24/7)',
     maxPoints: 5,
     awardedPoints: sessionNewsPts,
-    passed: newsClear && !session.isNoTradeWindow,
+    passed: true,
     notes: newsClear
-      ? `Clear of Red Folder News (CPI/NFP/FOMC) • ${session.name}`
-      : 'High-impact news window active — mandatory rejection!',
+      ? `All Sessions Active (24/7) • Clear of Red Folder News • ${session.name}`
+      : `All Sessions Active • Caution: ${session.newsGuardStatus}`,
   };
 
   // 7. Execution Quality & Spread Costs (5 pts): Spread < 10% of planned 0.25% risk
@@ -3862,6 +3913,229 @@ export function analyzeGoldCandles(
     recentCandlePatterns.push(identifyCandle(candles[i], prev, cAtr));
   }
 
+  // --- 5-Point Institutional Confirmation Engine + Volume Profile / Liquidity Heatmap (ALL SESSIONS 24/7) ---
+  const hmWindow = candles.slice(-120);
+  let hmMin = Infinity;
+  let hmMax = -Infinity;
+  for (const b of hmWindow) {
+    if (b.low < hmMin) hmMin = b.low;
+    if (b.high > hmMax) hmMax = b.high;
+  }
+  const hmSpan = Math.max(atr * 0.5, hmMax - hmMin);
+  const binCount = 22;
+  const binSize = hmSpan / binCount;
+  const bins = Array.from({ length: binCount }, (_, idx) => {
+    const pLow = roundPrice(hmMin + idx * binSize);
+    const pHigh = roundPrice(hmMin + (idx + 1) * binSize);
+    return {
+      priceLow: pLow,
+      priceHigh: pHigh,
+      midPrice: roundPrice((pLow + pHigh) / 2),
+      totalVolume: 0,
+      buyVolume: 0,
+      sellVolume: 0,
+      delta: 0,
+      heatIntensity: 0,
+      isPoc: false,
+      isHvn: false,
+      tag: undefined as string | undefined,
+    };
+  });
+
+  // Accumulate volume & delta across price bins
+  for (const b of hmWindow) {
+    const vol = Math.max(1, Number(b.volume || 1));
+    const range = Math.max(0.001, b.high - b.low);
+    const buyShare = Math.max(0.1, Math.min(0.9, (b.close - b.low) / range));
+    const lowIdx = Math.max(0, Math.min(binCount - 1, Math.floor((b.low - hmMin) / binSize)));
+    const highIdx = Math.max(0, Math.min(binCount - 1, Math.floor((b.high - hmMin) / binSize)));
+    const spanBins = Math.max(1, highIdx - lowIdx + 1);
+    const perBinVol = vol / spanBins;
+    for (let k = lowIdx; k <= highIdx; k++) {
+      bins[k].totalVolume += perBinVol;
+      bins[k].buyVolume += perBinVol * buyShare;
+      bins[k].sellVolume += perBinVol * (1 - buyShare);
+    }
+  }
+
+  // Boost heat intensity on structural liquidity clusters (PDH/PDL, Asian H/L, Support/Resistance)
+  const keyPools: Array<{ price: number; label: string }> = [
+    { price: liquidityLevels.pdh, label: 'PDH LIQ' },
+    { price: liquidityLevels.pdl, label: 'PDL LIQ' },
+    { price: liquidityLevels.asianHigh, label: 'ASIAN H' },
+    { price: liquidityLevels.asianLow, label: 'ASIAN L' },
+    { price: liquidityLevels.majorResistance, label: 'BSL CLUSTER' },
+    { price: liquidityLevels.majorSupport, label: 'SSL CLUSTER' },
+  ];
+  let maxBinVol = 1;
+  for (const bin of bins) {
+    bin.delta = roundPrice(bin.buyVolume - bin.sellVolume);
+    for (const kp of keyPools) {
+      if (kp.price > 0 && kp.price >= bin.priceLow - binSize * 0.35 && kp.price <= bin.priceHigh + binSize * 0.35) {
+        bin.totalVolume *= 1.28;
+        if (!bin.tag) bin.tag = kp.label;
+      }
+    }
+    if (bin.totalVolume > maxBinVol) maxBinVol = bin.totalVolume;
+  }
+
+  let pocIdx = 0;
+  let totalProfileVol = 0;
+  for (let i = 0; i < bins.length; i++) {
+    bins[i].totalVolume = roundPrice(bins[i].totalVolume);
+    bins[i].buyVolume = roundPrice(bins[i].buyVolume);
+    bins[i].sellVolume = roundPrice(bins[i].sellVolume);
+    bins[i].heatIntensity = Math.min(100, Math.round((bins[i].totalVolume / maxBinVol) * 100));
+    totalProfileVol += bins[i].totalVolume;
+    if (bins[i].totalVolume >= bins[pocIdx].totalVolume) pocIdx = i;
+  }
+  bins[pocIdx].isPoc = true;
+  if (!bins[pocIdx].tag) bins[pocIdx].tag = 'POC';
+  for (const bin of bins) {
+    if (bin.heatIntensity >= 65 && !bin.isPoc) {
+      bin.isHvn = true;
+      if (!bin.tag) bin.tag = 'HVN';
+    }
+  }
+
+  // Compute Value Area (70% around POC)
+  let vaVol = bins[pocIdx].totalVolume;
+  let loVa = pocIdx;
+  let hiVa = pocIdx;
+  while (vaVol < totalProfileVol * 0.7 && (loVa > 0 || hiVa < bins.length - 1)) {
+    const downVol = loVa > 0 ? bins[loVa - 1].totalVolume : -1;
+    const upVol = hiVa < bins.length - 1 ? bins[hiVa + 1].totalVolume : -1;
+    if (upVol >= downVol && hiVa < bins.length - 1) {
+      hiVa++;
+      vaVol += bins[hiVa].totalVolume;
+    } else if (loVa > 0) {
+      loVa--;
+      vaVol += bins[loVa].totalVolume;
+    } else {
+      break;
+    }
+  }
+  const pocPrice = bins[pocIdx].midPrice;
+  const vahPrice = bins[hiVa].priceHigh;
+  const valPrice = bins[loVa].priceLow;
+
+  // Relative volume & recent delta absorption
+  const volSlice20 = candles.slice(-21, -1).map((c) => Math.max(1, Number(c.volume || 1)));
+  const avgVolume20 = volSlice20.length > 0 ? volSlice20.reduce((a, b) => a + b, 0) / volSlice20.length : 100;
+  const recent6 = candles.slice(-6);
+  const latestVolume = Math.max(1, Number(candles[lastIdx]?.volume || 1));
+  const recentMaxVol = Math.max(...recent6.map((c) => Math.max(1, Number(c.volume || 1))));
+  const relativeVolume = Math.round((recentMaxVol / Math.max(1, avgVolume20)) * 100) / 100;
+  let recentBuyVol = 0;
+  let recentSellVol = 0;
+  for (const c of recent6) {
+    const v = Math.max(1, Number(c.volume || 1));
+    const r = Math.max(0.001, c.high - c.low);
+    const bs = Math.max(0.1, Math.min(0.9, (c.close - c.low) / r));
+    recentBuyVol += v * bs;
+    recentSellVol += v * (1 - bs);
+  }
+  const netDeltaPct = Math.round(((recentBuyVol - recentSellVol) / Math.max(1, recentBuyVol + recentSellVol)) * 100);
+  const deltaBias: VolumeHeatmapSummary['deltaBias'] =
+    netDeltaPct >= 10 ? 'BULLISH_ABSORPTION' : netDeltaPct <= -10 ? 'BEARISH_ABSORPTION' : 'NEUTRAL';
+
+  // Check if current price or locked entry sits on a Heatmap Cluster / HVN / POC
+  const nearHeatNode = bins.some(
+    (b) =>
+      b.heatIntensity >= 62 &&
+      ((currentPrice >= b.priceLow - atr * 0.45 && currentPrice <= b.priceHigh + atr * 0.45) ||
+        (finalEntry >= b.priceLow - atr * 0.45 && finalEntry <= b.priceHigh + atr * 0.45))
+  );
+  const volumeSpikeConfirmed = relativeVolume >= 1.25 || nearHeatNode;
+
+  const volumeHeatmap: VolumeHeatmapSummary = {
+    pocPrice,
+    vahPrice,
+    valPrice,
+    relativeVolume,
+    avgVolume20: roundPrice(avgVolume20),
+    latestVolume: roundPrice(latestVolume),
+    volumeSpikeConfirmed,
+    deltaBias,
+    netDeltaPct,
+    levels: bins,
+    summaryText: `POC $${pocPrice.toFixed(2)} • RelVol ${relativeVolume.toFixed(2)}x • Delta ${netDeltaPct >= 0 ? '+' : ''}${netDeltaPct}% (${deltaBias.replace('_', ' ')})`,
+  };
+
+  // --- Exact 5-Point High-Probability Confirmation Checklist (ALL SESSIONS 24/7) ---
+  const smcSuiteRef = evalRes.ict.sweepBosFvgPro?.smcSuite;
+  const lastSweepMarker = smartMoney.sweeps && smartMoney.sweeps.length > 0
+    ? smartMoney.sweeps[smartMoney.sweeps.length - 1]
+    : null;
+  const recentSweepHit =
+    Boolean(evalRes.ict.sweepBosFvgPro?.sweep?.swept) ||
+    Boolean(smcSuiteRef?.sweep?.swept) ||
+    Boolean(lastSweepMarker);
+  const htfSweepDetail = evalRes.ict.sweepBosFvgPro?.sweep?.swept
+    ? `${evalRes.ict.sweepBosFvgPro.sweep.poolType} swept @ $${evalRes.ict.sweepBosFvgPro.sweep.sweepWickExtreme.toFixed(2)}`
+    : lastSweepMarker
+    ? `${lastSweepMarker.label || 'Liquidity'} swept @ $${Number(lastSweepMarker.price || 0).toFixed(2)}`
+    : `Watching PDH $${liquidityLevels.pdh.toFixed(2)} / PDL $${liquidityLevels.pdl.toFixed(2)}`;
+
+  const recentDispCandle = recentCandlePatterns.slice(-8).find((p) => p.isDisplacement || p.atrRatio >= 1.1);
+  const dispRatioVal = evalRes.ict.sweepBosFvgPro?.bos?.displacementAtrRatio || (recentDispCandle ? recentDispCandle.atrRatio : 0);
+  const displacementPassed = dispRatioVal >= 1.0 || Boolean(recentDispCandle);
+  const displacementDetail = displacementPassed
+    ? `Impulse candle ${dispRatioVal.toFixed(1)}x ATR body expansion confirmed`
+    : `Awaiting strong body displacement (>1.0x ATR)`;
+
+  const structList = [...(smartMoney.mssList || []), ...(smartMoney.bosList || [])];
+  const lastStructBreak = structList.length > 0 ? structList[structList.length - 1] : null;
+  const mssChochPassed =
+    Boolean(evalRes.ict.sweepBosFvgPro?.bos?.confirmed) ||
+    Boolean(smcSuiteRef?.mss?.confirmed) ||
+    Boolean(smcSuiteRef?.bos?.confirmed) ||
+    Boolean(lastStructBreak);
+  const mssChochDetail = evalRes.ict.sweepBosFvgPro?.bos?.confirmed
+    ? `MSS / CHoCH confirmed @ $${evalRes.ict.sweepBosFvgPro.bos.brokenLevel.toFixed(2)}`
+    : lastStructBreak
+    ? `${lastStructBreak.type} (${lastStructBreak.direction}) @ $${Number(lastStructBreak.price || 0).toFixed(2)}`
+    : 'Awaiting body close past swing high/low';
+
+  const fvgPassed =
+    Boolean(evalRes.ict.sweepBosFvgPro?.fvgPro?.detected) ||
+    Boolean(smartMoney.activeFvg) ||
+    (smartMoney.fvgs && smartMoney.fvgs.some((z) => !z.isMitigated)) ||
+    (smartMoney.ifvgs && smartMoney.ifvgs.length > 0);
+  const fvgDetail = evalRes.ict.sweepBosFvgPro?.fvgPro?.detected
+    ? `${evalRes.ict.sweepBosFvgPro.fvgPro.type} CE 50% @ $${evalRes.ict.sweepBosFvgPro.fvgPro.consequentEncroachment.toFixed(2)}`
+    : smartMoney.activeFvg
+    ? `${smartMoney.activeFvg.direction} FVG CE @ $${smartMoney.activeFvg.cePrice.toFixed(2)}`
+    : 'Awaiting unmitigated FVG / iFVG imbalance';
+
+  const deltaAligned =
+    (isLongBias && (deltaBias === 'BULLISH_ABSORPTION' || netDeltaPct >= 0)) ||
+    (!isLongBias && (deltaBias === 'BEARISH_ABSORPTION' || netDeltaPct <= 0));
+  const heatmapVolPassed = volumeSpikeConfirmed || (nearHeatNode && deltaAligned);
+  const heatmapVolDetail = `RelVol ${relativeVolume.toFixed(2)}x • POC $${pocPrice.toFixed(2)} • Delta ${netDeltaPct >= 0 ? '+' : ''}${netDeltaPct}%`;
+
+  const checklist5Items: ConfirmationChecklist5Item[] = [
+    { id: 'htfSweep', label: 'HTF Liquidity Sweep', passed: recentSweepHit, status: recentSweepHit ? 'SWEPT' : 'WAIT', detail: htfSweepDetail },
+    { id: 'displacement', label: 'Displacement Candle', passed: displacementPassed, status: displacementPassed ? `${dispRatioVal.toFixed(1)}x ATR` : 'WAIT', detail: displacementDetail },
+    { id: 'mssOrChoch', label: 'MSS or CHoCH', passed: mssChochPassed, status: mssChochPassed ? 'CONFIRMED' : 'WAIT', detail: mssChochDetail },
+    { id: 'fvg', label: 'FVG', passed: fvgPassed, status: fvgPassed ? 'ACTIVE' : 'WAIT', detail: fvgDetail },
+    { id: 'heatmapVolume', label: 'Heatmap + Volume', passed: heatmapVolPassed, status: heatmapVolPassed ? `${relativeVolume.toFixed(1)}x VOL` : 'LOW VOL', detail: heatmapVolDetail },
+  ];
+  const passed5Count = checklist5Items.filter((x) => x.passed).length;
+  const confirmation5: ConfirmationChecklist5 = {
+    sessionMode: 'ALL_SESSIONS_24_7',
+    passedCount: passed5Count,
+    totalCount: 5,
+    isHighProbability: passed5Count >= 4,
+    gradeLabel:
+      passed5Count === 5
+        ? '5/5 INSTITUTIONAL A+'
+        : passed5Count === 4
+        ? '4/5 HIGH PROBABILITY'
+        : `${passed5Count}/5 DEVELOPING`,
+    items: checklist5Items,
+  };
+
   return {
     symbol: displaySymbol,
     timeframe,
@@ -3936,6 +4210,8 @@ export function analyzeGoldCandles(
     backtest,
     series: series.slice(-160),
     smartMoney,
+    volumeHeatmap,
+    confirmation5,
   };
 }
 
