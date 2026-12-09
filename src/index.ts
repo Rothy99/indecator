@@ -881,8 +881,32 @@ app.post('/api/telegram/broadcast', async (c: any) => {
 });
 
 // MT5 Real-Time Integration & Bridge Endpoints
+let latestAutoTraderStatus: any = {
+  connected: false,
+  statusText: 'DISCONNECTED (Start START_MT5_AUTO.bat)',
+  updatedAt: 0,
+};
+
 app.get('/api/mt5/status', (c: any) => c.json(getMt5Status()));
 app.get('/mt5/status', (c: any) => c.json(getMt5Status()));
+
+app.get('/api/mt5/autotrader', (c: any) => {
+  const stale = !latestAutoTraderStatus.updatedAt || (Date.now() - latestAutoTraderStatus.updatedAt > 15000);
+  return c.json({
+    ...latestAutoTraderStatus,
+    connected: !stale && Boolean(latestAutoTraderStatus.connected),
+  });
+});
+
+app.post('/api/mt5/autotrader', async (c: any) => {
+  try {
+    const body = await c.req.json();
+    latestAutoTraderStatus = { ...body, updatedAt: Date.now() };
+    return c.json({ success: true });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 400);
+  }
+});
 
 app.post('/api/mt5/feed', async (c: any) => {
   try {
