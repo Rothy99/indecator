@@ -345,6 +345,13 @@ export function formatTelegramMilestone(payload: {
   stage: 'ACTIVATED' | 'BE_LOCKED' | 'TP1' | 'TP2' | 'SL' | 'BE_EXIT';
   entry: number;
   targetPrice: number;
+  stopLoss?: number;
+  beTrigger?: number;
+  tp1?: number;
+  tp2?: number;
+  zoneType?: string;
+  grade?: string;
+  conf5Passed?: number;
   pnlDollars?: number;
   pips?: number;
   rrRatio?: number;
@@ -353,82 +360,133 @@ export function formatTelegramMilestone(payload: {
   const isBuy = payload.type === 'BUY';
   const dirLabel = isBuy ? 'BUY / LONG' : 'SELL / SHORT';
   const dirEmoji = isBuy ? '🟢' : '🔴';
-  const nowStr = new Date().toUTCString();
-  const rrTxt = payload.rrRatio ? `1:${payload.rrRatio.toFixed(1)}` : '1:2 – 1:10';
+
+  // Dual timestamp: GMT+7 (Phnom Penh) + UTC
+  const now = new Date();
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const utcStr = `${pad2(now.getUTCHours())}:${pad2(now.getUTCMinutes())} UTC`;
+  const gmt7Date = new Date(now.getTime() + 7 * 3600 * 1000);
+  const gmt7Str = `${pad2(gmt7Date.getUTCHours())}:${pad2(gmt7Date.getUTCMinutes())} GMT+7`;
+  const timeFooter = `${gmt7Str} • ${utcStr}`;
+
+  const entry = Number(payload.entry || 0);
+  const sl = Number(payload.stopLoss || 0);
+  const riskPts = sl > 0 ? Math.abs(entry - sl) : (payload.tp1 && entry > 0 ? Math.abs(payload.tp1 - entry) / 2 : 0);
+  const tp1 = Number(payload.tp1 || (payload.stage === 'ACTIVATED' || payload.stage === 'TP1' ? payload.targetPrice : 0));
+  const tp2 = Number(payload.tp2 || (payload.stage === 'TP2' ? payload.targetPrice : 0));
+  const beLvl = Number(
+    payload.beTrigger ||
+      (riskPts > 0 ? (isBuy ? entry + riskPts : entry - riskPts) : 0)
+  );
+  const tp1Pts = tp1 > 0 ? Math.abs(tp1 - entry) : 0;
+  const tp2Pts = tp2 > 0 ? Math.abs(tp2 - entry) : 0;
+  const rrVal = payload.rrRatio || (riskPts > 0 && tp2Pts > 0 ? tp2Pts / riskPts : 0);
+  const rrTxt = rrVal > 0 ? `1:${rrVal.toFixed(1)}` : '1:2+';
+  const gradeBadge = payload.grade ? `⭐ Grade ${payload.grade}` : '⭐ Institutional';
+  const confBadge = payload.conf5Passed != null ? ` (${payload.conf5Passed}/5 Conf)` : '';
+  const poiBadge = payload.zoneType ? ` • POI: ${payload.zoneType}` : '';
 
   if (payload.stage === 'ACTIVATED') {
+    const slLine = sl > 0
+      ? `🛑 <b>HARD SL:</b> <code>${sl.toFixed(2)}</code> <i>(-${riskPts.toFixed(2)} pts)</i>\n`
+      : '';
+    const beLine = beLvl > 0
+      ? `🛡️ <b>BE TRIGGER (+1R):</b> <code>${beLvl.toFixed(2)}</code> <i>(SL → Entry)</i>\n`
+      : '';
+    const tp1Line = tp1 > 0
+      ? `🎯 <b>TARGET 1 (1:2):</b> <code>${tp1.toFixed(2)}</code> <i>(+${tp1Pts.toFixed(2)} pts • 50% Partial)</i>\n`
+      : '';
+    const tp2Line = tp2 > 0
+      ? `🏆 <b>FULL TP2 (${rrTxt}):</b> <code>${tp2.toFixed(2)}</code> <i>(+${tp2Pts.toFixed(2)} pts Runner)</i>\n`
+      : '';
+
     return (
-      `⚡ <b>TRADE ACTIVATED & FILLED!</b>\n` +
+      `⚡ <b>TRADE ACTIVATED &amp; LIVE RUNNING</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
-      `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} (${payload.symbol}) [${payload.timeframe.toUpperCase()}]</b>\n` +
-      `${dirEmoji} <b>Direction:</b> <b>${dirLabel}</b>\n\n` +
-      `📥 <b>Entry Filled:</b> <code>${payload.entry.toFixed(2)}</code>\n` +
-      `🎯 <b>Target 1 (1:2):</b> <code>${payload.targetPrice.toFixed(2)}</code>\n\n` +
-      `📊 <i>Status: Position is now LIVE RUNNING. Holding until BE, SL, or Full TP.</i>\n` +
+      `${payload.assetIcon} <b>${payload.displayName.toUpperCase()}</b> • <b>${payload.timeframe.toUpperCase()}</b> • ${dirEmoji} <b>${dirLabel}</b>\n` +
+      `${gradeBadge}${confBadge}${poiBadge}\n` +
+      `━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `📥 <b>ENTRY FILLED:</b> <code>${entry.toFixed(2)}</code> <i>(Tap to copy)</i>\n` +
+      slLine +
+      beLine +
+      tp1Line +
+      tp2Line +
+      `\n📋 <b>TRADE MANAGEMENT PLAN:</b>\n` +
+      (beLvl > 0 ? `├ 1️⃣ +1R Hit (<code>${beLvl.toFixed(2)}</code>) ➔ Move SL to Breakeven\n` : '') +
+      (tp1 > 0 ? `├ 2️⃣ TP1 Hit (<code>${tp1.toFixed(2)}</code>) ➔ Book 50% Partial Profit\n` : '') +
+      `└ 3️⃣ Runner${tp2 > 0 ? ` (<code>${tp2.toFixed(2)}</code>)` : ''} ➔ Hold until BE, SL, or Full TP\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
-      `🕒 <i>${nowStr} • Indecator Terminal</i>`
+      `🕒 <i>${timeFooter} • Indecator Terminal</i>`
     );
   }
 
   if (payload.stage === 'BE_LOCKED') {
     return (
-      `🛡️ <b>BREAKEVEN PROTECTED (SL → ENTRY)</b>\n` +
+      `🛡️ <b>BREAKEVEN PROTECTED — RISK-FREE</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
-      `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} [${payload.timeframe.toUpperCase()}]</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
-      `✅ <b>Price reached +1R! Move Stop-Loss to Breakeven @</b> <code>${payload.entry.toFixed(2)}</code>\n` +
-      `✨ <b>Position is now 100% RISK-FREE — running for TP1 (1:2) &amp; Full TP (${rrTxt}).</b>\n` +
+      `${payload.assetIcon} <b>${payload.displayName.toUpperCase()}</b> • <b>${payload.timeframe.toUpperCase()}</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
+      `✅ <b>+1R Milestone Reached!</b>\n` +
+      `🛡️ <b>Move SL to Entry:</b> <code>${entry.toFixed(2)}</code>\n` +
+      (tp1 > 0 ? `🎯 <b>Next Target TP1 (1:2):</b> <code>${tp1.toFixed(2)}</code>\n` : '') +
+      (tp2 > 0 ? `🏆 <b>Runner TP2 (${rrTxt}):</b> <code>${tp2.toFixed(2)}</code>\n` : '') +
+      `\n✨ <i>Position is now 100% RISK-FREE — zero downside remaining.</i>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
-      `🕒 <i>${nowStr} • Indecator Terminal</i>`
+      `🕒 <i>${timeFooter} • Indecator Terminal</i>`
     );
   }
 
   if (payload.stage === 'TP1') {
+    const gainPts = Math.abs(payload.targetPrice - entry);
     return (
-      `🎯 <b>TP 1 HIT (1:2) — TAKE PARTIAL PROFIT!</b>\n` +
+      `🎯 <b>TP1 HIT (1:2) — BOOK 50% PROFIT!</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
-      `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} [${payload.timeframe.toUpperCase()}]</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
-      `✅ <b>50% Partial Closed @</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(+${(payload.pips || 0).toFixed(0)} ${payload.pipUnit})</i>\n` +
-      `🛡️ <b>STOP-LOSS LOCKED AT BREAKEVEN @</b> <code>${payload.entry.toFixed(2)}</code>\n\n` +
-      `🏆 <i>Remaining 50% runner tracking Full TP (${rrTxt}).</i>\n` +
+      `${payload.assetIcon} <b>${payload.displayName.toUpperCase()}</b> • <b>${payload.timeframe.toUpperCase()}</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
+      `✅ <b>Target 1 Reached:</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(+${gainPts.toFixed(2)} pts / +2.0R)</i>\n` +
+      `🛡️ <b>SL Protected @ BE:</b> <code>${entry.toFixed(2)}</code>\n` +
+      (tp2 > 0 ? `🏆 <b>Runner Target (${rrTxt}):</b> <code>${tp2.toFixed(2)}</code>\n` : '') +
+      `\n💰 <i>Action: Close 50% partial &amp; let remaining runner ride risk-free.</i>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
-      `🕒 <i>${nowStr} • Indecator Terminal</i>`
+      `🕒 <i>${timeFooter} • Indecator Terminal</i>`
     );
   }
 
   if (payload.stage === 'TP2') {
+    const gainPts = Math.abs(payload.targetPrice - entry);
     return (
-      `🏆 <b>FULL TP HIT (${rrTxt}) — TARGET COMPLETE!</b>\n` +
+      `🏆 <b>FULL TP HIT (${rrTxt}) — TRADE COMPLETE!</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
-      `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} [${payload.timeframe.toUpperCase()}]</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
-      `🎉 <b>Full Target Reached @</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(+${(payload.pips || 0).toFixed(0)} ${payload.pipUnit})</i>\n` +
-      `💰 <b>Achieved R:R:</b> <code>${rrTxt} FULL WIN ✓</code>\n\n` +
-      `🔄 <i>Trade closed — Engine unlocked &amp; scanning for next single entry.</i>\n` +
+      `${payload.assetIcon} <b>${payload.displayName.toUpperCase()}</b> • <b>${payload.timeframe.toUpperCase()}</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
+      `📥 <b>Entry:</b> <code>${entry.toFixed(2)}</code>\n` +
+      `🎉 <b>Full Target Hit:</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(+${gainPts.toFixed(2)} pts)</i>\n` +
+      `💰 <b>Result:</b> <code>+${rrTxt} FULL WIN ✓</code>\n\n` +
+      `🔄 <i>Trade archived — Engine unlocked &amp; scanning for next qualified POI.</i>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
-      `🕒 <i>${nowStr} • Indecator Terminal</i>`
+      `🕒 <i>${timeFooter} • Indecator Terminal</i>`
     );
   }
 
   if (payload.stage === 'SL') {
+    const lossPts = Math.abs(entry - payload.targetPrice);
     return (
-      `🛑 <b>STOP LOSS HIT — CAPITAL PRESERVED</b>\n` +
+      `🛑 <b>STOP LOSS HIT — RISK CAPPED (-1.0R)</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
-      `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} (${payload.symbol}) [${payload.timeframe.toUpperCase()}]</b>\n` +
-      `${dirEmoji} <b>Direction:</b> <b>${dirLabel}</b>\n\n` +
-      `🛑 <b>Stop Loss Hit @</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(-${(payload.pips || 0).toFixed(0)} ${payload.pipUnit})</i>\n` +
-      `🔄 <i>Trade closed — Engine unlocked &amp; scanning for next single entry.</i>\n` +
+      `${payload.assetIcon} <b>${payload.displayName.toUpperCase()}</b> • <b>${payload.timeframe.toUpperCase()}</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
+      `📥 <b>Entry:</b> <code>${entry.toFixed(2)}</code>\n` +
+      `🛑 <b>Stop Loss Hit:</b> <code>${payload.targetPrice.toFixed(2)}</code> <i>(-${lossPts.toFixed(2)} pts / -1.0R)</i>\n\n` +
+      `🔄 <i>Trade archived — Engine unlocked &amp; waiting for next Grade A/A+ setup.</i>\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
-      `🕒 <i>${nowStr} • Indecator Terminal</i>`
+      `🕒 <i>${timeFooter} • Indecator Terminal</i>`
     );
   }
 
   return (
-    `🛡️ <b>BREAKEVEN (BE) HIT — RISK-FREE EXIT</b>\n` +
+    `🛡️ <b>BREAKEVEN EXIT — CAPITAL PROTECTED (0R)</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━\n` +
-    `${payload.assetIcon} <b>${payload.displayName.toUpperCase()} [${payload.timeframe.toUpperCase()}]</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
-    `🛡️ <b>Closed at Breakeven Entry:</b> <code>${payload.entry.toFixed(2)}</code>\n` +
-    `🔄 <i>Capital preserved — Engine unlocked &amp; scanning for next single entry.</i>\n` +
+    `${payload.assetIcon} <b>${payload.displayName.toUpperCase()}</b> • <b>${payload.timeframe.toUpperCase()}</b> • ${dirEmoji} <b>${dirLabel}</b>\n\n` +
+    `🛡️ <b>Closed @ Breakeven:</b> <code>${entry.toFixed(2)}</code>\n` +
+    `🔄 <i>Zero loss — Engine unlocked &amp; scanning for next qualified POI.</i>\n` +
     `━━━━━━━━━━━━━━━━━━━━\n` +
-    `🕒 <i>${nowStr} • Indecator Terminal</i>`
+    `🕒 <i>${timeFooter} • Indecator Terminal</i>`
   );
 }
 
@@ -530,6 +588,13 @@ export async function checkAndBroadcastMilestone(milestone: {
   stage: 'ACTIVATED' | 'BE_LOCKED' | 'TP1' | 'TP2' | 'SL' | 'BE_EXIT';
   entry: number;
   targetPrice: number;
+  stopLoss?: number;
+  beTrigger?: number;
+  tp1?: number;
+  tp2?: number;
+  zoneType?: string;
+  grade?: string;
+  conf5Passed?: number;
   signalTime: number;
   pips?: number;
   rrRatio?: number;

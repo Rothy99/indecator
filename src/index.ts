@@ -1038,6 +1038,15 @@ async function runAutonomousTelegramScanner() {
       if (lz && (lz.status === 'ACTIVE' || lz.status === 'TP1_HIT')) {
         const dirType: 'BUY' | 'SELL' = lz.direction === 'LONG' ? 'BUY' : 'SELL';
         const actTime = lz.activatedTime || Math.floor(Date.now() / 1000);
+        const richMeta = {
+          stopLoss: lz.stopLoss,
+          beTrigger: lz.beTrigger,
+          tp1: lz.tp1,
+          tp2: lz.tp2,
+          zoneType: lz.zoneType,
+          grade: analysis.setupGrade || 'A+',
+          conf5Passed: conf5?.passedCount,
+        };
 
         await checkAndBroadcastMilestone({
           symbol,
@@ -1048,6 +1057,7 @@ async function runAutonomousTelegramScanner() {
           stage: 'ACTIVATED',
           entry: lz.entry,
           targetPrice: lz.tp1,
+          ...richMeta,
           signalTime: actTime,
           pips: 0,
           rrRatio: lz.rrRatio,
@@ -1065,6 +1075,7 @@ async function runAutonomousTelegramScanner() {
             stage: 'BE_LOCKED',
             entry: lz.entry,
             targetPrice: lz.entry,
+            ...richMeta,
             signalTime: actTime,
             pips: 0,
             rrRatio: lz.rrRatio,
@@ -1083,6 +1094,7 @@ async function runAutonomousTelegramScanner() {
             stage: 'TP1',
             entry: lz.entry,
             targetPrice: lz.tp1,
+            ...richMeta,
             signalTime: actTime,
             pips: Math.abs(lz.tp1 - lz.entry) * (uInfo.pipMultiplier || 10),
             rrRatio: lz.rrRatio,
@@ -1097,6 +1109,12 @@ async function runAutonomousTelegramScanner() {
       if (lastClosed && lastClosed.time && (Date.now() / 1000 - lastClosed.time) < 3600) {
         const closedRisk = Math.max(0.01, Math.abs(lastClosed.entry - lastClosed.stopLoss));
         const closedRr = Math.max(2.0, Math.min(10.0, Math.round((Math.abs(lastClosed.tp2 - lastClosed.entry) / closedRisk) * 10) / 10));
+        const closedMeta = {
+          stopLoss: lastClosed.stopLoss,
+          tp1: lastClosed.tp1,
+          tp2: lastClosed.tp2,
+          grade: lastClosed.grade,
+        };
         if (lastClosed.outcome === 'TP2_HIT') {
           await checkAndBroadcastMilestone({
             symbol,
@@ -1107,6 +1125,7 @@ async function runAutonomousTelegramScanner() {
             stage: 'TP2',
             entry: lastClosed.entry,
             targetPrice: lastClosed.tp2,
+            ...closedMeta,
             signalTime: lastClosed.time,
             pips: Math.abs(lastClosed.tp2 - lastClosed.entry) * (uInfo.pipMultiplier || 10),
             rrRatio: closedRr,
@@ -1122,6 +1141,7 @@ async function runAutonomousTelegramScanner() {
             stage: 'TP1',
             entry: lastClosed.entry,
             targetPrice: lastClosed.tp1,
+            ...closedMeta,
             signalTime: lastClosed.time,
             pips: Math.abs(lastClosed.tp1 - lastClosed.entry) * (uInfo.pipMultiplier || 10),
             rrRatio: closedRr,
@@ -1137,6 +1157,7 @@ async function runAutonomousTelegramScanner() {
             stage: 'SL',
             entry: lastClosed.entry,
             targetPrice: lastClosed.stopLoss,
+            ...closedMeta,
             signalTime: lastClosed.time,
             pips: Math.abs(lastClosed.entry - lastClosed.stopLoss) * (uInfo.pipMultiplier || 10),
             rrRatio: closedRr,
@@ -1152,6 +1173,7 @@ async function runAutonomousTelegramScanner() {
             stage: 'BE_EXIT',
             entry: lastClosed.entry,
             targetPrice: lastClosed.entry,
+            ...closedMeta,
             signalTime: lastClosed.time,
             pips: 0,
             rrRatio: closedRr,
