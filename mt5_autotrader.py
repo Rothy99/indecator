@@ -2,12 +2,12 @@
 Indecator Institutional MT5 Auto-Trader — Dual-Lane Strict Stand-Aside Edition
 ==============================================================================
 Two independent Strict Stand-Aside execution lanes on XAUUSD (XAUUSDc):
-  1. SWING LANE (1H & 15M) — Magic 992605 | Fixed 0.05 Lots | Max 1 Locked Trade
+  1. SWING LANE (1H & 15M) — Magic 992605 | Fixed 0.50 Lots | Max 1 Locked Trade
      * Limit at locked FVG/iFVG/OB POI (or Market within $0.35)
-     * Auto BE @ +1R | Closes 50% partial (0.02 lots) at TP1 (1:2) | 0.03 lots runner to Full TP2
-  2. SCALP LANE (5M)       — Magic 992606 | Fixed 0.01 Lots | Max 1 Locked Trade
+     * Auto BE @ +1R | Closes 50% partial (0.25 lots) at TP1 (1:2) | 0.25 lots runner to Full TP2
+  2. SCALP LANE (5M)       — Magic 992606 | Fixed 0.50 Lots | Max 1 Locked Trade
      * Limit at locked FVG/iFVG/OB POI (or Market within $0.35)
-     * Auto BE @ +1R | Locks +0.5R profit protection at TP1 (1:2) | Runner to Full TP2 (1:2-1:5)
+     * Auto BE @ +1R | Closes 50% partial (0.25 lots) at TP1 (1:2) | 0.25 lots runner to Full TP2 (1:2-1:5)
 
 Strict Stand-Aside Rules enforced on BOTH lanes:
   * Minimum 4/5 confirmations + Grade A or A+ + valid FVG/iFVG/OB POI + R:R >= 1:2
@@ -42,8 +42,8 @@ LOCAL_API_BASE = os.environ.get("INDECATOR_LOCAL_BASE", "http://127.0.0.1:3000")
 CLOUD_API_BASE = os.environ.get("INDECATOR_CLOUD_BASE", "https://indecator-lke5.vercel.app")
 SYMBOL = "XAUUSD"
 
-SWING_LOT_SIZE = 0.05
-SCALP_5M_LOT_SIZE = 0.01
+SWING_LOT_SIZE = 0.50
+SCALP_5M_LOT_SIZE = 0.50
 MAGIC_SWING = 992605
 MAGIC_SCALP_5M = 992606
 
@@ -690,7 +690,7 @@ def main():
     print("=" * 76)
     print("  INDECATOR MT5 AUTO-TRADER — DUAL-LANE STRICT STAND-ASIDE MODE")
     print(f"  Lane 1 (SWING)    : 1H & 15M | Fixed {SWING_LOT_SIZE:.2f} Lots | Max 1 Locked Trade (50% Partial @ TP1)")
-    print(f"  Lane 2 (SCALP 5M) : 5M       | Fixed {SCALP_5M_LOT_SIZE:.2f} Lots | Max 1 Locked Trade (+0.5R Lock @ TP1)")
+    print(f"  Lane 2 (SCALP 5M) : 5M       | Fixed {SCALP_5M_LOT_SIZE:.2f} Lots | Max 1 Locked Trade (50% Partial @ TP1)")
     print("  Strict Filter     : >= 4/5 Conf + Grade A/A+ + Valid FVG/iFVG/OB POI + >= 1:2 R:R")
     print(f"  Mode              : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 76)

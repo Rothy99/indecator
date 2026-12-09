@@ -59,8 +59,8 @@ if not is_process_running("python", "mt5_bridge.py"):
 else:
     print("[2/3] MT5 Real-Time Chart Bridge is already running.")
 
-# 3. Launch Dual-Lane Strict Stand-Aside MT5 Auto-Trader (1H/15M @ 0.05 Lots + 5M Scalp @ 0.01 Lots)
-print("[3/3] Launching Dual-Lane Strict Stand-Aside MT5 Auto-Trader (1H/15M: 0.05L | 5M Scalp: 0.01L)...\n")
+# 3. Launch Dual-Lane Strict Stand-Aside MT5 Auto-Trader (1H/15M @ 0.50 Lots + 5M Scalp @ 0.50 Lots)
+print("[3/3] Launching Dual-Lane Strict Stand-Aside MT5 Auto-Trader (1H/15M: 0.50L | 5M Scalp: 0.50L)...\n")
 try:
     from mt5_autotrader import main as run_autotrader
     run_autotrader()
