@@ -3407,7 +3407,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                   ctx.stroke();
                   ctx.setLineDash([]);
                   if (!isMobCanvas) {
-                    drawCleanTag('POC ' + Number(hm.pocPrice || 0).toFixed(2), 10, yPoc - 3, '#b45309', 'left', false, true, 'rgba(255,255,255,0.82)');
+                    drawCleanTag('POC ' + Number(hm.pocPrice || 0).toFixed(2), 16, yPoc - 3, '#b45309', 'left', false, true, 'rgba(255,255,255,0.88)');
                   }
                 } else if (lv.isHvn || lv.heatIntensity >= 65) {
                   ctx.fillStyle = lv.delta >= 0 ? 'rgba(245, 158, 11, 0.22)' : 'rgba(225, 29, 72, 0.18)';
@@ -3446,6 +3446,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                 .sort((a, b) => (a.isMitigated === b.isMitigated ? b.time - a.time : (a.isMitigated ? 1 : -1)));
 
               const placedObYs = [];
+              let hasBearOb = false;
               for (let i = 0; i < obs.length && activeCounts.ob < maxObCount; i++) {
                 const o = obs[i];
                 const topP = Math.max(o.high || 0, o.low || 0);
@@ -3454,33 +3455,38 @@ TELEGRAM_MIN_SCORE=90</pre>
                 const y2 = resolveY(botP);
                 if (y1 === null || y2 === null) continue;
                 const yMid = (y1 + y2) / 2;
-                if (placedObYs.some((py) => Math.abs(py - yMid) < 22)) continue;
+                if (placedObYs.some((py) => Math.abs(py - yMid) < 28)) continue;
                 const isBullOb = String(o.direction || '').toUpperCase().includes('BULL');
                 const zY = Math.min(y1, y2);
                 const zH = Math.max(15, Math.abs(y2 - y1));
-                const zEnd = Math.min(lastV.x - 2, Math.max(o.x + barStep * 18, lastV.x - 2));
-                ctx.fillStyle = isBullOb ? 'rgba(96, 206, 182, 0.22)' : 'rgba(214, 114, 130, 0.24)';
-                ctx.fillRect(o.x, zY, Math.max(28, zEnd - o.x), zH);
+                const zEnd = lastV.x - 2;
+                const zStart = Math.max(8, Math.min(o.x, zEnd - 40));
+                const zW = Math.max(36, zEnd - zStart);
+                ctx.fillStyle = isBullOb ? 'rgba(96, 206, 182, 0.20)' : 'rgba(214, 114, 130, 0.20)';
+                ctx.fillRect(zStart, zY, zW, zH);
                 const obLabel = isBullOb ? 'Bull OB' : 'Bear OB';
-                drawCleanTag(obLabel, o.x + 6, zY + zH / 2 + 3, isBullOb ? '#065f46' : '#881337', 'left', false, true);
+                drawCleanTag(obLabel, zStart + 6, zY + zH / 2 + 3, isBullOb ? '#065f46' : '#881337', 'left', false, true, 'rgba(255,255,255,0.78)');
                 placedObYs.push(yMid);
+                if (!isBullOb) hasBearOb = true;
                 activeCounts.ob++;
               }
 
-              // Fallback Supply OB block on upper mid-chart if no Bearish OB was in visible slice
-              if (activeCounts.ob < 2 && swingHighs.length >= 1) {
-                const midSh = swingHighs.find((h) => h.x > plotWidth * 0.20 && h.x < lastV.x - barStep * 4) || swingHighs[swingHighs.length - 1];
+              // Fallback Supply OB block ONLY if no Bearish OB was detected at all and no collision
+              if (!hasBearOb && activeCounts.ob < 2 && swingHighs.length >= 1) {
+                const midSh = swingHighs.find((h) => h.x > plotWidth * 0.20 && h.x < lastV.x - barStep * 6) || swingHighs[swingHighs.length - 1];
                 if (midSh) {
                   const y1 = resolveY(midSh.high - priceSpan * 0.02);
-                  const y2 = resolveY(midSh.high - priceSpan * 0.11);
+                  const y2 = resolveY(midSh.high - priceSpan * 0.10);
                   if (y1 !== null && y2 !== null) {
-                    const rx2 = Math.min(lastV.x - barStep, midSh.x + barStep * 24);
+                    const yMid = (y1 + y2) / 2;
+                    const rx2 = Math.min(lastV.x - barStep, midSh.x + barStep * 22);
                     const zY = Math.min(y1, y2);
-                    const zH = Math.max(18, Math.abs(y2 - y1));
-                    if (rx2 > midSh.x + 24) {
-                      ctx.fillStyle = 'rgba(214, 118, 132, 0.23)';
+                    const zH = Math.max(16, Math.abs(y2 - y1));
+                    if (rx2 > midSh.x + 28 && !placedObYs.some((py) => Math.abs(py - yMid) < 28)) {
+                      ctx.fillStyle = 'rgba(214, 118, 132, 0.20)';
                       ctx.fillRect(midSh.x, zY, rx2 - midSh.x, zH);
-                      drawCleanTag('Bear OB', midSh.x + 6, zY + zH / 2 + 3, '#881337', 'left', false, true);
+                      drawCleanTag('Bear OB', midSh.x + 6, zY + zH / 2 + 3, '#881337', 'left', false, true, 'rgba(255,255,255,0.78)');
+                      placedObYs.push(yMid);
                       activeCounts.ob++;
                     }
                   }

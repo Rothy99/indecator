@@ -98,7 +98,7 @@ def fetch_candles(sym, mt5_tf, count=180):
 def post_cloud_async(payload):
     def _send():
         try:
-            cloud_session.post(CLOUD_URL, json=payload, timeout=2.0)
+            cloud_session.post(CLOUD_URL, json=payload, timeout=6.0)
         except Exception:
             pass
     threading.Thread(target=_send, daemon=True).start()

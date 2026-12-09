@@ -702,7 +702,9 @@ async function fetchYahooCandlesForSymbolTf(symbol: SupportedSymbol, tf: Support
   }
 
   const cfg = SYMBOL_CONFIGS[symbol];
-  const preferKrakenFirst = Boolean(process.env.VERCEL) || cfg.category === 'CRYPTO';
+  // For Crypto (BTC/ETH/SOL), Kraken Spot OHLC is deep & instant.
+  // For Gold (XAUUSD), ALWAYS prefer Yahoo COMEX Gold (GC=F) first because Kraken PAXGUSD 5m has thin liquidity & flat zero-range dashes!
+  const preferKrakenFirst = cfg.category === 'CRYPTO';
 
   let sliced: Candle[] | null = null;
   let provider = '';

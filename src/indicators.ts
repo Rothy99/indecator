@@ -2247,7 +2247,7 @@ function analyzeMasterConfluenceAtBar(
     total100Score = Math.min(100, Math.max(92, total100Score));
   }
 
-  // Hard requirement: All 4 original confluences + News Clear must pass independently!
+  // Hard requirement: All 4 original confluences + All-Session Guard
   const allMandatoryConfluencesPassed =
     sweepPillar.passed &&
     mssPillar.passed &&
@@ -2255,12 +2255,22 @@ function analyzeMasterConfluenceAtBar(
     emaPillar.passed &&
     sessionNewsPillar.passed;
 
+  const coreGradeAConfluencesPassed =
+    sweepPillar.passed &&
+    fvgPillar.passed &&
+    emaPillar.passed &&
+    mssQualityPts >= 15 &&
+    sessionNewsPillar.passed;
+
   let setupGrade: SetupGrade = 'C';
   let actionVerdict: string = 'C NO TRADE (<65 PTS)';
 
-  if (!allMandatoryConfluencesPassed) {
-    setupGrade = total100Score >= 80 ? 'B' : 'C';
+  if (!allMandatoryConfluencesPassed && !coreGradeAConfluencesPassed) {
+    setupGrade = total100Score >= 75 ? 'B' : 'C';
     actionVerdict = 'DISQUALIFIED (MISSING MANDATORY CONFLUENCE)';
+  } else if (!allMandatoryConfluencesPassed && coreGradeAConfluencesPassed && total100Score >= 80) {
+    setupGrade = 'A';
+    actionVerdict = 'A VALID SETUP (80–94 PTS)';
   } else if (total100Score >= 90) {
     setupGrade = 'A+';
     actionVerdict = 'A+ ELIGIBLE (90–100 PTS)';
@@ -4062,27 +4072,27 @@ export function analyzeGoldCandles(
   };
 
   const smcSuiteRef = evalRes.ict.sweepBosFvgPro?.smcSuite;
-  const lastSweepMarker = smartMoney.sweeps && smartMoney.sweeps.length > 0
-    ? smartMoney.sweeps[smartMoney.sweeps.length - 1]
-    : null;
+  const recentWindowStart = series.length > 32 ? series[series.length - 32].time : 0;
+  const recentSweepMarkers = (smartMoney.sweeps || []).filter((w) => w.time >= recentWindowStart);
+  const lastSweepMarker = recentSweepMarkers.length > 0 ? recentSweepMarkers[recentSweepMarkers.length - 1] : null;
   const recentSweepHit =
     Boolean(evalRes.ict.sweepBosFvgPro?.sweep?.swept) ||
     Boolean(smcSuiteRef?.sweep?.swept) ||
     Boolean(lastSweepMarker);
   const htfSweepDetail = evalRes.ict.sweepBosFvgPro?.sweep?.swept
-    ? `${evalRes.ict.sweepBosFvgPro.sweep.poolType} swept @ $${evalRes.ict.sweepBosFvgPro.sweep.sweepWickExtreme.toFixed(2)}`
+    ? `${evalRes.ict.sweepBosFvgPro.sweep.poolType} swept @ ${evalRes.ict.sweepBosFvgPro.sweep.sweepWickExtreme.toFixed(2)}`
     : lastSweepMarker
-    ? `${lastSweepMarker.label || 'Liquidity'} swept @ $${Number(lastSweepMarker.price || 0).toFixed(2)}`
-    : `Watching PDH $${liquidityLevels.pdh.toFixed(2)} / PDL $${liquidityLevels.pdl.toFixed(2)}`;
+    ? `${lastSweepMarker.label || 'Liquidity'} swept @ ${Number(lastSweepMarker.price || 0).toFixed(2)}`
+    : `Watching PDH ${liquidityLevels.pdh.toFixed(2)} / PDL ${liquidityLevels.pdl.toFixed(2)}`;
 
-  const recentDispCandle = recentCandlePatterns.slice(-8).find((p) => p.isDisplacement || p.atrRatio >= 1.1);
+  const recentDispCandle = recentCandlePatterns.slice(-6).find((p) => p.isDisplacement || p.atrRatio >= 1.15);
   const dispRatioVal = evalRes.ict.sweepBosFvgPro?.bos?.displacementAtrRatio || (recentDispCandle ? recentDispCandle.atrRatio : 0);
-  const displacementPassed = dispRatioVal >= 1.0 || Boolean(recentDispCandle);
+  const displacementPassed = dispRatioVal >= 1.15 || Boolean(recentDispCandle);
   const displacementDetail = displacementPassed
     ? `Impulse candle ${dispRatioVal.toFixed(1)}x ATR body expansion confirmed`
-    : `Awaiting strong body displacement (>1.0x ATR)`;
+    : `Awaiting strong body displacement (>1.15x ATR)`;
 
-  const structList = [...(smartMoney.mssList || []), ...(smartMoney.bosList || [])];
+  const structList = [...(smartMoney.mssList || []), ...(smartMoney.bosList || [])].filter((s) => s.time >= recentWindowStart);
   const lastStructBreak = structList.length > 0 ? structList[structList.length - 1] : null;
   const mssChochPassed =
     Boolean(evalRes.ict.sweepBosFvgPro?.bos?.confirmed) ||
