@@ -2116,9 +2116,9 @@ TELEGRAM_MIN_SCORE=90</pre>
       const candles = data.series || [];
       const minTime = candles[0]?.time ?? 0;
 
-      // 1. Historical Signals (A+, A, etc.)
+      // 1. Historical Signals (Strict Stand-Aside filter: Grade A / A+ only)
       if (smartMoneyOverlayFilter === 'ALL' || smartMoneyOverlayFilter === 'SIGNALS') {
-        const sigs = (data.historicalSignals || []).filter((s) => s.time >= minTime);
+        const sigs = (data.historicalSignals || []).filter((s) => s.time >= minTime && (s.grade === 'A+' || s.grade === 'A'));
         for (let i = 0; i < sigs.length; i++) {
           const s = sigs[i];
           markers.push({
@@ -3855,6 +3855,24 @@ TELEGRAM_MIN_SCORE=90</pre>
                   ctx.stroke();
                   ctx.setLineDash([]);
 
+                  // Exact BE Trigger (+1R) / BE Protected dotted line inside R:R box
+                  const bePrice = (lz && lz.beTrigger > 0) ? lz.beTrigger : (isSetupLong ? entryPrice + riskPts : entryPrice - riskPts);
+                  const yBe = resolveY(bePrice);
+                  if (yBe !== null && yBe > topSafeY + 6 && yBe < plotHeight - 10 && Math.abs(yBe - yEntry) > 12 && (yTp1 === null || Math.abs(yBe - yTp1) > 12)) {
+                    const yBeSnap = Math.round(yBe) + 0.5;
+                    ctx.strokeStyle = (lz && lz.beLocked) ? 'rgba(2, 132, 199, 0.85)' : 'rgba(56, 189, 248, 0.55)';
+                    ctx.lineWidth = 0.85;
+                    ctx.setLineDash([2, 3]);
+                    ctx.beginPath();
+                    ctx.moveTo(xBoxStart, yBeSnap);
+                    ctx.lineTo(xBoxEnd, yBeSnap);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    if (!isMobCanvas) {
+                      drawCleanTag((lz && lz.beLocked) ? '🛡️ BE LOCKED (+1R)' : 'BE +1R ' + bePrice.toFixed(dec), xBoxEnd - 4, yBeSnap - 3, '#0369a1', 'right', false, true, 'rgba(255,255,255,0.82)');
+                    }
+                  }
+
                   // Exact TP1 Intermediate Target Dotted Line (1:2 Primary Target)
                   const riskPts = Math.abs(entryPrice - stopLoss);
                   const tp1Pts = tp1Price > 0 ? Math.abs(tp1Price - entryPrice) : riskPts * 2;
@@ -4014,6 +4032,58 @@ TELEGRAM_MIN_SCORE=90</pre>
                 ctx.fillText(part.label, lxCursor, lyTop);
                 lxCursor += ctx.measureText(part.label).width + 11;
               }
+            }
+
+            // --- LAYER 8: On-Chart Strict Stand-Aside / Lifecycle Status Card (Top-Right of Plot) ---
+            if (saDecision && !selectedRRSetup) {
+              const isAllowed = Boolean(saDecision.canTrade && lz);
+              const confPassed = saDecision.confirmationsPassed != null ? saDecision.confirmationsPassed : (currentAnalysis?.confirmation5?.passedCount ?? 0);
+              const gradeStr = saDecision.setupGrade || currentAnalysis?.setupGrade || '-';
+              const stageStr = !isAllowed
+                ? ('⏳ STAND ASIDE · ' + String(saDecision.label || 'NO TRADE'))
+                : lz.status === 'TP1_HIT'
+                ? '🎯 TP1 HIT (1:2) · BE PROTECTED'
+                : lz.beLocked
+                ? '🛡️ BE PROTECTED · 1 LOCKED'
+                : lz.status === 'ACTIVE'
+                ? '⚡ ACTIVATED · 1 LOCKED'
+                : ('🔒 ' + String(saDecision.label || 'VALID SETUP') + ' · WAITING FILL');
+              const subLine = isAllowed
+                ? (confPassed + '/5 Conf · Grade ' + gradeStr + ' · ' + lz.zoneType + ' (1:' + lz.rrRatio.toFixed(1) + ')')
+                : (confPassed + '/5 Conf · Grade ' + gradeStr + ' · Min 4/5 + A/A+ + POI');
+
+              ctx.save();
+              const padX = isMobCanvas ? 7 : 10;
+              const cardH = isMobCanvas ? 30 : 36;
+              ctx.font = '700 ' + (isMobCanvas ? '9px' : '10px') + ' -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+              const w1 = ctx.measureText(stageStr).width;
+              ctx.font = '600 ' + (isMobCanvas ? '8px' : '9px') + ' -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+              const w2 = ctx.measureText(subLine).width;
+              const cardW = Math.min(plotWidth - 16, Math.max(w1, w2) + padX * 2);
+              const cardX = Math.max(8, plotWidth - cardW - 8);
+              const cardY = isMobCanvas ? 32 : 24;
+
+              ctx.fillStyle = isAllowed ? 'rgba(236, 253, 245, 0.94)' : 'rgba(255, 251, 235, 0.95)';
+              ctx.strokeStyle = isAllowed ? 'rgba(16, 185, 129, 0.65)' : 'rgba(217, 119, 6, 0.65)';
+              ctx.lineWidth = 1.1;
+              ctx.beginPath();
+              if (typeof ctx.roundRect === 'function') {
+                ctx.roundRect(cardX, cardY, cardW, cardH, 6);
+              } else {
+                ctx.rect(cardX, cardY, cardW, cardH);
+              }
+              ctx.fill();
+              ctx.stroke();
+
+              ctx.textAlign = 'left';
+              ctx.font = '700 ' + (isMobCanvas ? '9px' : '10px') + ' -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+              ctx.fillStyle = isAllowed ? '#065f46' : '#92400e';
+              ctx.fillText(stageStr, cardX + padX, cardY + (isMobCanvas ? 12 : 14));
+
+              ctx.font = '600 ' + (isMobCanvas ? '8px' : '9px') + ' -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+              ctx.fillStyle = isAllowed ? '#047857' : '#78350f';
+              ctx.fillText(subLine, cardX + padX, cardY + (isMobCanvas ? 23 : 28));
+              ctx.restore();
             }
           }
         }
@@ -4186,13 +4256,67 @@ TELEGRAM_MIN_SCORE=90</pre>
         }
       }
 
-      // --- 5. Risk:Reward Position Tool Box ---
+      // --- 5. Strict Stand-Aside Status Card + Risk:Reward Position Tool Box (Dark Pro Mode) ---
+      const darkSa = currentAnalysis && currentAnalysis.standAside ? currentAnalysis.standAside : null;
+      const setup = selectedRRSetup || (currentAnalysis && currentAnalysis.tradeSetup);
+      const darkLz = setup && setup.lockedZone ? setup.lockedZone : null;
+      const isDarkMob = plotWidth < 460;
+
+      if (darkSa && !selectedRRSetup) {
+        const isAllowedDark = Boolean(darkSa.canTrade && darkLz && setup && setup.direction !== 'NONE');
+        const cPass = darkSa.confirmationsPassed != null ? darkSa.confirmationsPassed : (currentAnalysis?.confirmation5?.passedCount ?? 0);
+        const gStr = darkSa.setupGrade || currentAnalysis?.setupGrade || '-';
+        const t1 = !isAllowedDark
+          ? ('⏳ STAND ASIDE · ' + String(darkSa.label || 'NO TRADE'))
+          : darkLz.status === 'TP1_HIT'
+          ? '🎯 TP1 HIT (1:2) · BE PROTECTED'
+          : darkLz.beLocked
+          ? '🛡️ BE PROTECTED · 1 LOCKED'
+          : darkLz.status === 'ACTIVE'
+          ? '⚡ ACTIVATED · 1 LOCKED'
+          : ('🔒 ' + String(darkSa.label || 'VALID SETUP') + ' · WAITING FILL');
+        const t2 = isAllowedDark
+          ? (cPass + '/5 Conf · Grade ' + gStr + ' · ' + darkLz.zoneType + ' (1:' + darkLz.rrRatio.toFixed(1) + ')')
+          : (cPass + '/5 Conf · Grade ' + gStr + ' · Min 4/5 + A/A+ + POI');
+
+        ctx.save();
+        const pad = isDarkMob ? 8 : 11;
+        const cH = isDarkMob ? 32 : 38;
+        ctx.font = 'bold ' + (isDarkMob ? '9px' : '10px') + ' JetBrains Mono, monospace';
+        const mw1 = ctx.measureText(t1).width;
+        ctx.font = '600 ' + (isDarkMob ? '8px' : '9px') + ' JetBrains Mono, monospace';
+        const mw2 = ctx.measureText(t2).width;
+        const cW = Math.min(plotWidth - 16, Math.max(mw1, mw2) + pad * 2);
+        const cX = Math.max(8, plotWidth - cW - 10);
+        const cY = 10;
+
+        ctx.fillStyle = isAllowedDark ? 'rgba(6, 78, 59, 0.88)' : 'rgba(120, 53, 15, 0.88)';
+        ctx.strokeStyle = isAllowedDark ? 'rgba(52, 211, 153, 0.75)' : 'rgba(251, 191, 36, 0.75)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(cX, cY, cW, cH, 6);
+        } else {
+          ctx.rect(cX, cY, cW, cH);
+        }
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'left';
+        ctx.font = 'bold ' + (isDarkMob ? '9px' : '10px') + ' JetBrains Mono, monospace';
+        ctx.fillStyle = isAllowedDark ? '#a7f3d0' : '#fde68a';
+        ctx.fillText(t1, cX + pad, cY + (isDarkMob ? 13 : 15));
+        ctx.font = '600 ' + (isDarkMob ? '8px' : '9px') + ' JetBrains Mono, monospace';
+        ctx.fillStyle = isAllowedDark ? '#6ee7b7' : '#fcd34d';
+        ctx.fillText(t2, cX + pad, cY + (isDarkMob ? 25 : 29));
+        ctx.restore();
+      }
+
       if (!showRRBox) {
         ctx.restore();
         return;
       }
 
-      const setup = selectedRRSetup || (currentAnalysis && currentAnalysis.tradeSetup);
       if (!setup || setup.direction === 'NONE' || (!selectedRRSetup && !setup.lockedZone)) {
         ctx.restore();
         return;
@@ -4306,6 +4430,26 @@ TELEGRAM_MIN_SCORE=90</pre>
       ctx.lineTo(x2, clampedYEntry);
       ctx.stroke();
       ctx.setLineDash([]);
+
+      // 3B. BE +1R trigger / BE Protected dotted line inside target box
+      const bePriceDark = (darkLz && darkLz.beTrigger > 0)
+        ? darkLz.beTrigger
+        : (isLong ? entryPrice + Math.abs(entryPrice - stopLoss) : entryPrice - Math.abs(entryPrice - stopLoss));
+      const yBeDark = resolveY(bePriceDark);
+      if (yBeDark !== null && yBeDark >= targetTop && yBeDark <= targetBottom && Math.abs(yBeDark - clampedYEntry) > 10 && (yTp1 === null || Math.abs(yBeDark - yTp1) > 10)) {
+        ctx.strokeStyle = (darkLz && darkLz.beLocked) ? 'rgba(56, 189, 248, 0.95)' : 'rgba(56, 189, 248, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x1, yBeDark);
+        ctx.lineTo(x2, yBeDark);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = 'bold 9px JetBrains Mono, monospace';
+        ctx.fillStyle = '#38bdf8';
+        ctx.textAlign = 'left';
+        ctx.fillText((darkLz && darkLz.beLocked) ? '🛡️ BE PROTECTED @ ENTRY' : ('BE +1R $' + bePriceDark.toFixed(2)), x1 + 6, yBeDark - 3);
+      }
 
       // 4. Subtle TP1 intermediate target line if within target box
       if (yTp1 !== null && yTp1 >= targetTop && yTp1 <= targetBottom && Math.abs(yTp1 - clampedYEntry) > 10) {
