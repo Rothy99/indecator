@@ -3394,7 +3394,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                   ctx.stroke();
                   ctx.setLineDash([]);
                   if (!isMobCanvas) {
-                    drawCleanTag('POC ' + hm.pocPrice.toFixed(dec), 10, yPoc - 3, '#b45309', 'left', false, true, 'rgba(255,255,255,0.82)');
+                    drawCleanTag('POC ' + Number(hm.pocPrice || 0).toFixed(2), 10, yPoc - 3, '#b45309', 'left', false, true, 'rgba(255,255,255,0.82)');
                   }
                 } else if (lv.isHvn || lv.heatIntensity >= 65) {
                   ctx.fillStyle = lv.delta >= 0 ? 'rgba(245, 158, 11, 0.22)' : 'rgba(225, 29, 72, 0.18)';
