@@ -2919,10 +2919,22 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       // Live update the Hero Card P&L on every incoming MT5 sub-second tick
       if (currentAnalysis && currentAnalysis.tradeSetup && currentAnalysis.tradeSetup.entryTiming && currentAnalysis.tradeSetup.entryTiming.lifecycle) {
-        const lc = currentAnalysis.tradeSetup.entryTiming.lifecycle;
+        const tsCur = currentAnalysis.tradeSetup;
+        const saCur = currentAnalysis.standAside;
+        const lc = tsCur.entryTiming.lifecycle;
         const bigEl = document.getElementById('lifecyclePnlBig');
         const badgeEl = document.getElementById('activationBadge');
-        if (lc.isActivated && !lc.hitTp2 && !lc.hitSl) {
+        const isStandAsideCur = tsCur.direction === 'NONE' || !tsCur.lockedZone || !lc.entryPrice || (saCur && !saCur.canTrade);
+        if (isStandAsideCur) {
+          if (bigEl) {
+            bigEl.textContent = '⏳ ' + (saCur?.label || 'WAIT / NO TRADE');
+            bigEl.className = 'mono text-xl sm:text-2xl font-black text-amber-300';
+          }
+          if (badgeEl) {
+            badgeEl.textContent = '⏳ STRICT STAND-ASIDE';
+            badgeEl.className = 'px-3 py-1 rounded-md text-xs font-black mono uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40';
+          }
+        } else if (lc.isActivated && !lc.hitTp2 && !lc.hitSl) {
           const diff = lc.direction === 'BUY' ? bid - lc.entryPrice : lc.entryPrice - bid;
           const pips = diff * uInfo.mult;
           const sign = pips >= 0 ? '+' : '';
@@ -2940,10 +2952,10 @@ TELEGRAM_MIN_SCORE=90</pre>
         } else if (!lc.isActivated) {
           const distPips = (Math.abs(bid - lc.entryPrice) * uInfo.mult).toFixed(1);
           const entryStr = lc.entryPrice.toFixed(2);
-          bigEl.textContent = '⏳ WAIT FVG/OB RETEST: ' + distPips + ' ' + uInfo.unit + ' away ($' + entryStr + ')';
+          bigEl.textContent = '🔒 LOCKED ENTRY: ' + distPips + ' ' + uInfo.unit + ' away ($' + entryStr + ')';
           bigEl.className = 'mono text-xl sm:text-2xl font-black text-amber-300';
           if (badgeEl) {
-            badgeEl.textContent = '⏳ WAIT FVG / OB CONFIRMATION';
+            badgeEl.textContent = '🔒 ' + (saCur?.label || '1 LOCKED ENTRY');
             badgeEl.className = 'px-3 py-1 rounded-md text-xs font-black mono uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40';
           }
         }
@@ -2959,8 +2971,11 @@ TELEGRAM_MIN_SCORE=90</pre>
           const r = latestMtfData.timeframes[tf];
           if (!r || !r.entryTiming || !r.entryTiming.lifecycle) return;
           const lc = r.entryTiming.lifecycle;
+          const isFlat = r.direction === 'NONE' || !lc.entryPrice || (r.standAside && !r.standAside.canTrade);
           let pnlHtml = '';
-          if (lc.isActivated) {
+          if (isFlat) {
+            pnlHtml = '<span class="text-slate-300 font-bold leading-relaxed break-words block w-full text-center">⏳ ' + (r.standAside?.label || 'NO TRADE') + '</span>';
+          } else if (lc.isActivated) {
             const diff = lc.direction === 'BUY' ? bid - lc.entryPrice : lc.entryPrice - bid;
             const pips = diff * uInfo.mult;
             const sign = pips >= 0 ? '+' : '';
@@ -2974,9 +2989,9 @@ TELEGRAM_MIN_SCORE=90</pre>
             const prevMatch = (lc.pnlStatusText || '').match(/Prev:[^→]+/);
             const prevText = prevMatch ? prevMatch[0].trim() : '';
             if (prevText) {
-              pnlHtml = '<span class="text-amber-300 font-bold leading-relaxed break-words block w-full text-center">⏳ ' + prevText + ' → Wait @ $' + entryStr + ' (' + distPips + uInfo.unit[0] + ')</span>';
+              pnlHtml = '<span class="text-amber-300 font-bold leading-relaxed break-words block w-full text-center">🔒 ' + prevText + ' → Locked @ $' + entryStr + ' (' + distPips + uInfo.unit[0] + ')</span>';
             } else {
-              pnlHtml = '<span class="text-amber-300 font-bold leading-relaxed break-words block w-full text-center">⏳ Wait ' + distPips + uInfo.unit[0] + ' for FVG/OB @ $' + entryStr + '</span>';
+              pnlHtml = '<span class="text-amber-300 font-bold leading-relaxed break-words block w-full text-center">🔒 Locked @ $' + entryStr + ' (' + distPips + uInfo.unit[0] + ')</span>';
             }
           }
           if (gridCell) gridCell.innerHTML = pnlHtml;
@@ -2984,7 +2999,10 @@ TELEGRAM_MIN_SCORE=90</pre>
 
           const easyCell = document.getElementById('easy-strip-pnl-' + tf);
           if (easyCell) {
-            if (lc.isActivated) {
+            if (isFlat) {
+              const shortTag = r.standAside?.decision === 'NO_SETUP' ? 'No Setup' : r.standAside?.decision === 'LOW_CONFIDENCE_WAIT' ? 'Low Conf' : 'No Trade';
+              easyCell.innerHTML = '<span class="text-slate-300 font-bold">⏳ ' + shortTag + '</span>';
+            } else if (lc.isActivated) {
               const diff = lc.direction === 'BUY' ? bid - lc.entryPrice : lc.entryPrice - bid;
               const pips = diff * uInfo.mult;
               const sign = pips >= 0 ? '+' : '';
@@ -2993,7 +3011,7 @@ TELEGRAM_MIN_SCORE=90</pre>
               const diffStr = Math.abs(diff).toFixed(2);
               easyCell.innerHTML = '<span class="font-black ' + colorClass + '">' + sign + pipsStr + uInfo.unit[0] + ' (' + sign + '$' + diffStr + ')</span>';
             } else {
-              easyCell.innerHTML = '<span class="text-amber-300 font-bold">⏳ Wait</span>';
+              easyCell.innerHTML = '<span class="text-amber-300 font-bold">🔒 Locked</span>';
             }
           }
         });
@@ -3090,17 +3108,20 @@ TELEGRAM_MIN_SCORE=90</pre>
       const et = setup.entryTiming;
       const lc = et?.lifecycle;
       const entryLinePrice = lc ? lc.entryPrice : setup.entry;
+      const hasValidLockedEntry = setup.direction !== 'NONE' && Number(entryLinePrice) > 0 && Boolean(setup.lockedZone || lc?.isActivated);
 
-      activePriceLines.push(
-        candleSeries.createPriceLine({
-          price: entryLinePrice,
-          color: lc?.isActivated ? '#38bdf8' : '#fbbf24',
-          lineWidth: 2,
-          lineStyle: LightweightCharts.LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: (lc?.isActivated ? '⚡ ACTIVE ENTRY $' : '⏳ FVG/OB WAIT $') + entryLinePrice.toFixed(2),
-        })
-      );
+      if (hasValidLockedEntry) {
+        activePriceLines.push(
+          candleSeries.createPriceLine({
+            price: entryLinePrice,
+            color: lc?.isActivated ? '#38bdf8' : '#fbbf24',
+            lineWidth: 2,
+            lineStyle: LightweightCharts.LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: (lc?.isActivated ? '⚡ ACTIVE ENTRY $' : '🔒 LOCKED ENTRY $') + entryLinePrice.toFixed(2),
+          })
+        );
+      }
 
       if (liq) {
         activePriceLines.push(
@@ -3756,8 +3777,11 @@ TELEGRAM_MIN_SCORE=90</pre>
             }
 
             // --- LAYER 5 & 6: LOCKED Structural POI Zone + Non-Dynamic R:R Box + Exact Levels ---
+            // Strict Stand-Aside Mode: draw NO entry box when setup is invalid / standing aside
             const lz = setup && setup.lockedZone ? setup.lockedZone : null;
-            if (showRRBox && setup) {
+            const saDecision = currentAnalysis && currentAnalysis.standAside ? currentAnalysis.standAside : null;
+            const allowBoxDraw = Boolean(showRRBox && setup && setup.direction !== 'NONE' && (lz || selectedRRSetup));
+            if (allowBoxDraw) {
               const dec = currentSymbol === 'XAUUSD' ? 2 : 2;
               const entryPrice = Number(lz ? lz.entry : (setup.entryPrice != null ? setup.entryPrice : (lc ? lc.entryPrice : setup.entry)) || 0);
               const stopLoss = Number(lz ? lz.stopLoss : (setup.stopLoss != null ? setup.stopLoss : (lc ? lc.stopLoss : setup.stopLoss)) || 0);
@@ -3953,12 +3977,21 @@ TELEGRAM_MIN_SCORE=90</pre>
                 ctx.font = '700 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
                 ctx.fillStyle = '#1d3b8b';
                 ctx.fillText(line2, 8, 24);
+              } else if (saDecision && !saDecision.canTrade) {
+                const line2 = '⏳ STAND ASIDE · ' + String(saDecision.label || 'NO TRADE');
+                ctx.font = '700 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Inter, sans-serif';
+                ctx.fillStyle = '#b45309';
+                ctx.fillText(line2, 8, 24);
               }
             } else {
               const legendParts = [
                 { label: currentSymbol + ' · ' + String(currentTf || '15m').toUpperCase(), color: '#0f172a', bold: true },
                 { label: isMt5Live ? '● MT5 LIVE' : '● SPOT', color: isMt5Live ? '#059669' : '#64748b', bold: true },
-                ...(lz ? [{ label: '🔒 ' + lz.direction + ' @ ' + lz.entry.toFixed(2) + ' (' + lz.zoneType + ')', color: '#1d3b8b', bold: true }] : []),
+                ...(lz
+                  ? [{ label: '🔒 ' + lz.direction + ' @ ' + lz.entry.toFixed(2) + ' (' + lz.zoneType + ')', color: '#1d3b8b', bold: true }]
+                  : saDecision && !saDecision.canTrade
+                  ? [{ label: '⏳ STAND ASIDE · ' + String(saDecision.label || 'NO TRADE'), color: '#b45309', bold: true }]
+                  : []),
                 { label: 'FVG (' + activeCounts.fvg + ')', color: '#0f766e', dot: 'rgba(62,198,170,0.85)' },
                 { label: 'iFVG (' + activeCounts.ifvg + ')', color: '#312e81', dot: 'rgba(99,102,241,0.85)' },
                 { label: 'OB (' + activeCounts.ob + ')', color: '#881337', dot: 'rgba(214,114,130,0.85)' },
@@ -4160,7 +4193,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
 
       const setup = selectedRRSetup || (currentAnalysis && currentAnalysis.tradeSetup);
-      if (!setup) {
+      if (!setup || setup.direction === 'NONE' || (!selectedRRSetup && !setup.lockedZone)) {
         ctx.restore();
         return;
       }
@@ -4488,35 +4521,41 @@ TELEGRAM_MIN_SCORE=90</pre>
             const r = mtf.timeframes[tf];
             if (!r || !r.entryTiming?.lifecycle) return '';
             const lc = r.entryTiming.lifecycle;
+            const isFlat = r.direction === 'NONE' || !lc.entryPrice || (r.standAside && !r.standAside.canTrade);
             const isSelected = tf === currentTf;
             const cardBorder = isSelected
               ? 'border border-amber-400 bg-amber-400/10 shadow-sm shadow-amber-400/20'
               : 'border border-slate-800/80 bg-slate-900/60 hover:border-slate-700 hover:bg-slate-900/80';
-            const dirBg = lc.direction === 'BUY'
+            const dirBg = isFlat
+              ? 'bg-slate-800 text-amber-300 border-amber-500/30'
+              : lc.direction === 'BUY'
               ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
               : 'bg-rose-500/20 text-rose-300 border-rose-500/30';
-            const pnlHtml = lc.isActivated
+            const dirLabel = isFlat ? 'WAIT' : lc.direction;
+            const pnlHtml = isFlat
+              ? '<span class="text-slate-300 font-bold">⏳ ' + (r.standAside?.label || 'NO SETUP') + '</span>'
+              : lc.isActivated
               ? (lc.floatingPips >= 0
                   ? '<span class="text-emerald-400 font-black">+' + lc.floatingPips.toFixed(1) + uInfo.unit[0] + ' (+$' + lc.floatingDollarsPerOz.toFixed(2) + ')</span>'
                   : '<span class="text-rose-400 font-black">' + lc.floatingPips.toFixed(1) + uInfo.unit[0] + ' (-$' + Math.abs(lc.floatingDollarsPerOz).toFixed(2) + ')</span>')
-              : '<span class="text-amber-300 font-bold">⏳ Wait FVG</span>';
+              : '<span class="text-amber-300 font-bold">🔒 Locked</span>';
 
             return \`
               <div onclick="switchTimeframe('\${tf}')" class="rounded-xl p-2 sm:p-2.5 transition-all cursor-pointer flex flex-col justify-between min-w-[125px] sm:min-w-0 snap-start shrink-0 sm:shrink \${cardBorder}">
                 <div class="flex items-center justify-between gap-1 mb-1.5">
                   <span class="px-2 py-0.5 rounded text-[11px] font-black mono bg-slate-800 uppercase \${isSelected ? 'text-amber-300' : 'text-white'}">\${TF_LABELS[tf] || tf.toUpperCase()}</span>
                   <div class="flex items-center gap-1">
-                    <span class="px-1.5 py-0.2 rounded text-[10px] font-black border \${dirBg}">\${lc.direction}</span>
+                    <span class="px-1.5 py-0.2 rounded text-[10px] font-black border \${dirBg}">\${dirLabel}</span>
                     \${isSelected ? '<span class="px-1 py-0.2 rounded text-[8px] font-black bg-amber-400 text-slate-950 uppercase tracking-tighter shadow-sm">ACTIVE</span>' : ''}
                   </div>
                 </div>
                 <div class="flex items-center justify-between text-xs my-1 bg-slate-950/80 px-2 py-1 rounded border border-slate-800/80">
-                  <span class="text-[9px] uppercase font-bold text-slate-400">\${lc.isActivated ? 'P&L' : 'STATE'}</span>
-                  <span id="easy-strip-pnl-\${tf}" class="mono text-[11px] font-black">\${pnlHtml}</span>
+                  <span class="text-[9px] uppercase font-bold text-slate-400">\${lc.isActivated && !isFlat ? 'P&L' : 'STATE'}</span>
+                  <span id="easy-strip-pnl-\${tf}" class="mono text-[11px] font-black truncate">\${pnlHtml}</span>
                 </div>
                 <div class="text-[10px] mono text-slate-400 flex items-center justify-between pt-1">
                   <span class="text-[9px] uppercase text-slate-500">Entry:</span>
-                  <span class="font-extrabold text-amber-300">$\${lc.entryPrice.toFixed(2)}</span>
+                  <span class="font-extrabold \${isFlat ? 'text-slate-500' : 'text-amber-300'}">\${isFlat ? '--' : '$' + lc.entryPrice.toFixed(2)}</span>
                 </div>
               </div>
             \`;
@@ -4549,8 +4588,9 @@ TELEGRAM_MIN_SCORE=90</pre>
                 ? 'border-2 border-amber-400 bg-amber-400/[0.08] shadow-lg shadow-amber-400/10 ring-1 ring-amber-400/30'
                 : 'border border-slate-800 bg-slate-900/90 hover:border-slate-700 hover:bg-slate-900/95';
 
-              const dirColor = lc.direction === 'BUY' ? 'text-emerald-400' : 'text-rose-400';
-              const dirIcon = lc.direction === 'BUY' ? '🟢 BUY' : '🔴 SELL';
+              const isFlat = r.direction === 'NONE' || !lc.entryPrice || (r.standAside && !r.standAside.canTrade);
+              const dirColor = isFlat ? 'text-amber-300' : (lc.direction === 'BUY' ? 'text-emerald-400' : 'text-rose-400');
+              const dirIcon = isFlat ? '⏳ WAIT / FLAT' : (lc.direction === 'BUY' ? '🟢 BUY' : '🔴 SELL');
               const structShort = r.ictStructure?.marketStructure?.includes('UPTREND') ? 'HH+HL' : 'LH+LL';
               const emaBadge = r.ictStructure?.ema50And200Filter?.includes('BULLISH')
                 ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300">Above 50/200</span>'
@@ -4558,7 +4598,9 @@ TELEGRAM_MIN_SCORE=90</pre>
                 ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-300">Below 50/200</span>'
                 : '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300">Transition</span>';
 
-              const pnlCellHtml = lc.isActivated
+              const pnlCellHtml = isFlat
+                ? \`<span class="text-slate-300 font-bold leading-relaxed break-words block w-full text-center">⏳ \${r.standAside?.label || 'NO TRADE'}</span>\`
+                : lc.isActivated
                 ? \`<span class="font-black \${lc.floatingPips >= 0 ? 'text-emerald-400' : 'text-rose-400'}">\${lc.pnlStatusText}</span>\`
                 : \`<span class="text-amber-300 font-bold leading-relaxed break-words block w-full text-center">⏳ \${lc.pnlStatusText}</span>\`;
 
@@ -4581,7 +4623,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
                   <!-- Live P&L or Distance Box (Streamlined & Compact) -->
                   <div class="px-2.5 py-2 rounded-lg bg-slate-950/90 border border-slate-800/80 mb-2.5 flex items-center justify-between shadow-inner">
-                    <span class="text-[9px] uppercase font-bold text-slate-400">\${lc.isActivated ? 'LIVE P&L' : 'STATUS'}</span>
+                    <span class="text-[9px] uppercase font-bold text-slate-400">\${lc.isActivated && !isFlat ? 'LIVE P&L' : 'STATUS'}</span>
                     <div id="mtf-grid-pnl-\${tf}" class="mono text-xs font-black">
                       \${pnlCellHtml}
                     </div>
@@ -4591,19 +4633,19 @@ TELEGRAM_MIN_SCORE=90</pre>
                   <div class="grid grid-cols-2 gap-1.5 mono mb-3">
                     <div class="p-1.5 rounded-lg bg-amber-400/10 border border-amber-400/20 flex items-center justify-between">
                       <span class="text-[9px] uppercase font-bold text-amber-400/80">📍 Entry</span>
-                      <span class="font-black text-amber-300 text-xs">$\${lc.entryPrice.toFixed(2)}</span>
+                      <span class="font-black \${isFlat ? 'text-slate-500' : 'text-amber-300'} text-xs">\${isFlat ? '--' : '$' + lc.entryPrice.toFixed(2)}</span>
                     </div>
                     <div class="p-1.5 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-between">
                       <span class="text-[9px] uppercase font-bold text-rose-400/80">🛑 Hard SL</span>
-                      <span class="font-bold text-rose-400 text-xs">$\${lc.stopLoss.toFixed(2)}</span>
+                      <span class="font-bold \${isFlat ? 'text-slate-500' : 'text-rose-400'} text-xs">\${isFlat ? '--' : '$' + lc.stopLoss.toFixed(2)}</span>
                     </div>
                     <div class="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
                       <span class="text-[9px] uppercase font-bold text-emerald-400/80">🎯 TP1 (1:2)</span>
-                      <span class="font-bold text-emerald-400 text-xs">$\${lc.tp1.toFixed(2)}</span>
+                      <span class="font-bold \${isFlat ? 'text-slate-500' : 'text-emerald-400'} text-xs">\${isFlat ? '--' : '$' + lc.tp1.toFixed(2)}</span>
                     </div>
                     <div class="p-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-between">
-                      <span class="text-[9px] uppercase font-bold text-emerald-300/80">🏆 TP2 (1:3)</span>
-                      <span class="font-extrabold text-emerald-300 text-xs">$\${lc.tp2.toFixed(2)}</span>
+                      <span class="text-[9px] uppercase font-bold text-emerald-300/80">🏆 Full TP</span>
+                      <span class="font-extrabold \${isFlat ? 'text-slate-500' : 'text-emerald-300'} text-xs">\${isFlat ? '--' : '$' + lc.tp2.toFixed(2)}</span>
                     </div>
                   </div>
 
@@ -4737,8 +4779,9 @@ TELEGRAM_MIN_SCORE=90</pre>
               const isSelected = tf === currentTf;
               const rowBg = isSelected ? 'bg-amber-400/10 border-l-4 border-l-amber-400' : 'hover:bg-slate-900/70';
 
-              const dirColor = lc.direction === 'BUY' ? 'text-emerald-400' : 'text-rose-400';
-              const dirIcon = lc.direction === 'BUY' ? '🟢 BUY' : '🔴 SELL';
+              const isFlat = r.direction === 'NONE' || !lc.entryPrice || (r.standAside && !r.standAside.canTrade);
+              const dirColor = isFlat ? 'text-amber-300' : (lc.direction === 'BUY' ? 'text-emerald-400' : 'text-rose-400');
+              const dirIcon = isFlat ? '⏳ WAIT / FLAT' : (lc.direction === 'BUY' ? '🟢 BUY' : '🔴 SELL');
               const structShort = r.ictStructure?.marketStructure?.includes('UPTREND') ? 'HH+HL' : 'LH+LL';
               const emaShort = r.ictStructure?.ema50And200Filter?.includes('BULLISH')
                 ? '<span class="text-emerald-400">Above 50/200</span>'
@@ -4746,7 +4789,9 @@ TELEGRAM_MIN_SCORE=90</pre>
                 ? '<span class="text-rose-400">Below 50/200</span>'
                 : '<span class="text-amber-300">Transition</span>';
 
-              const pnlCellHtml = lc.isActivated
+              const pnlCellHtml = isFlat
+                ? \`<span class="text-slate-300 font-bold leading-relaxed break-words">⏳ \${r.standAside?.label || 'NO TRADE'}</span>\`
+                : lc.isActivated
                 ? \`<span class="font-black \${lc.floatingPips >= 0 ? 'text-emerald-400' : 'text-rose-400'}">\${lc.pnlStatusText}</span>\`
                 : \`<span class="text-amber-300 font-bold leading-relaxed break-words">⏳ \${lc.pnlStatusText}</span>\`;
 
@@ -4760,13 +4805,13 @@ TELEGRAM_MIN_SCORE=90</pre>
                   <td class="py-2.5 px-2.5 font-bold">\${emaShort}</td>
                   <td class="py-2.5 px-2.5"><span class="px-2 py-0.5 rounded text-[10px] \${activationBadgeStyle(lc.activationState)}">\${lc.statusBadge}</span></td>
                   <td id="mtf-table-pnl-\${tf}" class="py-2.5 px-2.5 bg-slate-900/60 border-x border-slate-800/80">\${pnlCellHtml}</td>
-                  <td class="py-2.5 px-2.5 font-black text-amber-300 bg-amber-400/10 border-x border-amber-400/20">$\${lc.entryPrice.toFixed(2)}</td>
-                  <td class="py-2.5 px-2.5 text-rose-400 font-bold">$\${lc.stopLoss.toFixed(2)} <span class="text-[10px] text-rose-300/70">($\${et.riskDollars.toFixed(1)})</span></td>
-                  <td class="py-2.5 px-2.5 text-emerald-400 font-bold">$\${lc.tp1.toFixed(2)} <span class="text-[10px] text-emerald-300/70">(+\${et.rewardTp1Pips.toFixed(0)}p)</span></td>
-                  <td class="py-2.5 px-2.5 text-emerald-300 font-extrabold">$\${lc.tp2.toFixed(2)} <span class="text-[10px] text-emerald-200/80">(+\${et.rewardTp2Pips.toFixed(0)}p)</span></td>
+                  <td class="py-2.5 px-2.5 font-black \${isFlat ? 'text-slate-500' : 'text-amber-300'} bg-amber-400/10 border-x border-amber-400/20">\${isFlat ? '--' : '$' + lc.entryPrice.toFixed(2)}</td>
+                  <td class="py-2.5 px-2.5 \${isFlat ? 'text-slate-500' : 'text-rose-400'} font-bold">\${isFlat ? '--' : '$' + lc.stopLoss.toFixed(2) + ' <span class="text-[10px] text-rose-300/70">($' + et.riskDollars.toFixed(1) + ')</span>'}</td>
+                  <td class="py-2.5 px-2.5 \${isFlat ? 'text-slate-500' : 'text-emerald-400'} font-bold">\${isFlat ? '--' : '$' + lc.tp1.toFixed(2) + ' <span class="text-[10px] text-emerald-300/70">(+' + et.rewardTp1Pips.toFixed(0) + 'p)</span>'}</td>
+                  <td class="py-2.5 px-2.5 \${isFlat ? 'text-slate-500' : 'text-emerald-300'} font-extrabold">\${isFlat ? '--' : '$' + lc.tp2.toFixed(2) + ' <span class="text-[10px] text-emerald-200/80">(+' + et.rewardTp2Pips.toFixed(0) + 'p)</span>'}</td>
                   <td class="py-2.5 px-2.5"><span class="text-emerald-400 font-bold">\${r.winRate.toFixed(0)}%</span></td>
                   <td class="py-2.5 px-2.5 text-right">
-                    <button onclick="event.stopPropagation(); copyTfOrder('\${tf}')" class="px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[11px]">Copy</button>
+                    <button onclick="event.stopPropagation(); copyTfOrder('\${tf}')" class="px-2.5 py-1 rounded \${isFlat ? 'bg-slate-800 text-slate-400' : 'bg-amber-400 hover:bg-amber-300 text-slate-950'} font-extrabold text-[11px]">\${isFlat ? 'Wait' : 'Copy'}</button>
                   </td>
                 </tr>
               \`;
@@ -4776,9 +4821,12 @@ TELEGRAM_MIN_SCORE=90</pre>
               const r = mtf.timeframes[tf];
               if (!r || !r.entryTiming?.lifecycle) return;
               const lc = r.entryTiming.lifecycle;
+              const isFlat = r.direction === 'NONE' || !lc.entryPrice || (r.standAside && !r.standAside.canTrade);
               const pnlCell = document.getElementById('mtf-table-pnl-' + tf);
               if (pnlCell) {
-                pnlCell.innerHTML = lc.isActivated
+                pnlCell.innerHTML = isFlat
+                  ? \`<span class="text-slate-300 font-bold leading-relaxed break-words">⏳ \${r.standAside?.label || 'NO TRADE'}</span>\`
+                  : lc.isActivated
                   ? \`<span class="font-black \${lc.floatingPips >= 0 ? 'text-emerald-400' : 'text-rose-400'}">\${lc.pnlStatusText}</span>\`
                   : \`<span class="text-amber-300 font-bold leading-relaxed break-words">⏳ \${lc.pnlStatusText}</span>\`;
               }
@@ -4794,14 +4842,22 @@ TELEGRAM_MIN_SCORE=90</pre>
       const ts = data.tradeSetup;
       const et = ts.entryTiming;
       const lc = et.lifecycle;
+      const sa = data.standAside;
+      const isStandAside = !ts || ts.direction === 'NONE' || !ts.lockedZone || (sa && !sa.canTrade);
 
       document.getElementById('gradeBadge').textContent = \`\${data.timeframe.toUpperCase()} • GRADE \${data.setupGrade} (\${data.probability}%)\`;
-      document.getElementById('activationBadge').textContent = lc.statusBadge;
+      document.getElementById('activationBadge').textContent = isStandAside ? ('⏳ ' + (sa?.label || 'WAIT / NO TRADE')) : lc.statusBadge;
       document.getElementById('structureTag').textContent = data.ictStructure?.marketStructure || '';
 
-      document.getElementById('lifecycleEntryTag').textContent = \`\${lc.direction} Entry: $\${lc.entryPrice.toFixed(2)}\`;
-      document.getElementById('lifecyclePnlBig').textContent = lc.pnlStatusText;
-      document.getElementById('lifecycleSubText').textContent = lc.summaryText;
+      document.getElementById('lifecycleEntryTag').textContent = isStandAside
+        ? '⏳ WAIT / NO TRADE (STRICT STAND-ASIDE)'
+        : \`\${lc.direction} Entry: $\${lc.entryPrice.toFixed(2)}\`;
+      document.getElementById('lifecyclePnlBig').textContent = isStandAside
+        ? ('⏳ ' + (sa?.label || 'NO TRADE'))
+        : lc.pnlStatusText;
+      document.getElementById('lifecycleSubText').textContent = isStandAside
+        ? (sa?.reason || lc.summaryText)
+        : lc.summaryText;
 
       try { updateMobileBottomBar(data, lc); } catch {}
 
@@ -4819,9 +4875,27 @@ TELEGRAM_MIN_SCORE=90</pre>
         \`;
       }).join('');
 
-      // Entry Cards & Hard SL (1.5x ATR dynamic rule) + 1:2 TP1 + 1:3 TP2
+      // Entry Cards & Hard SL (5-10 pts Gold) + 1:2 TP1 + 1:2..1:10 Full TP2 (or WAIT / NO TRADE in Strict Stand-Aside)
       const mktTitle = document.getElementById('marketCardTitle');
-      if (lc.isActivated) {
+      if (isStandAside) {
+        if (mktTitle) mktTitle.textContent = 'Live Spot Price (Standing Aside)';
+        document.getElementById('marketEntryVal').textContent = '$' + et.marketEntry.toFixed(2);
+        document.getElementById('marketEntryStatusTag').textContent = '⏳ STAY FLAT';
+        document.getElementById('marketEntryStatusTag').className = 'px-2 py-0.5 rounded text-[10px] font-black mono bg-amber-500/20 text-amber-300 border border-amber-500/40';
+        document.getElementById('marketEntryNote').textContent = 'Strict Stand-Aside Mode ON — No Market Entry';
+
+        document.getElementById('waitEntryVal').textContent = '--';
+        document.getElementById('waitCardTitle').textContent = 'WAIT / NO TRADE (STRICT FILTER)';
+        document.getElementById('waitOrderTypeTag').textContent = sa?.label || 'NO TRADE';
+        document.getElementById('waitEntryNote').textContent = sa?.reason || 'Requires >=4/5 confirmations + Grade A/A+ + valid FVG/iFVG/OB POI + >=1:2 R:R';
+
+        document.getElementById('setupSl').textContent = '--';
+        document.getElementById('setupSlPips').textContent = 'Stand Aside (Flat)';
+        document.getElementById('setupTp1').textContent = '--';
+        document.getElementById('setupTp1Pips').textContent = 'Min 1:2 R:R Required';
+        document.getElementById('setupTp2').textContent = '--';
+        document.getElementById('setupTp2Pips').textContent = 'Waiting 4/5 + Grade A/A+';
+      } else if (lc.isActivated) {
         if (mktTitle) mktTitle.textContent = 'Active Position (Locked Entry)';
         document.getElementById('marketEntryVal').textContent = '$' + lc.entryPrice.toFixed(2);
         document.getElementById('marketEntryStatusTag').textContent = '🔒 ENTRY LOCKED';
@@ -4832,6 +4906,17 @@ TELEGRAM_MIN_SCORE=90</pre>
         document.getElementById('waitCardTitle').textContent = 'TARGET 1: 1:2 R:R (50% PARTIAL + BE)';
         document.getElementById('waitOrderTypeTag').textContent = '1:2 TP1';
         document.getElementById('waitEntryNote').textContent = 'Move SL to Breakeven @ $' + lc.entryPrice.toFixed(2) + ' when hit';
+
+        const slMove = Math.abs(lc.entryPrice - lc.stopLoss);
+        const tp1Move = Math.abs(lc.tp1 - lc.entryPrice);
+        const tp2Move = Math.abs(lc.tp2 - lc.entryPrice);
+        const tp2Rr = (tp2Move / Math.max(0.01, slMove)).toFixed(1);
+        document.getElementById('setupSl').textContent = '$' + lc.stopLoss.toFixed(2);
+        document.getElementById('setupSlPips').textContent = '-$' + slMove.toFixed(2) + ' (-' + et.riskPips.toFixed(0) + ' ' + uInfo.unit + ')';
+        document.getElementById('setupTp1').textContent = '$' + lc.tp1.toFixed(2);
+        document.getElementById('setupTp1Pips').textContent = '+$' + tp1Move.toFixed(2) + ' (1:2 • 50% + BE)';
+        document.getElementById('setupTp2').textContent = '$' + lc.tp2.toFixed(2);
+        document.getElementById('setupTp2Pips').textContent = '+$' + tp2Move.toFixed(2) + ' (1:' + tp2Rr + ' Runner)';
       } else {
         if (mktTitle) mktTitle.textContent = 'Option A: Market Price (Now)';
         document.getElementById('marketEntryVal').textContent = '$' + et.marketEntry.toFixed(2);
@@ -4840,21 +4925,21 @@ TELEGRAM_MIN_SCORE=90</pre>
         document.getElementById('marketEntryNote').textContent = 'Live MT5 Spot Price';
 
         document.getElementById('waitEntryVal').textContent = '$' + lc.entryPrice.toFixed(2);
-        document.getElementById('waitCardTitle').textContent = 'Option B: FVG PRO Retest (CE 50%)';
+        document.getElementById('waitCardTitle').textContent = 'Option B: Locked POI (' + (ts.lockedZone?.zoneType || 'FVG/OB') + ')';
         document.getElementById('waitOrderTypeTag').textContent = et.recommendedOrderType;
-        document.getElementById('waitEntryNote').textContent = 'Retest to Consequent Encroachment (CE 50%)';
-      }
+        document.getElementById('waitEntryNote').textContent = 'Qualified Setup (' + (sa?.label || 'VALID SETUP') + ')';
 
-      const slMove = Math.abs(lc.entryPrice - lc.stopLoss);
-      const tp1Move = Math.abs(lc.tp1 - lc.entryPrice);
-      const tp2Move = Math.abs(lc.tp2 - lc.entryPrice);
-      const tp2Rr = (tp2Move / Math.max(0.01, slMove)).toFixed(1);
-      document.getElementById('setupSl').textContent = '$' + lc.stopLoss.toFixed(2);
-      document.getElementById('setupSlPips').textContent = '-$' + slMove.toFixed(2) + ' (-' + et.riskPips.toFixed(0) + ' ' + uInfo.unit + ')';
-      document.getElementById('setupTp1').textContent = '$' + lc.tp1.toFixed(2);
-      document.getElementById('setupTp1Pips').textContent = '+$' + tp1Move.toFixed(2) + ' (1:2 • 50% + BE)';
-      document.getElementById('setupTp2').textContent = '$' + lc.tp2.toFixed(2);
-      document.getElementById('setupTp2Pips').textContent = '+$' + tp2Move.toFixed(2) + ' (1:' + tp2Rr + ' Runner)';
+        const slMove = Math.abs(lc.entryPrice - lc.stopLoss);
+        const tp1Move = Math.abs(lc.tp1 - lc.entryPrice);
+        const tp2Move = Math.abs(lc.tp2 - lc.entryPrice);
+        const tp2Rr = (tp2Move / Math.max(0.01, slMove)).toFixed(1);
+        document.getElementById('setupSl').textContent = '$' + lc.stopLoss.toFixed(2);
+        document.getElementById('setupSlPips').textContent = '-$' + slMove.toFixed(2) + ' (-' + et.riskPips.toFixed(0) + ' ' + uInfo.unit + ')';
+        document.getElementById('setupTp1').textContent = '$' + lc.tp1.toFixed(2);
+        document.getElementById('setupTp1Pips').textContent = '+$' + tp1Move.toFixed(2) + ' (1:2 • 50% + BE)';
+        document.getElementById('setupTp2').textContent = '$' + lc.tp2.toFixed(2);
+        document.getElementById('setupTp2Pips').textContent = '+$' + tp2Move.toFixed(2) + ' (1:' + tp2Rr + ' Runner)';
+      }
 
       updateRiskCalc();
       updateTradeProgressBar(lc, et, data.currentPrice);
@@ -4997,12 +5082,18 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (!c5 || !pillsEl) return;
 
       if (gradeEl) {
-        gradeEl.textContent = c5.gradeLabel || (c5.passedCount + '/5');
-        gradeEl.className = c5.passedCount >= 5
-          ? 'px-2 py-0.5 rounded bg-emerald-400 text-slate-950 font-black shrink-0 whitespace-nowrap'
-          : c5.passedCount >= 4
-          ? 'px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black shrink-0 whitespace-nowrap'
-          : 'px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0 whitespace-nowrap';
+        const sa = data && data.standAside;
+        if (sa && !sa.canTrade) {
+          gradeEl.textContent = '⏳ ' + sa.label;
+          gradeEl.className = 'px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-black shrink-0 whitespace-nowrap';
+        } else {
+          gradeEl.textContent = (sa && sa.label) ? ('🔒 ' + sa.label + ' (' + c5.passedCount + '/5)') : (c5.gradeLabel || (c5.passedCount + '/5'));
+          gradeEl.className = c5.passedCount >= 5
+            ? 'px-2 py-0.5 rounded bg-emerald-400 text-slate-950 font-black shrink-0 whitespace-nowrap'
+            : c5.passedCount >= 4
+            ? 'px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black shrink-0 whitespace-nowrap'
+            : 'px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0 whitespace-nowrap';
+        }
       }
 
       pillsEl.innerHTML = (c5.items || []).map((item, idx) => {
@@ -5029,12 +5120,22 @@ TELEGRAM_MIN_SCORE=90</pre>
         document.getElementById('calcRiskPct').value = '2.0';
       }
       const riskUsd = balance * (riskPct / 100);
-      const et = currentAnalysis.tradeSetup.entryTiming;
-      const slDollars = Math.max(1.0, et.riskDollars || 4.0);
+      const ts = currentAnalysis.tradeSetup;
+      const sa = currentAnalysis.standAside;
+      const isStandAside = !ts || ts.direction === 'NONE' || !ts.lockedZone || (sa && !sa.canTrade);
+      if (isStandAside) {
+        document.getElementById('calcRiskUsd').textContent = '$0.00 (Flat)';
+        document.getElementById('calcLots').textContent = '-- (NO TRADE)';
+        document.getElementById('calcRewardUsd').textContent = 'WAIT / STAND ASIDE';
+        updatePresetActiveStyles();
+        return;
+      }
+
+      const et = ts.entryTiming;
+      const slDollars = Math.max(1.0, et.riskDollars || 5.0);
 
       // 1 Standard Lot = 100 oz ($1 move = $100)
       const lots = Math.max(0.01, Math.round((riskUsd / (slDollars * 100)) * 100) / 100);
-      const ts = currentAnalysis.tradeSetup;
       const liveRr = (ts && ts.lockedZone && ts.lockedZone.rrRatio)
         ? Math.max(2.0, Math.min(10.0, Number(ts.lockedZone.rrRatio)))
         : 3.0;
@@ -5146,6 +5247,22 @@ TELEGRAM_MIN_SCORE=90</pre>
       const diffEl = document.getElementById('entryProximityDiff');
       const pctEl = document.getElementById('entryProximityPct');
       if (!box || !badge || !dot || !title || !diffEl) return;
+
+      const sa = data && data.standAside;
+      const isStandAside = !data?.tradeSetup || data.tradeSetup.direction === 'NONE' || !data.tradeSetup.lockedZone || (sa && !sa.canTrade);
+      if (isStandAside) {
+        box.className = 'p-3 rounded-xl bg-slate-900/90 border border-amber-500/40 space-y-2 transition-all';
+        badge.className = 'mono text-[10px] font-black px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40';
+        badge.textContent = '⏳ STRICT STAND-ASIDE';
+        dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+        title.textContent = 'WAIT / NO TRADE — ' + (sa?.label || 'NO SETUP');
+        title.className = 'text-xs sm:text-sm font-black text-amber-300';
+        sub.textContent = sa?.reason || 'Requires >=4/5 confirmations + Grade A/A+ + valid FVG/iFVG/OB POI + >=1:2 R:R.';
+        diffEl.textContent = 'FLAT (0)';
+        diffEl.className = 'mono text-xs sm:text-sm font-extrabold text-slate-400';
+        pctEl.textContent = (sa?.confirmationsPassed ?? 0) + '/5 conf · Grade ' + (sa?.setupGrade || data?.setupGrade || '-');
+        return;
+      }
 
       const currentPrice = data.currentPrice;
       const pullbackEntry = (data.tradeSetup && data.tradeSetup.optimalPullbackEntry) || (lc && lc.entryPrice) || (et && et.recommendedEntry) || currentPrice;
@@ -5360,23 +5477,33 @@ TELEGRAM_MIN_SCORE=90</pre>
       const liveVal = Number(lastKnownBid || data?.currentPrice || data?.price || 0);
       const liveDec = (currentSymbol === 'XAUUSD' && window._isMt5LiveFeed) ? 3 : 2;
       if (priceEl && liveVal > 0) priceEl.textContent = '$' + liveVal.toFixed(liveDec);
+      const sa = data && data.standAside;
+      const isStandAside = !data?.tradeSetup || data.tradeSetup.direction === 'NONE' || !data.tradeSetup.lockedZone || (sa && !sa.canTrade);
       if (typeEl && data) {
-        const isB = (data.tradeSetup?.direction || 'BUY') === 'LONG' || data.signal === 'BUY';
-        typeEl.textContent = isB ? 'BUY' : 'SELL';
-        typeEl.className = isB
-          ? 'px-1.5 py-0.2 rounded text-[10px] font-black mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-          : 'px-1.5 py-0.2 rounded text-[10px] font-black mono bg-rose-500/20 text-rose-300 border border-rose-500/30';
+        if (isStandAside) {
+          typeEl.textContent = 'WAIT';
+          typeEl.className = 'px-1.5 py-0.2 rounded text-[10px] font-black mono bg-amber-500/20 text-amber-300 border border-amber-500/30';
+        } else {
+          const isB = (data.tradeSetup?.direction || 'BUY') === 'LONG' || data.signal === 'BUY';
+          typeEl.textContent = isB ? 'BUY' : 'SELL';
+          typeEl.className = isB
+            ? 'px-1.5 py-0.2 rounded text-[10px] font-black mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+            : 'px-1.5 py-0.2 rounded text-[10px] font-black mono bg-rose-500/20 text-rose-300 border border-rose-500/30';
+        }
       }
       if (gradeEl && data) {
         gradeEl.textContent = (data.setupGrade || 'A+') + ' ' + (data.probability || 95) + '%';
       }
       if (pnlEl && lc) {
-        if (lc.isActivated) {
+        if (isStandAside) {
+          pnlEl.textContent = sa?.label || 'NO TRADE';
+          pnlEl.className = 'font-bold text-amber-300';
+        } else if (lc.isActivated) {
           const isProf = lc.floatingDollarsPerOz >= 0;
           pnlEl.textContent = (isProf ? '+' : '') + '$' + lc.floatingDollarsPerOz.toFixed(2);
           pnlEl.className = 'font-bold ' + (isProf ? 'text-emerald-400' : 'text-rose-400');
         } else {
-          pnlEl.textContent = 'Wait FVG';
+          pnlEl.textContent = 'Locked';
           pnlEl.className = 'font-bold text-amber-300';
         }
       }
@@ -6418,6 +6545,10 @@ TELEGRAM_MIN_SCORE=90</pre>
       const r = latestMtfData.timeframes[tf];
       const et = r.entryTiming;
       const lc = et.lifecycle;
+      if (r.direction === 'NONE' || !lc.entryPrice || (r.standAside && !r.standAside.canTrade)) {
+        showToast('⏳ Stand Aside (' + (r.standAside?.label || 'NO TRADE') + '): No qualified entry on ' + tf.toUpperCase());
+        return;
+      }
       const text = (currentSymbol === 'XAUUSD' ? '🪙' : '⚡') + ' ' + uInfo.label + ' [' + tf.toUpperCase() + '] — 4-CONFLUENCE V3.0 (Grade ' + r.grade + ' • ' + r.probability + '%)\\n'
         + '📊 Structure: ' + (r.ictStructure ? r.ictStructure.marketStructure : 'N/A') + ' | ' + lc.statusBadge + '\\n'
         + '📍 Entry (CE 50% FVG): $' + lc.entryPrice.toFixed(2) + ' (' + et.recommendedOrderType + ')\\n'
@@ -6625,8 +6756,14 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function copyFastOrder() {
       if (!currentAnalysis || !currentAnalysis.tradeSetup) return;
+      const ts = currentAnalysis.tradeSetup;
+      const sa = currentAnalysis.standAside;
+      if (ts.direction === 'NONE' || !ts.lockedZone || (sa && !sa.canTrade)) {
+        showToast('⏳ Stand Aside (' + (sa?.label || 'NO TRADE') + '): No qualified setup to copy');
+        return;
+      }
       const uInfo = getAssetUnitInfo();
-      const et = currentAnalysis.tradeSetup.entryTiming;
+      const et = ts.entryTiming;
       const lc = et.lifecycle;
       const orderType = lc.direction === 'BUY'
         ? (lc.isActivated ? 'BUY' : 'BUY LIMIT')

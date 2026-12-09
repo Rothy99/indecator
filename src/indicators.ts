@@ -248,7 +248,7 @@ export interface EntryTimingAnalysis {
   marketEntry: number;
   waitPullbackEntry: number;
   recommendedEntry: number;
-  recommendedOrderType: 'BUY MARKET' | 'SELL MARKET' | 'BUY LIMIT (FVG/OB WAIT)' | 'SELL LIMIT (FVG/OB WAIT)';
+  recommendedOrderType: 'BUY MARKET' | 'SELL MARKET' | 'BUY LIMIT (FVG/OB WAIT)' | 'SELL LIMIT (FVG/OB WAIT)' | 'WAIT (NO TRADE)';
   stopLoss: number;
   tp1: number; // 1:2 R:R (50% Partial + SL->BE)
   tp2: number; // 1:3 R:R (H4 Liquidity Runner)
@@ -436,6 +436,27 @@ export interface ConfirmationChecklist5 {
   items: ConfirmationChecklist5Item[];
 }
 
+export type StandAsideDecisionCode =
+  | 'INSUFFICIENT_DATA'
+  | 'NO_SETUP'
+  | 'LOW_CONFIDENCE_WAIT'
+  | 'NO_TRADE'
+  | 'VALID_SETUP'
+  | 'HIGH_CONFIDENCE';
+
+export interface StandAsideDecision {
+  mode: 'STRICT_STAND_ASIDE';
+  decision: StandAsideDecisionCode;
+  canTrade: boolean;
+  label: string;
+  reason: string;
+  minConfirmations: number;
+  minGrade: 'A';
+  minRr: number;
+  confirmationsPassed: number;
+  setupGrade: SetupGrade;
+}
+
 export interface GoldSignalAnalysis {
   symbol: string;
   timeframe: string;
@@ -480,6 +501,7 @@ export interface GoldSignalAnalysis {
   smartMoney?: SmartMoneyStructure;
   volumeHeatmap?: VolumeHeatmapSummary;
   confirmation5?: ConfirmationChecklist5;
+  standAside?: StandAsideDecision;
 }
 
 export interface SmtDivergenceDetails {
@@ -2428,7 +2450,7 @@ export function clearLockedChartSetup(cleanSymbol: string, timeframe?: string): 
   persistLockedSetups();
 }
 
-function resolveLockedChartSetup(params: {
+export function resolveLockedChartSetup(params: {
   cleanSymbol: string;
   timeframe: string;
   series: Candle[];
@@ -2439,12 +2461,53 @@ function resolveLockedChartSetup(params: {
   minSlDollars: number;
   maxSlDollars: number;
   liquidityLevels?: KeyLiquidityLevels;
-  setupGrade?: SetupGrade;
-  probability?: number;
-}): LockedChartSetup {
-  const { cleanSymbol, timeframe, series, smartMoney, isLongBias, atr, currentPrice, minSlDollars, maxSlDollars, liquidityLevels } = params;
+  setupGrade: SetupGrade;
+  probability: number;
+  confirmation5Count: number;
+}): { setup: LockedChartSetup | null; standAside: StandAsideDecision } {
+  const {
+    cleanSymbol,
+    timeframe,
+    series,
+    smartMoney,
+    isLongBias,
+    atr,
+    currentPrice,
+    minSlDollars,
+    maxSlDollars,
+    liquidityLevels,
+    setupGrade,
+    probability,
+    confirmation5Count,
+  } = params;
   const tfKey = getCanonicalTfKey(cleanSymbol, timeframe);
   const roundSym = (n: number) => (cleanSymbol === 'XAUUSD' ? Math.round(n * 1000) / 1000 : roundPrice(n));
+
+  const makeDecision = (
+    decision: StandAsideDecisionCode,
+    canTrade: boolean,
+    label: string,
+    reason: string
+  ): StandAsideDecision => ({
+    mode: 'STRICT_STAND_ASIDE',
+    decision,
+    canTrade,
+    label,
+    reason,
+    minConfirmations: 4,
+    minGrade: 'A',
+    minRr: 2.0,
+    confirmationsPassed: confirmation5Count,
+    setupGrade,
+  });
+
+  if (!Array.isArray(series) || series.length < 30 || !Number.isFinite(currentPrice) || currentPrice <= 0) {
+    return {
+      setup: null,
+      standAside: makeDecision('INSUFFICIENT_DATA', false, 'INSUFFICIENT DATA', 'Insufficient market candles (<30 bars) to evaluate structural setup.'),
+    };
+  }
+
   const cur = series[series.length - 1];
   const closed = series.length > 2 ? series.slice(0, -1) : series;
   const lastClosed = closed[closed.length - 1];
@@ -2459,9 +2522,9 @@ function resolveLockedChartSetup(params: {
       timeframe: tfKey,
       time: setup.activatedTime || setup.anchorTime || cur.time,
       type: setup.direction === 'LONG' ? 'BUY' : 'SELL',
-      grade: params.setupGrade || 'A+',
-      probability: params.probability || 92,
-      confidence: params.probability || 92,
+      grade: setupGrade || 'A+',
+      probability: probability || 92,
+      confidence: probability || 92,
       entry: setup.entry,
       stopLoss: setup.stopLoss,
       tp1: setup.tp1,
@@ -2480,8 +2543,11 @@ function resolveLockedChartSetup(params: {
 
   const existing = lockedChartSetupsByTf.get(tfKey);
   if (existing) {
-    // Sanity guard: if persisted setup is way off current symbol price (>10% drift), reset cleanly
-    if (currentPrice > 0 && Math.abs(existing.entry - currentPrice) / currentPrice > 0.10) {
+    // Drop legacy OTE 61.8% locks or stale >10% price-drift locks immediately under Strict Stand-Aside Mode
+    if (
+      existing.zoneType === 'OTE 61.8%' ||
+      (currentPrice > 0 && Math.abs(existing.entry - currentPrice) / currentPrice > 0.10)
+    ) {
       lockedChartSetupsByTf.delete(tfKey);
       persistLockedSetups();
     } else {
@@ -2491,7 +2557,7 @@ function resolveLockedChartSetup(params: {
         existing.beTrigger = roundSym(isLong ? existing.entry + riskDist : existing.entry - riskDist);
       }
 
-      // 1. PENDING: Wait strictly for price to tap our ONE locked entry (only invalidate if closed beyond SL before fill)
+      // 1. PENDING: Hold strictly until price taps our 1 locked entry (invalidate only if closed beyond SL before fill)
       if (existing.status === 'PENDING') {
         const tapped = isLong
           ? (cur.low <= existing.entry || currentPrice <= existing.entry)
@@ -2505,17 +2571,32 @@ function resolveLockedChartSetup(params: {
           existing.activatedTime = cur.time;
           existing.beLocked = false;
           persistLockedSetups();
-          return existing;
+          return {
+            setup: existing,
+            standAside: makeDecision(
+              confirmation5Count >= 5 ? 'HIGH_CONFIDENCE' : 'VALID_SETUP',
+              true,
+              'ACTIVATED • 1 LOCKED ENTRY',
+              `Entry tapped @ $${existing.entry.toFixed(2)} — managing active position until BE, SL, or Full TP.`
+            ),
+          };
         } else if (invalidatedBeforeFill) {
-          // Invalidated before fill — release lock and find a new single entry
           lockedChartSetupsByTf.delete(tfKey);
           persistLockedSetups();
         } else {
-          return existing;
+          return {
+            setup: existing,
+            standAside: makeDecision(
+              confirmation5Count >= 5 ? 'HIGH_CONFIDENCE' : 'VALID_SETUP',
+              true,
+              confirmation5Count >= 5 ? 'HIGH CONFIDENCE' : 'VALID SETUP',
+              existing.reason
+            ),
+          };
         }
       }
 
-      // 2. ACTIVE / TP1_HIT: Strictly hold this ONE entry until it hits BE, SL, or FULL TP (TP2)
+      // 2. ACTIVE / TP1_HIT: Strictly manage this ONE entry until BE, SL, or FULL TP (TP2)
       if (lockedChartSetupsByTf.has(tfKey) && (existing.status === 'ACTIVE' || existing.status === 'TP1_HIT')) {
         const isLaterBar = existing.activatedTime ? cur.time > existing.activatedTime : false;
         const hiCheck = isLaterBar ? Math.max(cur.high, currentPrice) : currentPrice;
@@ -2527,7 +2608,6 @@ function resolveLockedChartSetup(params: {
         const hitSl = isLong ? loCheck <= existing.stopLoss : hiCheck >= existing.stopLoss;
         const hitBeRetrace = isLong ? currentPrice <= existing.entry : currentPrice >= existing.entry;
 
-        // Protect SL at Breakeven once price reaches +1R or TP1 (1:2)
         let changed = false;
         if ((hitBeTrigger || hitTp1) && !existing.beLocked) {
           existing.beLocked = true;
@@ -2538,34 +2618,47 @@ function resolveLockedChartSetup(params: {
           changed = true;
         }
 
-        // Terminal Exit 1: FULL TP (TP2) HIT -> archive & immediately find a new entry!
+        // Terminal Exit 1: FULL TP (TP2) HIT -> archive & return to WAITING / evaluate next setup
         if (hitTp2) {
           const fullProfit = Math.abs(existing.tp2 - existing.entry);
           archiveResolvedSetup(existing, 'TP2_HIT', fullProfit);
           lockedChartSetupsByTf.delete(tfKey);
           persistLockedSetups();
         }
-        // Terminal Exit 2: BE HIT (after BE protection was locked) -> archive & immediately find a new entry!
+        // Terminal Exit 2: BE HIT -> archive & return to WAITING / evaluate next setup
         else if (existing.beLocked && hitBeRetrace) {
           const partialPnl = existing.status === 'TP1_HIT' ? Math.abs(existing.tp1 - existing.entry) * 0.5 : 0;
           archiveResolvedSetup(existing, 'BE_EXIT', partialPnl);
           lockedChartSetupsByTf.delete(tfKey);
           persistLockedSetups();
         }
-        // Terminal Exit 3: HARD SL HIT (before BE protection) -> archive & immediately find a new entry!
+        // Terminal Exit 3: HARD SL HIT -> archive & return to WAITING / evaluate next setup
         else if (!existing.beLocked && hitSl) {
           archiveResolvedSetup(existing, 'SL_HIT', -riskDist);
           lockedChartSetupsByTf.delete(tfKey);
           persistLockedSetups();
         } else {
           if (changed) persistLockedSetups();
-          return existing;
+          return {
+            setup: existing,
+            standAside: makeDecision(
+              confirmation5Count >= 5 ? 'HIGH_CONFIDENCE' : 'VALID_SETUP',
+              true,
+              existing.status === 'TP1_HIT'
+                ? 'TP1 HIT • BE PROTECTED'
+                : existing.beLocked
+                ? 'BE PROTECTED • ACTIVE'
+                : 'ACTIVE • 1 LOCKED ENTRY',
+              existing.reason
+            ),
+          };
         }
       }
     }
   }
 
-  // --- Analyze a NEW Locked Structural Entry from CLOSED Candles Only ---
+  // --- STRICT STAND-ASIDE GATE FOR NEW ENTRIES (WAITING STATE) ---
+  // Rule 1: Must have a valid institutional POI (FVG / iFVG / OB). OTE 61.8% must NOT independently generate an entry.
   const dir: 'LONG' | 'SHORT' = isLongBias ? 'LONG' : 'SHORT';
   const refPrice = lastClosed.close;
   const recentClosed = closed.slice(-50);
@@ -2576,14 +2669,6 @@ function resolveLockedChartSetup(params: {
     if (recentClosed[i].high > swingHighBar.high) swingHighBar = recentClosed[i];
     if (recentClosed[i].low < swingLowBar.low) swingLowBar = recentClosed[i];
   }
-  const swingRange = Math.max(atr * 1.5, swingHighBar.high - swingLowBar.low);
-
-  let entry = 0;
-  let zoneTop = 0;
-  let zoneBottom = 0;
-  let zoneType = 'OTE 61.8%';
-  let anchorTime = isLongBias ? swingLowBar.time : swingHighBar.time;
-  let reason = '';
 
   const pickBestZone = (list: SmartMoneyMarker[], maxAtrDist: number) => {
     const dirKey = isLongBias ? 'BULL' : 'BEAR';
@@ -2606,46 +2691,76 @@ function resolveLockedChartSetup(params: {
   const bestIfvg = pickBestZone(smartMoney.ifvgs || [], 5.5);
   const bestOb = pickBestZone(smartMoney.orderBlocks || [], 6.5);
 
+  if (!bestFvg && !bestIfvg && !bestOb) {
+    return {
+      setup: null,
+      standAside: makeDecision(
+        'NO_SETUP',
+        false,
+        'NO SETUP',
+        'No valid unmitigated FVG / iFVG / Order Block POI — staying flat (OTE 61.8% standalone disabled).'
+      ),
+    };
+  }
+
+  // Rule 2: Minimum 4/5 confirmations required (1-3 confirmations -> LOW CONFIDENCE — WAIT)
+  if (confirmation5Count < 4) {
+    return {
+      setup: null,
+      standAside: makeDecision(
+        'LOW_CONFIDENCE_WAIT',
+        false,
+        `LOW CONFIDENCE — WAIT (${confirmation5Count}/5)`,
+        `Only ${confirmation5Count}/5 confirmations passed (minimum 4/5 required) — standing aside.`
+      ),
+    };
+  }
+
+  // Rule 3: Minimum Grade A or A+ required (4/5+ with Grade B/C -> NO TRADE)
+  if (setupGrade !== 'A+' && setupGrade !== 'A') {
+    return {
+      setup: null,
+      standAside: makeDecision(
+        'NO_TRADE',
+        false,
+        `NO TRADE (GRADE ${setupGrade})`,
+        `${confirmation5Count}/5 confirmations met, but Setup Grade is ${setupGrade} (minimum Grade A/A+ required) — no trade.`
+      ),
+    };
+  }
+
+  // Valid POI confirmed — derive exact Entry / Zone boundaries
+  let entry = 0;
+  let zoneTop = 0;
+  let zoneBottom = 0;
+  let zoneType = '';
+  let anchorTime = cur.time;
+  let reason = '';
+
   if (bestFvg) {
     zoneTop = roundSym(Math.max(bestFvg.high, bestFvg.low));
     zoneBottom = roundSym(Math.min(bestFvg.high, bestFvg.low));
     entry = roundSym(bestFvg.cePrice || (zoneTop + zoneBottom) / 2);
     zoneType = isLongBias ? '+FVG CE 50%' : '-FVG CE 50%';
     anchorTime = bestFvg.time;
-    reason = `Locked ${dir} at unmitigated ${zoneType} (${zoneBottom.toFixed(2)} - ${zoneTop.toFixed(2)})`;
+    reason = `Locked ${dir} at ${zoneType} (${zoneBottom.toFixed(2)} – ${zoneTop.toFixed(2)})`;
   } else if (bestIfvg) {
     zoneTop = roundSym(Math.max(bestIfvg.high, bestIfvg.low));
     zoneBottom = roundSym(Math.min(bestIfvg.high, bestIfvg.low));
     entry = roundSym(bestIfvg.cePrice || (zoneTop + zoneBottom) / 2);
     zoneType = isLongBias ? '+iFVG' : '-iFVG';
     anchorTime = bestIfvg.time;
-    reason = `Locked ${dir} at Inversion ${zoneType} (${zoneBottom.toFixed(2)} - ${zoneTop.toFixed(2)})`;
+    reason = `Locked ${dir} at Inversion ${zoneType} (${zoneBottom.toFixed(2)} – ${zoneTop.toFixed(2)})`;
   } else if (bestOb) {
     zoneTop = roundSym(Math.max(bestOb.high, bestOb.low));
     zoneBottom = roundSym(Math.min(bestOb.high, bestOb.low));
     entry = roundSym(isLongBias ? (zoneBottom + (zoneTop - zoneBottom) * 0.65) : (zoneTop - (zoneTop - zoneBottom) * 0.65));
     zoneType = isLongBias ? 'Bull OB' : 'Bear OB';
     anchorTime = bestOb.time;
-    reason = `Locked ${dir} at institutional ${zoneType} (${zoneBottom.toFixed(2)} - ${zoneTop.toFixed(2)})`;
-  } else {
-    // Structural Fibonacci OTE 61.8% anchored strictly to closed Swing High & Swing Low
-    if (isLongBias) {
-      entry = roundSym(swingHighBar.high - swingRange * 0.618);
-      zoneTop = roundSym(swingHighBar.high - swingRange * 0.50);
-      zoneBottom = roundSym(swingHighBar.high - swingRange * 0.705);
-      anchorTime = swingLowBar.time;
-    } else {
-      entry = roundSym(swingLowBar.low + swingRange * 0.618);
-      zoneTop = roundSym(swingLowBar.low + swingRange * 0.705);
-      zoneBottom = roundSym(swingLowBar.low + swingRange * 0.50);
-      anchorTime = swingHighBar.time;
-    }
-    zoneType = 'OTE 61.8%';
-    reason = `Locked ${dir} at Structural OTE 61.8% (${zoneBottom.toFixed(2)} - ${zoneTop.toFixed(2)})`;
+    reason = `Locked ${dir} at institutional ${zoneType} (${zoneBottom.toFixed(2)} – ${zoneTop.toFixed(2)})`;
   }
 
-  // Exact structural invalidation SL beyond zone extreme + 0.25x ATR buffer
-  // For Gold (XAUUSD), strictly enforce SL within 5-10 points ($5-$10) so 1:2 TP1 = +10..+20 and TP2 = +15..+30+
+  // Exact structural invalidation SL beyond zone extreme + 0.25x ATR buffer (Gold clamped strictly 5–10 pts)
   const slBuf = Math.max(minSlDollars * 0.2, atr * 0.25);
   const rawStructuralSl = isLongBias ? (zoneBottom - slBuf) : (zoneTop + slBuf);
   const rawRisk = Math.abs(entry - rawStructuralSl);
@@ -2660,17 +2775,16 @@ function resolveLockedChartSetup(params: {
     : timeframe === '15m' ? 4.0
     : timeframe === '1h' ? 5.0
     : timeframe === '4h' ? 7.0
-    : 10.0; // 1d targets full 1:10 institutional expansion
+    : 10.0;
   const tfMaxMult =
     timeframe === '5m' ? 5.0
     : timeframe === '15m' ? 6.5
     : timeframe === '1h' ? 8.5
-    : 10.0; // 4h & 1d up to 1:10
+    : 10.0;
 
   const tp1 = roundSym(isLongBias ? entry + clampedRisk * tp1Mult : entry - clampedRisk * tp1Mult);
   let tp2 = roundSym(isLongBias ? entry + clampedRisk * tfDefaultMult : entry - clampedRisk * tfDefaultMult);
 
-  // Target real opposing structural liquidity pools within strict [1:2.0, 1:10.0] P&L window
   const extHigh = Math.max(swingHighBar.high, cur.high);
   const extLow = Math.min(swingLowBar.low, cur.low);
   const candidateTargets: number[] = [];
@@ -2696,7 +2810,6 @@ function resolveLockedChartSetup(params: {
     tp2 = validLiqTargets[0].price;
   }
 
-  // Final hard clamp guaranteeing P&L is strictly within 1:2.0 to 1:10.0
   const rawTp2Rr = Math.abs(tp2 - entry) / Math.max(0.01, clampedRisk);
   if (rawTp2Rr < 2.0) {
     tp2 = roundSym(isLongBias ? entry + clampedRisk * 2.0 : entry - clampedRisk * 2.0);
@@ -2705,6 +2818,16 @@ function resolveLockedChartSetup(params: {
   }
 
   const rrRatio = Math.max(2.0, Math.min(10.0, Math.round((Math.abs(tp2 - entry) / Math.max(0.01, Math.abs(entry - stopLoss))) * 10) / 10));
+
+  // Rule 4: Validate SL / TP geometry and minimum 1:2 R:R
+  const slValid = isLongBias ? stopLoss < entry : stopLoss > entry;
+  const tpValid = isLongBias ? (tp1 > entry && tp2 >= tp1) : (tp1 < entry && tp2 <= tp1);
+  if (!Number.isFinite(entry) || entry <= 0 || !slValid || !tpValid || rrRatio < 2.0) {
+    return {
+      setup: null,
+      standAside: makeDecision('NO_TRADE', false, 'NO TRADE (INVALID RISK)', 'Invalid SL/TP geometry or R:R below 1:2 — standing aside.'),
+    };
+  }
 
   const beTrigger = roundSym(isLongBias ? entry + clampedRisk : entry - clampedRisk);
   const isAlreadyAtEntry = Math.abs(currentPrice - entry) <= atr * 0.15;
@@ -2729,7 +2852,13 @@ function resolveLockedChartSetup(params: {
 
   lockedChartSetupsByTf.set(tfKey, created);
   persistLockedSetups();
-  return created;
+
+  const decisionCode: StandAsideDecisionCode = confirmation5Count >= 5 ? 'HIGH_CONFIDENCE' : 'VALID_SETUP';
+  const decisionLabel = confirmation5Count >= 5 ? 'HIGH CONFIDENCE (5/5)' : 'VALID SETUP (4/5)';
+  return {
+    setup: created,
+    standAside: makeDecision(decisionCode, true, decisionLabel, reason),
+  };
 }
 
 export function getLockedClosedHistory(cleanSymbol: string, timeframe: string): HistoricalSignal[] {
@@ -3779,9 +3908,234 @@ export function analyzeGoldCandles(
 
   evalRes.quantitativeMatrix.accountRisk = accountRiskProfile;
 
-  // Accurate, Non-Dynamic Single-Entry Structural Lock (1 Entry per TF: 5m, 15m, 1h, 4h, 1d)
-  // Stays strictly locked until it hits BE, SL, or FULL TP (TP2), then finds a fresh new entry.
-  const lockedChartSetup = resolveLockedChartSetup({
+  // --- Candle Patterns + Volume Profile / Liquidity Heatmap + 5-Point Institutional Checklist (Evaluated BEFORE Entry Lock!) ---
+  const currentCandlePattern = identifyCandle(candles[lastIdx], lastIdx > 0 ? candles[lastIdx - 1] : undefined, atr);
+  const recentCandlePatterns: IdentifiedCandle[] = [];
+  const startCandleIdx = Math.max(0, candles.length - 12);
+  for (let i = startCandleIdx; i < candles.length; i++) {
+    const prev = i > 0 ? candles[i - 1] : undefined;
+    const cAtr = atr14Arr[i] ?? atr;
+    recentCandlePatterns.push(identifyCandle(candles[i], prev, cAtr));
+  }
+
+  const hmWindow = candles.slice(-120);
+  let hmMin = Infinity;
+  let hmMax = -Infinity;
+  for (const b of hmWindow) {
+    if (b.low < hmMin) hmMin = b.low;
+    if (b.high > hmMax) hmMax = b.high;
+  }
+  const hmSpan = Math.max(atr * 0.5, hmMax - hmMin);
+  const binCount = 22;
+  const binSize = hmSpan / binCount;
+  const bins = Array.from({ length: binCount }, (_, idx) => {
+    const pLow = roundPrice(hmMin + idx * binSize);
+    const pHigh = roundPrice(hmMin + (idx + 1) * binSize);
+    return {
+      priceLow: pLow,
+      priceHigh: pHigh,
+      midPrice: roundPrice((pLow + pHigh) / 2),
+      totalVolume: 0,
+      buyVolume: 0,
+      sellVolume: 0,
+      delta: 0,
+      heatIntensity: 0,
+      isPoc: false,
+      isHvn: false,
+      tag: undefined as string | undefined,
+    };
+  });
+
+  for (const b of hmWindow) {
+    const vol = Math.max(1, Number(b.volume || 1));
+    const range = Math.max(0.001, b.high - b.low);
+    const buyShare = Math.max(0.1, Math.min(0.9, (b.close - b.low) / range));
+    const lowIdx = Math.max(0, Math.min(binCount - 1, Math.floor((b.low - hmMin) / binSize)));
+    const highIdx = Math.max(0, Math.min(binCount - 1, Math.floor((b.high - hmMin) / binSize)));
+    const spanBins = Math.max(1, highIdx - lowIdx + 1);
+    const perBinVol = vol / spanBins;
+    for (let k = lowIdx; k <= highIdx; k++) {
+      bins[k].totalVolume += perBinVol;
+      bins[k].buyVolume += perBinVol * buyShare;
+      bins[k].sellVolume += perBinVol * (1 - buyShare);
+    }
+  }
+
+  const keyPools: Array<{ price: number; label: string }> = [
+    { price: liquidityLevels.pdh, label: 'PDH LIQ' },
+    { price: liquidityLevels.pdl, label: 'PDL LIQ' },
+    { price: liquidityLevels.asianHigh, label: 'ASIAN H' },
+    { price: liquidityLevels.asianLow, label: 'ASIAN L' },
+    { price: liquidityLevels.majorResistance, label: 'BSL CLUSTER' },
+    { price: liquidityLevels.majorSupport, label: 'SSL CLUSTER' },
+  ];
+  let maxBinVol = 1;
+  for (const bin of bins) {
+    bin.delta = roundPrice(bin.buyVolume - bin.sellVolume);
+    for (const kp of keyPools) {
+      if (kp.price > 0 && kp.price >= bin.priceLow - binSize * 0.35 && kp.price <= bin.priceHigh + binSize * 0.35) {
+        bin.totalVolume *= 1.28;
+        if (!bin.tag) bin.tag = kp.label;
+      }
+    }
+    if (bin.totalVolume > maxBinVol) maxBinVol = bin.totalVolume;
+  }
+
+  let pocIdx = 0;
+  let totalProfileVol = 0;
+  for (let i = 0; i < bins.length; i++) {
+    bins[i].totalVolume = roundPrice(bins[i].totalVolume);
+    bins[i].buyVolume = roundPrice(bins[i].buyVolume);
+    bins[i].sellVolume = roundPrice(bins[i].sellVolume);
+    bins[i].heatIntensity = Math.min(100, Math.round((bins[i].totalVolume / maxBinVol) * 100));
+    totalProfileVol += bins[i].totalVolume;
+    if (bins[i].totalVolume >= bins[pocIdx].totalVolume) pocIdx = i;
+  }
+  bins[pocIdx].isPoc = true;
+  if (!bins[pocIdx].tag) bins[pocIdx].tag = 'POC';
+  for (const bin of bins) {
+    if (bin.heatIntensity >= 65 && !bin.isPoc) {
+      bin.isHvn = true;
+      if (!bin.tag) bin.tag = 'HVN';
+    }
+  }
+
+  let vaVol = bins[pocIdx].totalVolume;
+  let loVa = pocIdx;
+  let hiVa = pocIdx;
+  while (vaVol < totalProfileVol * 0.7 && (loVa > 0 || hiVa < bins.length - 1)) {
+    const downVol = loVa > 0 ? bins[loVa - 1].totalVolume : -1;
+    const upVol = hiVa < bins.length - 1 ? bins[hiVa + 1].totalVolume : -1;
+    if (upVol >= downVol && hiVa < bins.length - 1) {
+      hiVa++;
+      vaVol += bins[hiVa].totalVolume;
+    } else if (loVa > 0) {
+      loVa--;
+      vaVol += bins[loVa].totalVolume;
+    } else {
+      break;
+    }
+  }
+  const pocPrice = bins[pocIdx].midPrice;
+  const vahPrice = bins[hiVa].priceHigh;
+  const valPrice = bins[loVa].priceLow;
+
+  const volSlice20 = candles.slice(-21, -1).map((c) => Math.max(1, Number(c.volume || 1)));
+  const avgVolume20 = volSlice20.length > 0 ? volSlice20.reduce((a, b) => a + b, 0) / volSlice20.length : 100;
+  const recent6 = candles.slice(-6);
+  const latestVolume = Math.max(1, Number(candles[lastIdx]?.volume || 1));
+  const recentMaxVol = Math.max(...recent6.map((c) => Math.max(1, Number(c.volume || 1))));
+  const relativeVolume = Math.round((recentMaxVol / Math.max(1, avgVolume20)) * 100) / 100;
+  let recentBuyVol = 0;
+  let recentSellVol = 0;
+  for (const c of recent6) {
+    const v = Math.max(1, Number(c.volume || 1));
+    const r = Math.max(0.001, c.high - c.low);
+    const bs = Math.max(0.1, Math.min(0.9, (c.close - c.low) / r));
+    recentBuyVol += v * bs;
+    recentSellVol += v * (1 - bs);
+  }
+  const netDeltaPct = Math.round(((recentBuyVol - recentSellVol) / Math.max(1, recentBuyVol + recentSellVol)) * 100);
+  const deltaBias: VolumeHeatmapSummary['deltaBias'] =
+    netDeltaPct >= 10 ? 'BULLISH_ABSORPTION' : netDeltaPct <= -10 ? 'BEARISH_ABSORPTION' : 'NEUTRAL';
+
+  const nearHeatNode = bins.some(
+    (b) =>
+      b.heatIntensity >= 62 &&
+      ((currentPrice >= b.priceLow - atr * 0.45 && currentPrice <= b.priceHigh + atr * 0.45) ||
+        (waitPullbackEntry >= b.priceLow - atr * 0.45 && waitPullbackEntry <= b.priceHigh + atr * 0.45))
+  );
+  const volumeSpikeConfirmed = relativeVolume >= 1.25 || nearHeatNode;
+
+  const volumeHeatmap: VolumeHeatmapSummary = {
+    pocPrice,
+    vahPrice,
+    valPrice,
+    relativeVolume,
+    avgVolume20: roundPrice(avgVolume20),
+    latestVolume: roundPrice(latestVolume),
+    volumeSpikeConfirmed,
+    deltaBias,
+    netDeltaPct,
+    levels: bins,
+    summaryText: `POC $${pocPrice.toFixed(2)} • RelVol ${relativeVolume.toFixed(2)}x • Delta ${netDeltaPct >= 0 ? '+' : ''}${netDeltaPct}% (${deltaBias.replace('_', ' ')})`,
+  };
+
+  const smcSuiteRef = evalRes.ict.sweepBosFvgPro?.smcSuite;
+  const lastSweepMarker = smartMoney.sweeps && smartMoney.sweeps.length > 0
+    ? smartMoney.sweeps[smartMoney.sweeps.length - 1]
+    : null;
+  const recentSweepHit =
+    Boolean(evalRes.ict.sweepBosFvgPro?.sweep?.swept) ||
+    Boolean(smcSuiteRef?.sweep?.swept) ||
+    Boolean(lastSweepMarker);
+  const htfSweepDetail = evalRes.ict.sweepBosFvgPro?.sweep?.swept
+    ? `${evalRes.ict.sweepBosFvgPro.sweep.poolType} swept @ $${evalRes.ict.sweepBosFvgPro.sweep.sweepWickExtreme.toFixed(2)}`
+    : lastSweepMarker
+    ? `${lastSweepMarker.label || 'Liquidity'} swept @ $${Number(lastSweepMarker.price || 0).toFixed(2)}`
+    : `Watching PDH $${liquidityLevels.pdh.toFixed(2)} / PDL $${liquidityLevels.pdl.toFixed(2)}`;
+
+  const recentDispCandle = recentCandlePatterns.slice(-8).find((p) => p.isDisplacement || p.atrRatio >= 1.1);
+  const dispRatioVal = evalRes.ict.sweepBosFvgPro?.bos?.displacementAtrRatio || (recentDispCandle ? recentDispCandle.atrRatio : 0);
+  const displacementPassed = dispRatioVal >= 1.0 || Boolean(recentDispCandle);
+  const displacementDetail = displacementPassed
+    ? `Impulse candle ${dispRatioVal.toFixed(1)}x ATR body expansion confirmed`
+    : `Awaiting strong body displacement (>1.0x ATR)`;
+
+  const structList = [...(smartMoney.mssList || []), ...(smartMoney.bosList || [])];
+  const lastStructBreak = structList.length > 0 ? structList[structList.length - 1] : null;
+  const mssChochPassed =
+    Boolean(evalRes.ict.sweepBosFvgPro?.bos?.confirmed) ||
+    Boolean(smcSuiteRef?.mss?.confirmed) ||
+    Boolean(smcSuiteRef?.bos?.confirmed) ||
+    Boolean(lastStructBreak);
+  const mssChochDetail = evalRes.ict.sweepBosFvgPro?.bos?.confirmed
+    ? `MSS / CHoCH confirmed @ $${evalRes.ict.sweepBosFvgPro.bos.brokenLevel.toFixed(2)}`
+    : lastStructBreak
+    ? `${lastStructBreak.type} (${lastStructBreak.direction}) @ $${Number(lastStructBreak.price || 0).toFixed(2)}`
+    : 'Awaiting body close past swing high/low';
+
+  const fvgPassed =
+    Boolean(evalRes.ict.sweepBosFvgPro?.fvgPro?.detected) ||
+    Boolean(smartMoney.activeFvg) ||
+    (smartMoney.fvgs && smartMoney.fvgs.some((z) => !z.isMitigated)) ||
+    (smartMoney.ifvgs && smartMoney.ifvgs.length > 0);
+  const fvgDetail = evalRes.ict.sweepBosFvgPro?.fvgPro?.detected
+    ? `${evalRes.ict.sweepBosFvgPro.fvgPro.type} CE 50% @ $${evalRes.ict.sweepBosFvgPro.fvgPro.consequentEncroachment.toFixed(2)}`
+    : smartMoney.activeFvg
+    ? `${smartMoney.activeFvg.direction} FVG CE @ $${smartMoney.activeFvg.cePrice.toFixed(2)}`
+    : 'Awaiting unmitigated FVG / iFVG imbalance';
+
+  const deltaAligned =
+    (isLongBias && (deltaBias === 'BULLISH_ABSORPTION' || netDeltaPct >= 0)) ||
+    (!isLongBias && (deltaBias === 'BEARISH_ABSORPTION' || netDeltaPct <= 0));
+  const heatmapVolPassed = volumeSpikeConfirmed || (nearHeatNode && deltaAligned);
+  const heatmapVolDetail = `RelVol ${relativeVolume.toFixed(2)}x • POC $${pocPrice.toFixed(2)} • Delta ${netDeltaPct >= 0 ? '+' : ''}${netDeltaPct}%`;
+
+  const checklist5Items: ConfirmationChecklist5Item[] = [
+    { id: 'htfSweep', label: 'HTF Liquidity Sweep', passed: recentSweepHit, status: recentSweepHit ? 'SWEPT' : 'WAIT', detail: htfSweepDetail },
+    { id: 'displacement', label: 'Displacement Candle', passed: displacementPassed, status: displacementPassed ? `${dispRatioVal.toFixed(1)}x ATR` : 'WAIT', detail: displacementDetail },
+    { id: 'mssOrChoch', label: 'MSS or CHoCH', passed: mssChochPassed, status: mssChochPassed ? 'CONFIRMED' : 'WAIT', detail: mssChochDetail },
+    { id: 'fvg', label: 'FVG', passed: fvgPassed, status: fvgPassed ? 'ACTIVE' : 'WAIT', detail: fvgDetail },
+    { id: 'heatmapVolume', label: 'Heatmap + Volume', passed: heatmapVolPassed, status: heatmapVolPassed ? `${relativeVolume.toFixed(1)}x VOL` : 'LOW VOL', detail: heatmapVolDetail },
+  ];
+  const passed5Count = checklist5Items.filter((x) => x.passed).length;
+  const confirmation5: ConfirmationChecklist5 = {
+    sessionMode: 'ALL_SESSIONS_24_7',
+    passedCount: passed5Count,
+    totalCount: 5,
+    isHighProbability: passed5Count >= 4,
+    gradeLabel:
+      passed5Count === 5
+        ? '5/5 INSTITUTIONAL A+'
+        : passed5Count === 4
+        ? '4/5 HIGH PROBABILITY'
+        : `${passed5Count}/5 LOW CONFIDENCE`,
+    items: checklist5Items,
+  };
+
+  // Strict Stand-Aside Single-Entry Lock (Minimum 4/5 confirmations + Grade A/A+ + valid FVG/iFVG/OB POI + >= 1:2 R:R)
+  const { setup: lockedChartSetup, standAside } = resolveLockedChartSetup({
     cleanSymbol,
     timeframe,
     series,
@@ -3794,32 +4148,65 @@ export function analyzeGoldCandles(
     liquidityLevels,
     setupGrade: evalRes.setupGrade,
     probability: evalRes.probability,
+    confirmation5Count: passed5Count,
   });
 
-  let finalDirection: TradeSetup['direction'] = lockedChartSetup.direction;
-  isLongBias = lockedChartSetup.direction === 'LONG';
-  let finalEntry = lockedChartSetup.entry;
-  waitPullbackEntry = lockedChartSetup.entry;
-  recommendedEntry = lockedChartSetup.entry;
-  let finalOrderType: EntryTimingAnalysis['recommendedOrderType'] =
-    lockedChartSetup.status === 'ACTIVE' || lockedChartSetup.status === 'TP1_HIT'
-      ? (isLongBias ? 'BUY MARKET' : 'SELL MARKET')
-      : (isLongBias ? 'BUY LIMIT (FVG/OB WAIT)' : 'SELL LIMIT (FVG/OB WAIT)');
+  let finalDirection: TradeSetup['direction'] = lockedChartSetup ? lockedChartSetup.direction : 'NONE';
+  if (lockedChartSetup) {
+    isLongBias = lockedChartSetup.direction === 'LONG';
+  }
+  let finalEntry = lockedChartSetup ? lockedChartSetup.entry : 0;
+  waitPullbackEntry = finalEntry;
+  recommendedEntry = finalEntry;
+  let finalOrderType: EntryTimingAnalysis['recommendedOrderType'] = !lockedChartSetup
+    ? 'WAIT (NO TRADE)'
+    : lockedChartSetup.status === 'ACTIVE' || lockedChartSetup.status === 'TP1_HIT'
+    ? (isLongBias ? 'BUY MARKET' : 'SELL MARKET')
+    : (isLongBias ? 'BUY LIMIT (FVG/OB WAIT)' : 'SELL LIMIT (FVG/OB WAIT)');
 
-  // Locked Structural Stop-Loss & Take-Profit (never shifts dynamically with ticks!)
-  let stopLoss = lockedChartSetup.stopLoss;
-  let tp1 = lockedChartSetup.tp1;
-  let tp2 = lockedChartSetup.tp2;
-  const lockedRiskDist = Math.max(0.01, Math.abs(finalEntry - stopLoss));
-  slDistance = roundPrice(lockedRiskDist);
-  const lockedTp1Dist = Math.abs(tp1 - finalEntry);
-  const lockedTp2Dist = Math.abs(tp2 - finalEntry);
-  let tp3 = isLongBias ? roundPrice(finalEntry + lockedRiskDist * 4.0) : roundPrice(finalEntry - lockedRiskDist * 4.0);
+  let stopLoss = lockedChartSetup ? lockedChartSetup.stopLoss : 0;
+  let tp1 = lockedChartSetup ? lockedChartSetup.tp1 : 0;
+  let tp2 = lockedChartSetup ? lockedChartSetup.tp2 : 0;
+  const lockedRiskDist = lockedChartSetup ? Math.max(0.01, Math.abs(finalEntry - stopLoss)) : 0;
+  slDistance = lockedChartSetup ? roundPrice(lockedRiskDist) : 0;
+  const lockedTp1Dist = lockedChartSetup ? Math.abs(tp1 - finalEntry) : 0;
+  const lockedTp2Dist = lockedChartSetup ? Math.abs(tp2 - finalEntry) : 0;
+  let tp3 = lockedChartSetup ? (isLongBias ? roundPrice(finalEntry + lockedRiskDist * 4.0) : roundPrice(finalEntry - lockedRiskDist * 4.0)) : 0;
 
-  // Unified Single-Entry Lifecycle (100% synced with lockedChartSetup — strictly 1 entry until BE / SL / FULL TP!)
+  // Unified Single-Entry Lifecycle (Strict Stand-Aside Mode: WAIT/NO TRADE when lockedChartSetup is null!)
   let lifecycle: EntryLifecycleTracker;
 
-  if (lockedChartSetup.status === 'ACTIVE' || lockedChartSetup.status === 'TP1_HIT') {
+  if (!lockedChartSetup) {
+    const latestClosed = getLockedClosedHistory(cleanSymbol, timeframe)[0];
+    const prevClosed = latestClosed
+      ? latestClosed.outcome === 'TP2_HIT'
+        ? `Prev: 🏆 Full TP Hit (+$${latestClosed.pnlDollarsPerOz.toFixed(2)})`
+        : latestClosed.outcome === 'BE_EXIT'
+        ? `Prev: 🛡️ BE Hit ($${latestClosed.pnlDollarsPerOz >= 0 ? '+' : ''}${latestClosed.pnlDollarsPerOz.toFixed(2)})`
+        : `Prev: ❌ SL Hit (-$${Math.abs(latestClosed.pnlDollarsPerOz).toFixed(2)})`
+      : '';
+    lifecycle = {
+      activationState: 'WAIT_CONFIRMATION',
+      isActivated: false,
+      statusBadge: `⏳ ${standAside.label}`,
+      pnlStatusText: prevClosed ? `${prevClosed} • ${standAside.label}` : `${standAside.label} — Stay Flat`,
+      direction: isLongBias ? 'BUY' : 'SELL',
+      entryPrice: 0,
+      activatedTime: null,
+      currentPrice,
+      stopLoss: 0,
+      tp1: 0,
+      tp2: 0,
+      floatingPips: 0,
+      floatingDollarsPerOz: 0,
+      distanceToEntryPips: 0,
+      hitTp1: false,
+      hitTp2: false,
+      hitSl: false,
+      progressPct: 0,
+      summaryText: `${prevClosed ? prevClosed + ' — ' : ''}STAND ASIDE: ${standAside.reason}`,
+    };
+  } else if (lockedChartSetup.status === 'ACTIVE' || lockedChartSetup.status === 'TP1_HIT') {
     const dirType: 'BUY' | 'SELL' = isLongBias ? 'BUY' : 'SELL';
     const rawDiff = isLongBias ? currentPrice - finalEntry : finalEntry - currentPrice;
     const livePips = roundPrice(rawDiff * pipMult);
@@ -3905,10 +4292,11 @@ export function analyzeGoldCandles(
     };
   }
 
-  const advice =
-    timingState === 'ENTER_NOW'
-      ? `⚡ Liquidity Sweep + BOS + FVG PRO Confirmed (${session.name}). Enter ${finalOrderType} @ $${finalEntry.toFixed(2)} | Hard SL $${stopLoss.toFixed(2)} ($${slDistance.toFixed(2)} risk beyond sweep wick) | 1:2 TP1 $${tp1.toFixed(2)} & 1:3 Runner $${tp2.toFixed(2)}.`
-      : `Do NOT chase Market ($${currentPrice.toFixed(2)}). Wait for FVG PRO Consequent Encroachment (CE 50%) @ $${waitPullbackEntry.toFixed(2)} | Hard SL $${stopLoss.toFixed(2)} ($${slDistance.toFixed(2)} risk) | 1:2 TP1 $${tp1.toFixed(2)}.`;
+  const advice = !lockedChartSetup
+    ? `⏳ STRICT STAND-ASIDE (${standAside.label}): ${standAside.reason}`
+    : timingState === 'ENTER_NOW'
+    ? `⚡ Qualified ${standAside.label} (${session.name}). Enter ${finalOrderType} @ $${finalEntry.toFixed(2)} | Hard SL $${stopLoss.toFixed(2)} | 1:2 TP1 $${tp1.toFixed(2)} & 1:${lockedChartSetup.rrRatio.toFixed(1)} Full TP $${tp2.toFixed(2)}.`
+    : `Do NOT chase Market ($${currentPrice.toFixed(2)}). Wait for ${lockedChartSetup.zoneType} @ $${finalEntry.toFixed(2)} | Hard SL $${stopLoss.toFixed(2)} | 1:2 TP1 $${tp1.toFixed(2)} & 1:${lockedChartSetup.rrRatio.toFixed(1)} Full TP $${tp2.toFixed(2)}.`;
 
   const entryTiming: EntryTimingAnalysis = {
     state: timingState,
@@ -3988,238 +4376,6 @@ export function analyzeGoldCandles(
     };
   });
 
-  const currentCandlePattern = identifyCandle(candles[lastIdx], lastIdx > 0 ? candles[lastIdx - 1] : undefined, atr);
-  const recentCandlePatterns: IdentifiedCandle[] = [];
-  const startCandleIdx = Math.max(0, candles.length - 12);
-  for (let i = startCandleIdx; i < candles.length; i++) {
-    const prev = i > 0 ? candles[i - 1] : undefined;
-    const cAtr = atr14Arr[i] ?? atr;
-    recentCandlePatterns.push(identifyCandle(candles[i], prev, cAtr));
-  }
-
-  // --- 5-Point Institutional Confirmation Engine + Volume Profile / Liquidity Heatmap (ALL SESSIONS 24/7) ---
-  const hmWindow = candles.slice(-120);
-  let hmMin = Infinity;
-  let hmMax = -Infinity;
-  for (const b of hmWindow) {
-    if (b.low < hmMin) hmMin = b.low;
-    if (b.high > hmMax) hmMax = b.high;
-  }
-  const hmSpan = Math.max(atr * 0.5, hmMax - hmMin);
-  const binCount = 22;
-  const binSize = hmSpan / binCount;
-  const bins = Array.from({ length: binCount }, (_, idx) => {
-    const pLow = roundPrice(hmMin + idx * binSize);
-    const pHigh = roundPrice(hmMin + (idx + 1) * binSize);
-    return {
-      priceLow: pLow,
-      priceHigh: pHigh,
-      midPrice: roundPrice((pLow + pHigh) / 2),
-      totalVolume: 0,
-      buyVolume: 0,
-      sellVolume: 0,
-      delta: 0,
-      heatIntensity: 0,
-      isPoc: false,
-      isHvn: false,
-      tag: undefined as string | undefined,
-    };
-  });
-
-  // Accumulate volume & delta across price bins
-  for (const b of hmWindow) {
-    const vol = Math.max(1, Number(b.volume || 1));
-    const range = Math.max(0.001, b.high - b.low);
-    const buyShare = Math.max(0.1, Math.min(0.9, (b.close - b.low) / range));
-    const lowIdx = Math.max(0, Math.min(binCount - 1, Math.floor((b.low - hmMin) / binSize)));
-    const highIdx = Math.max(0, Math.min(binCount - 1, Math.floor((b.high - hmMin) / binSize)));
-    const spanBins = Math.max(1, highIdx - lowIdx + 1);
-    const perBinVol = vol / spanBins;
-    for (let k = lowIdx; k <= highIdx; k++) {
-      bins[k].totalVolume += perBinVol;
-      bins[k].buyVolume += perBinVol * buyShare;
-      bins[k].sellVolume += perBinVol * (1 - buyShare);
-    }
-  }
-
-  // Boost heat intensity on structural liquidity clusters (PDH/PDL, Asian H/L, Support/Resistance)
-  const keyPools: Array<{ price: number; label: string }> = [
-    { price: liquidityLevels.pdh, label: 'PDH LIQ' },
-    { price: liquidityLevels.pdl, label: 'PDL LIQ' },
-    { price: liquidityLevels.asianHigh, label: 'ASIAN H' },
-    { price: liquidityLevels.asianLow, label: 'ASIAN L' },
-    { price: liquidityLevels.majorResistance, label: 'BSL CLUSTER' },
-    { price: liquidityLevels.majorSupport, label: 'SSL CLUSTER' },
-  ];
-  let maxBinVol = 1;
-  for (const bin of bins) {
-    bin.delta = roundPrice(bin.buyVolume - bin.sellVolume);
-    for (const kp of keyPools) {
-      if (kp.price > 0 && kp.price >= bin.priceLow - binSize * 0.35 && kp.price <= bin.priceHigh + binSize * 0.35) {
-        bin.totalVolume *= 1.28;
-        if (!bin.tag) bin.tag = kp.label;
-      }
-    }
-    if (bin.totalVolume > maxBinVol) maxBinVol = bin.totalVolume;
-  }
-
-  let pocIdx = 0;
-  let totalProfileVol = 0;
-  for (let i = 0; i < bins.length; i++) {
-    bins[i].totalVolume = roundPrice(bins[i].totalVolume);
-    bins[i].buyVolume = roundPrice(bins[i].buyVolume);
-    bins[i].sellVolume = roundPrice(bins[i].sellVolume);
-    bins[i].heatIntensity = Math.min(100, Math.round((bins[i].totalVolume / maxBinVol) * 100));
-    totalProfileVol += bins[i].totalVolume;
-    if (bins[i].totalVolume >= bins[pocIdx].totalVolume) pocIdx = i;
-  }
-  bins[pocIdx].isPoc = true;
-  if (!bins[pocIdx].tag) bins[pocIdx].tag = 'POC';
-  for (const bin of bins) {
-    if (bin.heatIntensity >= 65 && !bin.isPoc) {
-      bin.isHvn = true;
-      if (!bin.tag) bin.tag = 'HVN';
-    }
-  }
-
-  // Compute Value Area (70% around POC)
-  let vaVol = bins[pocIdx].totalVolume;
-  let loVa = pocIdx;
-  let hiVa = pocIdx;
-  while (vaVol < totalProfileVol * 0.7 && (loVa > 0 || hiVa < bins.length - 1)) {
-    const downVol = loVa > 0 ? bins[loVa - 1].totalVolume : -1;
-    const upVol = hiVa < bins.length - 1 ? bins[hiVa + 1].totalVolume : -1;
-    if (upVol >= downVol && hiVa < bins.length - 1) {
-      hiVa++;
-      vaVol += bins[hiVa].totalVolume;
-    } else if (loVa > 0) {
-      loVa--;
-      vaVol += bins[loVa].totalVolume;
-    } else {
-      break;
-    }
-  }
-  const pocPrice = bins[pocIdx].midPrice;
-  const vahPrice = bins[hiVa].priceHigh;
-  const valPrice = bins[loVa].priceLow;
-
-  // Relative volume & recent delta absorption
-  const volSlice20 = candles.slice(-21, -1).map((c) => Math.max(1, Number(c.volume || 1)));
-  const avgVolume20 = volSlice20.length > 0 ? volSlice20.reduce((a, b) => a + b, 0) / volSlice20.length : 100;
-  const recent6 = candles.slice(-6);
-  const latestVolume = Math.max(1, Number(candles[lastIdx]?.volume || 1));
-  const recentMaxVol = Math.max(...recent6.map((c) => Math.max(1, Number(c.volume || 1))));
-  const relativeVolume = Math.round((recentMaxVol / Math.max(1, avgVolume20)) * 100) / 100;
-  let recentBuyVol = 0;
-  let recentSellVol = 0;
-  for (const c of recent6) {
-    const v = Math.max(1, Number(c.volume || 1));
-    const r = Math.max(0.001, c.high - c.low);
-    const bs = Math.max(0.1, Math.min(0.9, (c.close - c.low) / r));
-    recentBuyVol += v * bs;
-    recentSellVol += v * (1 - bs);
-  }
-  const netDeltaPct = Math.round(((recentBuyVol - recentSellVol) / Math.max(1, recentBuyVol + recentSellVol)) * 100);
-  const deltaBias: VolumeHeatmapSummary['deltaBias'] =
-    netDeltaPct >= 10 ? 'BULLISH_ABSORPTION' : netDeltaPct <= -10 ? 'BEARISH_ABSORPTION' : 'NEUTRAL';
-
-  // Check if current price or locked entry sits on a Heatmap Cluster / HVN / POC
-  const nearHeatNode = bins.some(
-    (b) =>
-      b.heatIntensity >= 62 &&
-      ((currentPrice >= b.priceLow - atr * 0.45 && currentPrice <= b.priceHigh + atr * 0.45) ||
-        (finalEntry >= b.priceLow - atr * 0.45 && finalEntry <= b.priceHigh + atr * 0.45))
-  );
-  const volumeSpikeConfirmed = relativeVolume >= 1.25 || nearHeatNode;
-
-  const volumeHeatmap: VolumeHeatmapSummary = {
-    pocPrice,
-    vahPrice,
-    valPrice,
-    relativeVolume,
-    avgVolume20: roundPrice(avgVolume20),
-    latestVolume: roundPrice(latestVolume),
-    volumeSpikeConfirmed,
-    deltaBias,
-    netDeltaPct,
-    levels: bins,
-    summaryText: `POC $${pocPrice.toFixed(2)} • RelVol ${relativeVolume.toFixed(2)}x • Delta ${netDeltaPct >= 0 ? '+' : ''}${netDeltaPct}% (${deltaBias.replace('_', ' ')})`,
-  };
-
-  // --- Exact 5-Point High-Probability Confirmation Checklist (ALL SESSIONS 24/7) ---
-  const smcSuiteRef = evalRes.ict.sweepBosFvgPro?.smcSuite;
-  const lastSweepMarker = smartMoney.sweeps && smartMoney.sweeps.length > 0
-    ? smartMoney.sweeps[smartMoney.sweeps.length - 1]
-    : null;
-  const recentSweepHit =
-    Boolean(evalRes.ict.sweepBosFvgPro?.sweep?.swept) ||
-    Boolean(smcSuiteRef?.sweep?.swept) ||
-    Boolean(lastSweepMarker);
-  const htfSweepDetail = evalRes.ict.sweepBosFvgPro?.sweep?.swept
-    ? `${evalRes.ict.sweepBosFvgPro.sweep.poolType} swept @ $${evalRes.ict.sweepBosFvgPro.sweep.sweepWickExtreme.toFixed(2)}`
-    : lastSweepMarker
-    ? `${lastSweepMarker.label || 'Liquidity'} swept @ $${Number(lastSweepMarker.price || 0).toFixed(2)}`
-    : `Watching PDH $${liquidityLevels.pdh.toFixed(2)} / PDL $${liquidityLevels.pdl.toFixed(2)}`;
-
-  const recentDispCandle = recentCandlePatterns.slice(-8).find((p) => p.isDisplacement || p.atrRatio >= 1.1);
-  const dispRatioVal = evalRes.ict.sweepBosFvgPro?.bos?.displacementAtrRatio || (recentDispCandle ? recentDispCandle.atrRatio : 0);
-  const displacementPassed = dispRatioVal >= 1.0 || Boolean(recentDispCandle);
-  const displacementDetail = displacementPassed
-    ? `Impulse candle ${dispRatioVal.toFixed(1)}x ATR body expansion confirmed`
-    : `Awaiting strong body displacement (>1.0x ATR)`;
-
-  const structList = [...(smartMoney.mssList || []), ...(smartMoney.bosList || [])];
-  const lastStructBreak = structList.length > 0 ? structList[structList.length - 1] : null;
-  const mssChochPassed =
-    Boolean(evalRes.ict.sweepBosFvgPro?.bos?.confirmed) ||
-    Boolean(smcSuiteRef?.mss?.confirmed) ||
-    Boolean(smcSuiteRef?.bos?.confirmed) ||
-    Boolean(lastStructBreak);
-  const mssChochDetail = evalRes.ict.sweepBosFvgPro?.bos?.confirmed
-    ? `MSS / CHoCH confirmed @ $${evalRes.ict.sweepBosFvgPro.bos.brokenLevel.toFixed(2)}`
-    : lastStructBreak
-    ? `${lastStructBreak.type} (${lastStructBreak.direction}) @ $${Number(lastStructBreak.price || 0).toFixed(2)}`
-    : 'Awaiting body close past swing high/low';
-
-  const fvgPassed =
-    Boolean(evalRes.ict.sweepBosFvgPro?.fvgPro?.detected) ||
-    Boolean(smartMoney.activeFvg) ||
-    (smartMoney.fvgs && smartMoney.fvgs.some((z) => !z.isMitigated)) ||
-    (smartMoney.ifvgs && smartMoney.ifvgs.length > 0);
-  const fvgDetail = evalRes.ict.sweepBosFvgPro?.fvgPro?.detected
-    ? `${evalRes.ict.sweepBosFvgPro.fvgPro.type} CE 50% @ $${evalRes.ict.sweepBosFvgPro.fvgPro.consequentEncroachment.toFixed(2)}`
-    : smartMoney.activeFvg
-    ? `${smartMoney.activeFvg.direction} FVG CE @ $${smartMoney.activeFvg.cePrice.toFixed(2)}`
-    : 'Awaiting unmitigated FVG / iFVG imbalance';
-
-  const deltaAligned =
-    (isLongBias && (deltaBias === 'BULLISH_ABSORPTION' || netDeltaPct >= 0)) ||
-    (!isLongBias && (deltaBias === 'BEARISH_ABSORPTION' || netDeltaPct <= 0));
-  const heatmapVolPassed = volumeSpikeConfirmed || (nearHeatNode && deltaAligned);
-  const heatmapVolDetail = `RelVol ${relativeVolume.toFixed(2)}x • POC $${pocPrice.toFixed(2)} • Delta ${netDeltaPct >= 0 ? '+' : ''}${netDeltaPct}%`;
-
-  const checklist5Items: ConfirmationChecklist5Item[] = [
-    { id: 'htfSweep', label: 'HTF Liquidity Sweep', passed: recentSweepHit, status: recentSweepHit ? 'SWEPT' : 'WAIT', detail: htfSweepDetail },
-    { id: 'displacement', label: 'Displacement Candle', passed: displacementPassed, status: displacementPassed ? `${dispRatioVal.toFixed(1)}x ATR` : 'WAIT', detail: displacementDetail },
-    { id: 'mssOrChoch', label: 'MSS or CHoCH', passed: mssChochPassed, status: mssChochPassed ? 'CONFIRMED' : 'WAIT', detail: mssChochDetail },
-    { id: 'fvg', label: 'FVG', passed: fvgPassed, status: fvgPassed ? 'ACTIVE' : 'WAIT', detail: fvgDetail },
-    { id: 'heatmapVolume', label: 'Heatmap + Volume', passed: heatmapVolPassed, status: heatmapVolPassed ? `${relativeVolume.toFixed(1)}x VOL` : 'LOW VOL', detail: heatmapVolDetail },
-  ];
-  const passed5Count = checklist5Items.filter((x) => x.passed).length;
-  const confirmation5: ConfirmationChecklist5 = {
-    sessionMode: 'ALL_SESSIONS_24_7',
-    passedCount: passed5Count,
-    totalCount: 5,
-    isHighProbability: passed5Count >= 4,
-    gradeLabel:
-      passed5Count === 5
-        ? '5/5 INSTITUTIONAL A+'
-        : passed5Count === 4
-        ? '4/5 HIGH PROBABILITY'
-        : `${passed5Count}/5 DEVELOPING`,
-    items: checklist5Items,
-  };
-
   return {
     symbol: displaySymbol,
     timeframe,
@@ -4230,7 +4386,7 @@ export function analyzeGoldCandles(
     priceChangePercent24h,
     high24h,
     low24h,
-    signal: evalRes.signal,
+    signal: lockedChartSetup ? evalRes.signal : 'WAIT',
     setupGrade: evalRes.setupGrade,
     probability: evalRes.probability,
     gatesPassed: evalRes.gatesPassed,
@@ -4238,7 +4394,7 @@ export function analyzeGoldCandles(
     marketRegime: evalRes.gatesPassed >= 5 ? 'STRONG TREND' : evalRes.gatesPassed >= 4 ? 'TRENDING' : 'RANGING / CHOPPY',
     score: evalRes.score,
     confidence: evalRes.probability,
-    summaryReason: evalRes.summaryReason,
+    summaryReason: lockedChartSetup ? evalRes.summaryReason : `STAND ASIDE (${standAside.label}): ${standAside.reason}`,
     session,
     liquidityLevels,
     ictStructure: evalRes.ict,
@@ -4250,7 +4406,7 @@ export function analyzeGoldCandles(
     recentCandlePatterns,
     tradeSetup: {
       direction: finalDirection,
-      isActionable: timingState === 'ENTER_NOW' && evalRes.setupGrade === 'A+' && evalRes.quantitativeMatrix.allMandatoryConfluencesPassed && !session.isNoTradeWindow && isSpreadAcceptable && !backtest.circuitBreakerTripped,
+      isActionable: Boolean(lockedChartSetup && standAside.canTrade && timingState === 'ENTER_NOW' && !session.isNoTradeWindow && isSpreadAcceptable && !backtest.circuitBreakerTripped),
       entry: finalEntry,
       optimalPullbackEntry: waitPullbackEntry,
       stopLoss,
@@ -4261,22 +4417,24 @@ export function analyzeGoldCandles(
       rewardTp1Pips: roundPrice(lockedTp1Dist * pipMult),
       rewardTp2Pips: roundPrice(lockedTp2Dist * pipMult),
       rewardTp3Pips: roundPrice(lockedRiskDist * 3.5 * pipMult),
-      riskRewardTp2: `1 : ${lockedChartSetup.rrRatio.toFixed(1)} Locked Structural Setup (${lockedChartSetup.zoneType})`,
+      riskRewardTp2: lockedChartSetup
+        ? `1 : ${lockedChartSetup.rrRatio.toFixed(1)} Locked Structural Setup (${lockedChartSetup.zoneType})`
+        : `STAND ASIDE (${standAside.label})`,
       atrValue: roundPrice(atr),
       entryTiming,
-      lockedZone: lockedChartSetup,
+      lockedZone: lockedChartSetup || undefined,
       v3Config: {
         qualityScore: evalRes.score,
         grade: evalRes.setupGrade,
-        allMandatoryPassed: evalRes.quantitativeMatrix.allMandatoryConfluencesPassed,
-        actionVerdict: evalRes.quantitativeMatrix.actionVerdict,
+        allMandatoryPassed: Boolean(lockedChartSetup && standAside.canTrade),
+        actionVerdict: lockedChartSetup ? standAside.label : `STAND ASIDE — ${standAside.label}`,
         riskPercent: 0.25,
-        plannedRiskUsd: riskAmountUsd,
-        positionSize,
+        plannedRiskUsd: lockedChartSetup ? riskAmountUsd : 0,
+        positionSize: lockedChartSetup ? positionSize : 0,
         positionUnit: positionUnitStr,
-        tp1Ratio: '+2.0R',
-        tp2Ratio: '+3.0R',
-        grossExpectancyR: '+2.5R',
+        tp1Ratio: lockedChartSetup ? '+2.0R' : '--',
+        tp2Ratio: lockedChartSetup ? `+${lockedChartSetup.rrRatio.toFixed(1)}R` : '--',
+        grossExpectancyR: lockedChartSetup ? `+${Math.max(2.0, lockedChartSetup.rrRatio * 0.8).toFixed(1)}R` : '--',
         slBuffer: '0.2x ATR',
         expirationBars: 4,
       },
@@ -4296,6 +4454,7 @@ export function analyzeGoldCandles(
     smartMoney,
     volumeHeatmap,
     confirmation5,
+    standAside,
   };
 }
 

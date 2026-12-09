@@ -326,6 +326,8 @@ const handleMtf = async (c: any) => {
       currentCandlePattern: analysis.currentCandlePattern,
       recentCandlePatterns: analysis.recentCandlePatterns,
       smartMoney: analysis.smartMoney,
+      confirmation5: analysis.confirmation5,
+      standAside: analysis.standAside,
     };
 
     for (const sig of analysis.historicalSignals) {
@@ -496,9 +498,9 @@ const handleRadar = async (c: any) => {
     const isActionable = ts?.isActionable || false;
     const isActivated = lc?.isActivated || false;
 
-    // Filter for actionable signals or active trades with decent quality (>= 70 or A/A+ or activated)
+    // Strict Stand-Aside Mode: Radar surfaces ONLY qualified locked setups (VALID SETUP / HIGH CONFIDENCE / ACTIVE)
+    if (!ts || ts.direction === 'NONE' || !ts.lockedZone || !analysis.standAside?.canTrade) continue;
     if (!isActionable && !isActivated && score < 70) continue;
-    if (ts.direction === 'NONE') continue;
 
     const currentPrice = analysis.currentPrice;
     const pullbackEntry = ts.optimalPullbackEntry || ts.entry;
@@ -730,6 +732,17 @@ app.post('/api/telegram/push-now', async (c: any) => {
     const analysis = analyzeGoldCandles(candles, tf, source, symbol, silverCandles);
     const qm = analysis.scoringMatrix;
     const ts = analysis.tradeSetup;
+    const sa = analysis.standAside;
+
+    if (!ts || ts.direction === 'NONE' || !ts.lockedZone || !sa?.canTrade) {
+      return c.json({
+        success: false,
+        error: `Strict Stand-Aside Active (${sa?.label || 'NO TRADE'}): ${sa?.reason || 'No qualified institutional POI setup.'}`,
+        standAside: sa,
+        grade: analysis.setupGrade || 'C',
+        score: qm?.totalScore ?? analysis.score,
+      }, 200);
+    }
 
     const score = qm?.totalScore ?? analysis.score;
     const prob = analysis.probability;
@@ -958,8 +971,8 @@ async function runAutonomousTelegramScanner() {
       const lc = ts?.entryTiming?.lifecycle;
       const conf5 = analysis.confirmation5;
 
-      // 1. PUSH ENTRY GIVEN (once per unique locked entry when 4/5+ high-prob confirmation passes)
-      if (lz && (conf5?.isHighProbability || (qm?.totalScore || 0) >= 80)) {
+      // 1. PUSH ENTRY GIVEN (Strict Stand-Aside Mode: ONLY qualified locked entries — 4/5+ & Grade A/A+ & Valid POI & >= 1:2 R:R)
+      if (lz && analysis.standAside?.canTrade) {
         const dirType: 'BUY' | 'SELL' = lz.direction === 'LONG' ? 'BUY' : 'SELL';
         const orderType =
           lz.status === 'ACTIVE' || lz.status === 'TP1_HIT'
