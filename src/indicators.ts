@@ -2567,16 +2567,24 @@ export function resolveLockedChartSetup(params: {
         existing.beTrigger = roundSym(isLong ? existing.entry + riskDist : existing.entry - riskDist);
       }
 
-      // 1. PENDING: Hold strictly until price taps our 1 locked entry (invalidate only if closed beyond SL before fill)
+      // 1. PENDING: Hold until price taps entry; auto-clear if SL invalidated, missed (price ran to TP1 without fill), or expired
       if (existing.status === 'PENDING') {
         const tapped = isLong
           ? (cur.low <= existing.entry || currentPrice <= existing.entry)
           : (cur.high >= existing.entry || currentPrice >= existing.entry);
-        const invalidatedBeforeFill = isLong
-          ? (lastClosed.close < existing.stopLoss)
-          : (lastClosed.close > existing.stopLoss);
+        const slInvalidatedBeforeFill = isLong
+          ? (lastClosed.close < existing.stopLoss || currentPrice < existing.stopLoss)
+          : (lastClosed.close > existing.stopLoss || currentPrice > existing.stopLoss);
+        const missedRanToTp1 = isLong
+          ? (cur.high >= existing.tp1 || currentPrice >= existing.tp1)
+          : (cur.low <= existing.tp1 || currentPrice <= existing.tp1);
+        const tfStepSec = timeframe === '5m' ? 300 : timeframe === '15m' ? 900 : timeframe === '1h' ? 3600 : timeframe === '4h' ? 14400 : 86400;
+        const maxPendingBars = timeframe === '5m' ? 24 : timeframe === '15m' ? 24 : timeframe === '1h' ? 18 : timeframe === '4h' ? 12 : 7;
+        const barsWaiting = existing.anchorTime > 0 ? Math.floor((cur.time - existing.anchorTime) / tfStepSec) : 0;
+        const expiredBeforeFill = barsWaiting > maxPendingBars;
+        const failedBeforeFill = slInvalidatedBeforeFill || missedRanToTp1 || expiredBeforeFill;
 
-        if (tapped && !invalidatedBeforeFill) {
+        if (tapped && !slInvalidatedBeforeFill) {
           existing.status = 'ACTIVE';
           existing.activatedTime = cur.time;
           existing.beLocked = false;
@@ -2587,10 +2595,10 @@ export function resolveLockedChartSetup(params: {
               confirmation5Count >= 5 ? 'HIGH_CONFIDENCE' : 'VALID_SETUP',
               true,
               'ACTIVATED • 1 LOCKED ENTRY',
-              `Entry tapped @ $${existing.entry.toFixed(2)} — managing active position until BE, SL, or Full TP.`
+              `Entry tapped @ ${existing.entry.toFixed(2)} — managing active position until BE, SL, or Full TP.`
             ),
           };
-        } else if (invalidatedBeforeFill) {
+        } else if (failedBeforeFill) {
           lockedChartSetupsByTf.delete(tfKey);
           persistLockedSetups();
         } else {
@@ -2836,6 +2844,23 @@ export function resolveLockedChartSetup(params: {
     return {
       setup: null,
       standAside: makeDecision('NO_TRADE', false, 'NO TRADE (INVALID RISK)', 'Invalid SL/TP geometry or R:R below 1:2 — standing aside.'),
+    };
+  }
+
+  // Rule 5: Never lock a fresh PENDING POI that price already ran past TP1 (missed move) or broke SL (invalidated)
+  const alreadyPastTp1 = isLongBias ? currentPrice >= tp1 : currentPrice <= tp1;
+  const alreadyPastSl = isLongBias ? currentPrice <= stopLoss : currentPrice >= stopLoss;
+  if (alreadyPastTp1 || alreadyPastSl) {
+    return {
+      setup: null,
+      standAside: makeDecision(
+        'NO_SETUP',
+        false,
+        alreadyPastTp1 ? 'NO SETUP (MISSED MOVE)' : 'NO SETUP (POI BROKEN)',
+        alreadyPastTp1
+          ? `Price (${currentPrice.toFixed(2)}) already passed TP1 (${tp1.toFixed(2)}) before pullback — waiting for fresh POI.`
+          : `Price (${currentPrice.toFixed(2)}) already broke SL (${stopLoss.toFixed(2)}) — POI invalidated.`
+      ),
     };
   }
 

@@ -553,6 +553,109 @@ def pick_qualified_setup_for_tfs(mtf_data, tf_list, state):
     return None, None, None
 
 
+def get_lane_max_pending_seconds(tf):
+    return {
+        "5m": 2 * 3600,     # 2 hours (24 bars)
+        "15m": 6 * 3600,    # 6 hours (24 bars)
+        "1h": 18 * 3600,    # 18 hours (18 bars)
+        "4h": 48 * 3600,    # 48 hours (12 bars)
+        "1d": 7 * 86400,    # 7 days (7 bars)
+    }.get(tf, 6 * 3600)
+
+
+def check_and_clear_failed_pending_orders(broker_sym, lane, pend_ord, mtf_data, bid, ask, state):
+    """Auto-cancel any unfilled MT5 pending limit if failed, invalidated, missed TP1, replaced, or expired."""
+    if not pend_ord:
+        return []
+    tfs_map = (mtf_data or {}).get("timeframes") or {}
+    remaining = []
+    now = time.time()
+
+    for o in pend_ord:
+        t_key = str(o.ticket)
+        meta = state["managed_tickets"].get(t_key) or {}
+        tf = meta.get("tf") or ("5m" if lane["magic"] == MAGIC_SCALP_5M else "1h")
+        is_buy = o.type in (mt5.ORDER_TYPE_BUY_LIMIT, mt5.ORDER_TYPE_BUY_STOP)
+        live_price = bid if is_buy else ask
+        sl_price = float(o.sl or meta.get("initial_sl") or 0)
+        entry_price = float(o.price_open or meta.get("entry") or 0)
+        risk_dist = abs(entry_price - sl_price) if sl_price > 0 else float(meta.get("risk_dist") or 7.0)
+        tp1_price = float(meta.get("tp1") or (entry_price + risk_dist * 2.0 if is_buy else entry_price - risk_dist * 2.0))
+        placed_at = int(meta.get("placed_at") or o.time_setup or now)
+
+        cancel_reason = None
+
+        # 1. SL Invalidated before fill
+        if sl_price > 0 and live_price > 0:
+            if (is_buy and live_price <= sl_price) or ((not is_buy) and live_price >= sl_price):
+                cancel_reason = f"SL invalidated before fill (price ${live_price:.2f} broke SL ${sl_price:.2f})"
+
+        # 2. Missed Entry: price already ran past TP1 (1:2) without filling the limit
+        if not cancel_reason and tp1_price > 0 and live_price > 0:
+            if (is_buy and live_price >= tp1_price) or ((not is_buy) and live_price <= tp1_price):
+                cancel_reason = f"Missed entry — price (${live_price:.2f}) already hit TP1 (${tp1_price:.2f}) without fill"
+
+        # 3. Expired pending limit (timed out without pullback)
+        if not cancel_reason and (now - placed_at) > get_lane_max_pending_seconds(tf):
+            cancel_reason = f"{tf.upper()} pending limit expired after {int((now - placed_at) // 60)}m without fill"
+
+        # 4. Backend switched to Stand-Aside OR user clicked Re-Analyze / setup replaced with new entry
+        if not cancel_reason and mtf_data:
+            tf_row = tfs_map.get(tf) or {}
+            sa_row = tf_row.get("standAside") or {}
+            if not sa_row.get("canTrade"):
+                cancel_reason = f"{tf.upper()} switched to STAND ASIDE ({sa_row.get('label', 'NO TRADE')})"
+            else:
+                new_entry = float(tf_row.get("entry") or 0)
+                new_dir = tf_row.get("direction") or "NONE"
+                cur_dir = "LONG" if is_buy else "SHORT"
+                if new_dir != cur_dir or (new_entry > 0 and abs(new_entry - entry_price) > 0.25):
+                    cancel_reason = f"{tf.upper()} setup replaced (old @ ${entry_price:.2f} -> new {new_dir} @ ${new_entry:.2f})"
+
+        if cancel_reason:
+            if cancel_pending_order(o.ticket, f"{lane['name']} {cancel_reason}"):
+                state["managed_tickets"].pop(t_key, None)
+                save_state(state)
+                continue
+
+        remaining.append(o)
+
+    return remaining
+
+
+def manual_clear_pending(target_tf="all"):
+    """CLI 1-click option: cancel pending bot limit orders in MT5 & reset locked chart entries."""
+    mt5_path = r"C:\Program Files\MetaTrader 5\terminal64.exe"
+    if not (mt5.initialize(path=mt5_path) if os.path.exists(mt5_path) else mt5.initialize()):
+        print(f"[ERROR] Cannot connect to MT5: {mt5.last_error()}")
+        return
+    broker_sym = resolve_broker_symbol(SYMBOL)
+    target = (target_tf or "all").strip().lower()
+    target_magics = (
+        {MAGIC_SCALP_5M} if target == "5m"
+        else {MAGIC_SWING} if target in ("15m", "1h", "swing")
+        else ALL_MAGICS
+    )
+    orders = [o for o in (mt5.orders_get(symbol=broker_sym) or []) if o.magic in target_magics]
+    state = load_state()
+    if not orders:
+        print(f"[INFO] No pending bot limit orders found for '{target}'.")
+    for o in orders:
+        if cancel_pending_order(o.ticket, f"Manual --clear {target}"):
+            meta = state.get("managed_tickets", {}).pop(str(o.ticket), None)
+            if meta and meta.get("setup_id") in state.get("executed_setup_ids", []):
+                state["executed_setup_ids"].remove(meta["setup_id"])
+    save_state(state)
+    # Also reset locked chart entry on local backend so fresh POI can be analyzed immediately
+    try:
+        q = f"?symbol={SYMBOL}" + (f"&tf={target}" if target in ("5m", "15m", "1h", "4h", "1d") else "")
+        http_session.post(f"{LOCAL_API_BASE}/api/reset-entry{q}", timeout=2.5)
+        print(f"[OK] Cleared locked chart entries on local terminal ({target.upper()}).")
+    except Exception:
+        pass
+    mt5.shutdown()
+
+
 def connect_mt5_with_retry():
     mt5_path = r"C:\Program Files\MetaTrader 5\terminal64.exe"
     while True:
@@ -616,19 +719,9 @@ def main():
             for lane in LANES:
                 open_pos = get_lane_positions(broker_sym, lane["magic"])
                 pend_ord = get_lane_pending_orders(broker_sym, lane["magic"])
+                pend_ord = check_and_clear_failed_pending_orders(broker_sym, lane, pend_ord, mtf_data, bid, tick.ask if tick else bid, state)
                 total_open_pos += len(open_pos)
                 total_pending_ord += len(pend_ord)
-
-                # Cancel stale pending order if its TF switched back to STAND ASIDE
-                if pend_ord and mtf_data:
-                    tfs_map = mtf_data.get("timeframes") or {}
-                    for o in pend_ord:
-                        meta = state["managed_tickets"].get(str(o.ticket))
-                        if meta:
-                            tf_row = tfs_map.get(meta.get("tf"))
-                            sa_row = (tf_row or {}).get("standAside") or {}
-                            if not sa_row.get("canTrade"):
-                                cancel_pending_order(o.ticket, f"{lane['name']} {meta.get('tf','').upper()} switched to STAND ASIDE")
 
                 if open_pos:
                     pnl = sum(p.profit for p in open_pos)
@@ -691,4 +784,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if "--clear" in sys.argv:
+        idx = sys.argv.index("--clear")
+        tf_arg = sys.argv[idx + 1] if idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("--") else "all"
+        manual_clear_pending(tf_arg)
+    else:
+        main()
