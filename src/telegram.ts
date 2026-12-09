@@ -469,28 +469,38 @@ export async function checkAndBroadcastSetup(signal: {
     return null;
   }
 
-  // Standardize timeframe step in seconds to avoid micro-tick timestamp drift
-  const stepSec = tf === '1h' ? 3600 : tf === '15m' ? 900 : tf === '5m' ? 300 : 60;
+  // Deduplicate strictly by unique locked setup (symbol + tf + direction + entry price) AND time bucket
+  // Lock synchronously BEFORE awaiting network fetch so concurrent calls can NEVER send duplicates!
+  const stepSec = tf === '1d' ? 86400 : tf === '4h' ? 14400 : tf === '1h' ? 3600 : tf === '15m' ? 900 : 300;
   const normalizedBarTime = Math.floor(signal.time / stepSec) * stepSec;
+  const entrySig = Number(signal.entry || 0).toFixed(1);
   const alertKey = `${signal.symbol}:${tf}:${normalizedBarTime}:${signal.type}:ENTRY`;
-  if (sentAlertCache.has(alertKey)) {
-    return null; // Already broadcasted
+  const entryLockKey = `${signal.symbol}:${tf}:${signal.type}:${entrySig}:ENTRY`;
+  if (sentAlertCache.has(alertKey) || sentAlertCache.has(entryLockKey)) {
+    return null; // Already broadcasted or currently in-flight
   }
+
+  // Acquire synchronous in-flight dedup lock BEFORE network call
+  sentAlertCache.add(alertKey);
+  sentAlertCache.add(entryLockKey);
+  saveSentAlertCache(sentAlertCache);
 
   const messageHtml = formatTelegramSignalCard(signal);
   const result = await sendTelegramMessage(messageHtml);
 
   if (result.success) {
-    sentAlertCache.add(alertKey);
+    console.log(`[Telegram] 🚀 Broadcasted High-Confidence A+ setup: ${signal.symbol} [${signal.timeframe}] ${signal.type} @ ${entrySig}`);
+  } else {
+    sentAlertCache.delete(alertKey);
+    sentAlertCache.delete(entryLockKey);
     saveSentAlertCache(sentAlertCache);
-    console.log(`[Telegram] 🚀 Broadcasted High-Confidence A+ setup: ${signal.symbol} [${signal.timeframe}] ${signal.type}`);
   }
 
   return result;
 }
 
 /**
- * Check and broadcast milestone notifications (TP1 hit / TP2 hit) without duplicates
+ * Check and broadcast milestone notifications (ACTIVATED / TP1 / TP2 / BE_EXIT / SL) without duplicates
  */
 export async function checkAndBroadcastMilestone(milestone: {
   symbol: string;
@@ -517,20 +527,29 @@ export async function checkAndBroadcastMilestone(milestone: {
     return null;
   }
 
-  const stepSec = tf === '1h' ? 3600 : tf === '15m' ? 900 : tf === '5m' ? 300 : 60;
+  const stepSec = tf === '1d' ? 86400 : tf === '4h' ? 14400 : tf === '1h' ? 3600 : tf === '15m' ? 900 : 300;
   const normalizedBarTime = Math.floor(milestone.signalTime / stepSec) * stepSec;
+  const entrySig = Number(milestone.entry || 0).toFixed(1);
   const alertKey = `${milestone.symbol}:${tf}:${normalizedBarTime}:${milestone.type}:${milestone.stage}`;
-  if (sentAlertCache.has(alertKey)) {
+  const entryLockKey = `${milestone.symbol}:${tf}:${milestone.type}:${entrySig}:${milestone.stage}`;
+  if (sentAlertCache.has(alertKey) || sentAlertCache.has(entryLockKey)) {
     return null;
   }
+
+  // Acquire synchronous in-flight dedup lock BEFORE network call
+  sentAlertCache.add(alertKey);
+  sentAlertCache.add(entryLockKey);
+  saveSentAlertCache(sentAlertCache);
 
   const messageHtml = formatTelegramMilestone(milestone);
   const result = await sendTelegramMessage(messageHtml);
 
   if (result.success) {
-    sentAlertCache.add(alertKey);
+    console.log(`[Telegram] 🎯 Broadcasted milestone ${milestone.stage}: ${milestone.symbol} [${milestone.timeframe}] @ ${entrySig}`);
+  } else {
+    sentAlertCache.delete(alertKey);
+    sentAlertCache.delete(entryLockKey);
     saveSentAlertCache(sentAlertCache);
-    console.log(`[Telegram] 🎯 Broadcasted milestone ${milestone.stage}: ${milestone.symbol} [${milestone.timeframe}]`);
   }
 
   return result;
