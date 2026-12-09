@@ -1,21 +1,24 @@
 """
-Indecator Institutional MT5 Auto-Trader — Strict Stand-Aside Edition
-====================================================================
-Rules enforced on XAUUSD (XAUUSDc):
-- Timeframes: 15m & 1h (Strict Stand-Aside Mode: >= 4/5 confirmations + Grade A/A+ + valid FVG/iFVG/OB POI)
-- Max concurrent trades: STRICTLY 1 locked position OR 1 pending limit order at a time
-- Position size: Fixed 0.01 Lots (configurable via --lot)
-- Execution: Pending LIMIT order at exact locked POI (or Market if price already at POI within $0.35)
-- Trade Management:
-    * Hard SL: 5 - 10 pts structural invalidation (from engine)
-    * +1R Trigger: Automatically moves SL to Breakeven (+0.05 safety buffer)
-    * TP1 (1:2): Closes 50% partial if volume >= 2*min_lot, otherwise locks +0.5R profit protection
-    * Full TP2: 1:2 to 1:10 structural liquidity runner
-- Daily Safety: 2-loss consecutive circuit breaker & max spread guard (<= 35 pts)
-- Usage:
-    python mt5_autotrader.py                  # Live MT5 trading (requires Algo Trading ON)
-    python mt5_autotrader.py --dry-run        # Simulation mode (no real orders placed)
-    python mt5_autotrader.py --lot 0.02       # Custom lot size (enables 50% partial close at TP1)
+Indecator Institutional MT5 Auto-Trader — Dual-Lane Strict Stand-Aside Edition
+==============================================================================
+Two independent Strict Stand-Aside execution lanes on XAUUSD (XAUUSDc):
+  1. SWING LANE (1H & 15M) — Magic 992605 | Fixed 0.05 Lots | Max 1 Locked Trade
+     * Limit at locked FVG/iFVG/OB POI (or Market within $0.35)
+     * Auto BE @ +1R | Closes 50% partial (0.02 lots) at TP1 (1:2) | 0.03 lots runner to Full TP2
+  2. SCALP LANE (5M)       — Magic 992606 | Fixed 0.01 Lots | Max 1 Locked Trade
+     * Limit at locked FVG/iFVG/OB POI (or Market within $0.35)
+     * Auto BE @ +1R | Locks +0.5R profit protection at TP1 (1:2) | Runner to Full TP2 (1:2-1:5)
+
+Strict Stand-Aside Rules enforced on BOTH lanes:
+  * Minimum 4/5 confirmations + Grade A or A+ + valid FVG/iFVG/OB POI + R:R >= 1:2
+  * Zero entry when NO SETUP / LOW CONFIDENCE / NO TRADE
+  * Auto-cancels stale pending limit if that timeframe flips back to Stand-Aside
+  * Daily 2-loss consecutive circuit breaker & max spread guard (<= $3.50)
+
+Usage:
+  python mt5_autotrader.py                       # Live Dual-Lane MT5 Execution
+  python mt5_autotrader.py --dry-run             # Simulation mode (no real orders)
+  python mt5_autotrader.py --lot 0.05 --scalp-lot 0.01
 """
 
 import io
@@ -24,6 +27,7 @@ import sys
 import json
 import time
 import math
+import atexit
 import requests
 import MetaTrader5 as mt5
 
@@ -37,34 +41,84 @@ if sys.platform == "win32":
 LOCAL_API_BASE = os.environ.get("INDECATOR_LOCAL_BASE", "http://127.0.0.1:3000")
 CLOUD_API_BASE = os.environ.get("INDECATOR_CLOUD_BASE", "https://indecator-lke5.vercel.app")
 SYMBOL = "XAUUSD"
-ALLOWED_TIMEFRAMES = ["1h", "15m"]  # Priority order: 1H institutional first, then 15M primary
-LOT_SIZE = 0.05
-MAX_CONCURRENT_TRADES = 1
+
+SWING_LOT_SIZE = 0.05
+SCALP_5M_LOT_SIZE = 0.01
+MAGIC_SWING = 992605
+MAGIC_SCALP_5M = 992606
+
 MAX_SPREAD_POINTS = 3.50            # $3.50 (35 pips) max spread guard for Gold
-MARKET_TAP_TOLERANCE = 0.35         # If live price is within $0.35 of locked POI, enter Market instead of Limit
+MARKET_TAP_TOLERANCE = 0.35         # If live price is within $0.35 of locked POI, enter Market
 BE_BUFFER = 0.05                    # Move SL to Entry +/- $0.05 at +1R to cover spread/commission
-MAGIC_NUMBER = 992605
 POLL_INTERVAL_SEC = 1.5
 MAX_CONSECUTIVE_LOSSES = 2
-STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "mt5_autotrader_state.json")
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATE_FILE = os.path.join(BASE_DIR, "data", "mt5_autotrader_state.json")
+LOCK_FILE = os.path.join(BASE_DIR, "data", "mt5_autotrader.pid")
 DRY_RUN = "--dry-run" in sys.argv
 
 if "--lot" in sys.argv:
     try:
-        LOT_SIZE = max(0.01, float(sys.argv[sys.argv.index("--lot") + 1]))
+        SWING_LOT_SIZE = max(0.01, float(sys.argv[sys.argv.index("--lot") + 1]))
     except Exception:
         pass
 
-if "--tfs" in sys.argv:
+if "--scalp-lot" in sys.argv:
     try:
-        raw_tfs = sys.argv[sys.argv.index("--tfs") + 1]
-        parsed = [t.strip().lower() for t in raw_tfs.split(",") if t.strip().lower() in ("5m", "15m", "1h", "4h", "1d")]
-        if parsed:
-            ALLOWED_TIMEFRAMES = parsed
+        SCALP_5M_LOT_SIZE = max(0.01, float(sys.argv[sys.argv.index("--scalp-lot") + 1]))
     except Exception:
         pass
+
+LANES = [
+    {
+        "name": "SWING",
+        "tfs": ["1h", "15m"],
+        "lot": SWING_LOT_SIZE,
+        "magic": MAGIC_SWING,
+    },
+    {
+        "name": "SCALP_5M",
+        "tfs": ["5m"],
+        "lot": SCALP_5M_LOT_SIZE,
+        "magic": MAGIC_SCALP_5M,
+    },
+]
+ALL_MAGICS = {lane["magic"] for lane in LANES}
 
 http_session = requests.Session()
+
+
+def acquire_single_instance_lock():
+    os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
+    if os.path.exists(LOCK_FILE):
+        try:
+            old_pid = int(open(LOCK_FILE, "r", encoding="utf-8").read().strip())
+            if old_pid != os.getpid():
+                import psutil
+                if psutil.pid_exists(old_pid):
+                    p = psutil.Process(old_pid)
+                    cmd = " ".join(p.cmdline()).lower()
+                    if "mt5_autotrader" in cmd or "run_scalper" in cmd:
+                        print(f"[INFO] Stopping duplicate auto-trader instance (PID {old_pid})...")
+                        p.terminate()
+                        try:
+                            p.wait(timeout=3)
+                        except Exception:
+                            p.kill()
+        except Exception:
+            pass
+    with open(LOCK_FILE, "w", encoding="utf-8") as f:
+        f.write(str(os.getpid()))
+
+    def _cleanup():
+        try:
+            if os.path.exists(LOCK_FILE) and open(LOCK_FILE).read().strip() == str(os.getpid()):
+                os.remove(LOCK_FILE)
+        except Exception:
+            pass
+
+    atexit.register(_cleanup)
 
 
 def load_state():
@@ -85,9 +139,8 @@ def load_state():
 def save_state(state):
     try:
         os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
-        # Keep executed_setup_ids bounded
-        if len(state.get("executed_setup_ids", [])) > 100:
-            state["executed_setup_ids"] = state["executed_setup_ids"][-100:]
+        if len(state.get("executed_setup_ids", [])) > 150:
+            state["executed_setup_ids"] = state["executed_setup_ids"][-150:]
         with open(STATE_FILE, "w", encoding="utf-8") as f:
             json.dump(state, f, indent=2)
     except Exception:
@@ -122,9 +175,9 @@ def get_filling_mode(broker_sym):
     if not info:
         return mt5.ORDER_FILLING_IOC
     fm = info.filling_mode
-    if fm & 2:  # SYMBOL_FILLING_IOC
+    if fm & 2:
         return mt5.ORDER_FILLING_IOC
-    if fm & 1:  # SYMBOL_FILLING_FOK
+    if fm & 1:
         return mt5.ORDER_FILLING_FOK
     return mt5.ORDER_FILLING_RETURN
 
@@ -137,22 +190,21 @@ def normalize_volume(broker_sym, desired_vol):
     vmax = info.volume_max or 100.0
     vstep = info.volume_step or 0.01
     steps = math.floor((desired_vol + 1e-9) / vstep)
-    vol = max(vmin, min(vmax, round(steps * vstep, 4)))
-    return vol
+    return max(vmin, min(vmax, round(steps * vstep, 4)))
 
 
-def get_our_positions(broker_sym):
+def get_lane_positions(broker_sym, magic):
     pos = mt5.positions_get(symbol=broker_sym)
     if not pos:
         return []
-    return [p for p in pos if p.magic == MAGIC_NUMBER]
+    return [p for p in pos if p.magic == magic]
 
 
-def get_our_pending_orders(broker_sym):
+def get_lane_pending_orders(broker_sym, magic):
     orders = mt5.orders_get(symbol=broker_sym)
     if not orders:
         return []
-    return [o for o in orders if o.magic == MAGIC_NUMBER]
+    return [o for o in orders if o.magic == magic]
 
 
 def fetch_mtf_signals():
@@ -168,7 +220,7 @@ def fetch_mtf_signals():
 
 def post_status_heartbeat(status_payload):
     try:
-        http_session.post(f"{LOCAL_API_BASE}/api/mt5/autotrader", json=status_payload, timeout=1.0)
+        http_session.post(f"{LOCAL_API_BASE}/api/mt5/autotrader", json=status_payload, timeout=1.5)
     except Exception:
         pass
 
@@ -188,7 +240,7 @@ def cancel_pending_order(order_ticket, reason=""):
     return False
 
 
-def place_strict_setup_order(broker_sym, tf, setup, state):
+def place_lane_order(broker_sym, lane, tf, setup, state):
     info = mt5.symbol_info(broker_sym)
     tick = mt5.symbol_info_tick(broker_sym)
     if not info or not tick:
@@ -197,7 +249,7 @@ def place_strict_setup_order(broker_sym, tf, setup, state):
     digits = info.digits
     spread_dollars = round(tick.ask - tick.bid, digits)
     if spread_dollars > MAX_SPREAD_POINTS:
-        print(f"\n[GUARD] Spread ${spread_dollars:.2f} > max ${MAX_SPREAD_POINTS:.2f} — skipping {tf.upper()} entry")
+        print(f"\n[GUARD] Spread ${spread_dollars:.2f} > max ${MAX_SPREAD_POINTS:.2f} — skipping {lane['name']} {tf.upper()}")
         return False
 
     is_buy = setup["direction"] == "LONG"
@@ -209,24 +261,19 @@ def place_strict_setup_order(broker_sym, tf, setup, state):
     rr_ratio = abs(tp2 - entry) / max(0.01, risk_dist)
     setup_id = setup["id"]
 
-    # Strict geometry & R:R validation
     if risk_dist < 4.0 or risk_dist > 12.0 or rr_ratio < 1.95:
-        print(f"\n[GUARD] Invalid geometry on {tf.upper()}: SL dist=${risk_dist:.2f}, R:R=1:{rr_ratio:.1f}")
+        print(f"\n[GUARD] Invalid geometry on {tf.upper()}: SL=${risk_dist:.2f}, R:R=1:{rr_ratio:.1f}")
         return False
     if (is_buy and (sl >= entry or tp2 <= entry)) or ((not is_buy) and (sl <= entry or tp2 >= entry)):
-        print(f"\n[GUARD] Inverted SL/TP geometry on {tf.upper()} — blocked")
         return False
 
-    vol = normalize_volume(broker_sym, LOT_SIZE)
+    vol = normalize_volume(broker_sym, lane["lot"])
     live_price = tick.ask if is_buy else tick.bid
     dist_to_entry = abs(live_price - entry)
 
-    # Decide: Pending LIMIT at locked POI vs Market if price is right at POI (or already tapped)
     use_market = dist_to_entry <= MARKET_TAP_TOLERANCE
     if not use_market:
-        # BUY_LIMIT requires entry < ask; SELL_LIMIT requires entry > bid
         if is_buy and entry >= tick.ask:
-            # Price already dipped below BUY POI — enter Market if still above SL + 50% buffer
             if tick.ask > sl + risk_dist * 0.5:
                 use_market = True
             else:
@@ -249,7 +296,7 @@ def place_strict_setup_order(broker_sym, tf, setup, state):
             "sl": sl,
             "tp": tp2,
             "deviation": 30,
-            "magic": MAGIC_NUMBER,
+            "magic": lane["magic"],
             "comment": comment,
             "type_time": mt5.ORDER_TIME_GTC,
             "type_filling": get_filling_mode(broker_sym),
@@ -265,7 +312,7 @@ def place_strict_setup_order(broker_sym, tf, setup, state):
             "price": order_price,
             "sl": sl,
             "tp": tp2,
-            "magic": MAGIC_NUMBER,
+            "magic": lane["magic"],
             "comment": comment,
             "type_time": mt5.ORDER_TIME_GTC,
             "type_filling": mt5.ORDER_FILLING_RETURN,
@@ -274,8 +321,8 @@ def place_strict_setup_order(broker_sym, tf, setup, state):
 
     if DRY_RUN:
         print(
-            f"\n[DRY-RUN ORDER] {tf.upper()} {kind_label} {vol} lots {broker_sym} @ ${order_price:.2f} "
-            f"| SL ${sl:.2f} | TP1 ${tp1:.2f} (1:2) | TP2 ${tp2:.2f} (1:{rr_ratio:.1f}) | POI={setup.get('zoneType')}"
+            f"\n[DRY-RUN {lane['name']}] {tf.upper()} {kind_label} {vol:.2f} lots {broker_sym} @ ${order_price:.2f} "
+            f"| SL ${sl:.2f} | TP1 ${tp1:.2f} | TP2 ${tp2:.2f} (1:{rr_ratio:.1f})"
         )
         state["executed_setup_ids"].append(setup_id)
         save_state(state)
@@ -286,6 +333,8 @@ def place_strict_setup_order(broker_sym, tf, setup, state):
         ticket = str(res.order)
         be_trigger = round(order_price + risk_dist if is_buy else order_price - risk_dist, digits)
         state["managed_tickets"][ticket] = {
+            "lane": lane["name"],
+            "magic": lane["magic"],
             "setup_id": setup_id,
             "tf": tf,
             "direction": "BUY" if is_buy else "SELL",
@@ -303,21 +352,25 @@ def place_strict_setup_order(broker_sym, tf, setup, state):
         state["executed_setup_ids"].append(setup_id)
         save_state(state)
         print(
-            f"\n[EXECUTED] #{ticket} {tf.upper()} {kind_label} {vol} lots {broker_sym} @ ${order_price:.2f} "
+            f"\n[EXECUTED {lane['name']}] #{ticket} {tf.upper()} {kind_label} {vol:.2f} lots {broker_sym} @ ${order_price:.2f} "
             f"| SL ${sl:.2f} (-${risk_dist:.2f}) | BE@+1R ${be_trigger:.2f} | TP1 ${tp1:.2f} | TP2 ${tp2:.2f} (1:{rr_ratio:.1f})"
         )
         return True
 
     err_code = getattr(res, "retcode", -1)
     err_msg = getattr(res, "comment", str(res))
-    print(f"\n[ORDER ERROR] {kind_label} failed: {err_msg} (code {err_code})")
+    print(f"\n[ORDER ERROR {lane['name']}] {kind_label} failed: {err_msg} (code {err_code})")
     return False
 
 
 def manage_open_positions(broker_sym, state):
-    positions = get_our_positions(broker_sym)
+    pos_all = mt5.positions_get(symbol=broker_sym)
+    if not pos_all:
+        return
+    positions = [p for p in pos_all if p.magic in ALL_MAGICS]
     if not positions:
         return
+
     info = mt5.symbol_info(broker_sym)
     tick = mt5.symbol_info_tick(broker_sym)
     if not info or not tick:
@@ -334,11 +387,13 @@ def manage_open_positions(broker_sym, state):
         cur = tick.bid if is_buy else tick.ask
 
         if not meta:
-            # Recover metadata if ticket was filled from a pending limit order (ticket ID matches order ID in MT5!)
             risk_dist = abs(entry - p.sl) if p.sl > 0 else 7.0
+            lane_name = "SCALP_5M" if p.magic == MAGIC_SCALP_5M else "SWING"
             meta = {
+                "lane": lane_name,
+                "magic": p.magic,
                 "setup_id": p.comment or t_key,
-                "tf": "15m",
+                "tf": "5m" if p.magic == MAGIC_SCALP_5M else "1h",
                 "direction": "BUY" if is_buy else "SELL",
                 "entry": entry,
                 "initial_sl": p.sl,
@@ -356,6 +411,7 @@ def manage_open_positions(broker_sym, state):
 
         risk_dist = max(1.0, float(meta.get("risk_dist", 7.0)))
         gain = (cur - entry) if is_buy else (entry - cur)
+        lane_tag = meta.get("lane", "SWING")
 
         # 1. Auto Breakeven at +1R
         if (not meta.get("be_moved")) and gain >= risk_dist:
@@ -372,12 +428,12 @@ def manage_open_positions(broker_sym, state):
                 if res and res.retcode == mt5.TRADE_RETCODE_DONE:
                     meta["be_moved"] = True
                     save_state(state)
-                    print(f"\n[BE PROTECTED] #{p.ticket} hit +1R (+${gain:.2f}) -> SL moved to BE ${be_sl:.2f}")
+                    print(f"\n[BE PROTECTED {lane_tag}] #{p.ticket} hit +1R (+${gain:.2f}) -> SL moved to BE ${be_sl:.2f}")
             elif not needs_move:
                 meta["be_moved"] = True
                 save_state(state)
 
-        # 2. TP1 (1:2) Handling: Close 50% partial if volume >= 2*min_lot, else lock +0.5R profit protection
+        # 2. TP1 (1:2): Close 50% partial if volume >= 2*min_lot (e.g. 0.05 -> close 0.02, hold 0.03); else lock +0.5R
         if (not meta.get("tp1_handled")) and gain >= risk_dist * 2.0:
             if p.volume >= vmin * 2.0 - 1e-9:
                 half_vol = max(vmin, math.floor(((p.volume * 0.5) + 1e-9) / vstep) * vstep)
@@ -391,7 +447,7 @@ def manage_open_positions(broker_sym, state):
                         "position": p.ticket,
                         "price": tick.bid if is_buy else tick.ask,
                         "deviation": 30,
-                        "magic": MAGIC_NUMBER,
+                        "magic": p.magic,
                         "comment": "SA|TP1 50%",
                         "type_time": mt5.ORDER_TIME_GTC,
                         "type_filling": get_filling_mode(broker_sym),
@@ -400,9 +456,8 @@ def manage_open_positions(broker_sym, state):
                     if res and res.retcode == mt5.TRADE_RETCODE_DONE:
                         meta["tp1_handled"] = True
                         save_state(state)
-                        print(f"\n[TP1 1:2 HIT] #{p.ticket} closed 50% ({half_vol} lots) @ ${res.price:.2f} | Runner riding to TP2 ${p.tp:.2f}")
+                        print(f"\n[TP1 1:2 HIT {lane_tag}] #{p.ticket} closed 50% ({half_vol:.2f} lots) @ ${res.price:.2f} | Runner riding to TP2 ${p.tp:.2f}")
             else:
-                # Micro-lot (0.01) cannot split into 0.005 — lock +0.5R guaranteed profit on SL & let runner ride to TP2
                 lock_sl = round(entry + risk_dist * 0.5 if is_buy else entry - risk_dist * 0.5, digits)
                 needs_move = (is_buy and (p.sl == 0 or lock_sl > p.sl + 0.01)) or ((not is_buy) and (p.sl == 0 or lock_sl < p.sl - 0.01))
                 if needs_move and not DRY_RUN:
@@ -417,17 +472,16 @@ def manage_open_positions(broker_sym, state):
                         meta["tp1_handled"] = True
                         meta["be_moved"] = True
                         save_state(state)
-                        print(f"\n[TP1 1:2 HIT] #{p.ticket} (0.01 min lot) -> SL locked at +0.5R (${lock_sl:.2f}), runner targeting TP2 ${p.tp:.2f}")
+                        print(f"\n[TP1 1:2 HIT {lane_tag}] #{p.ticket} (0.01 lot) -> SL locked at +0.5R (${lock_sl:.2f}), runner targeting TP2 ${p.tp:.2f}")
                 else:
                     meta["tp1_handled"] = True
                     save_state(state)
 
 
 def update_closed_trade_breaker(broker_sym, state):
-    """Detect closed tickets from our magic number to update consecutive daily loss circuit breaker."""
-    open_ids = {str(p.ticket) for p in get_our_positions(broker_sym)}
-    pend_ids = {str(o.ticket) for o in get_our_pending_orders(broker_sym)}
-    active_ids = open_ids | pend_ids
+    pos_all = mt5.positions_get(symbol=broker_sym) or []
+    ord_all = mt5.orders_get(symbol=broker_sym) or []
+    active_ids = {str(p.ticket) for p in pos_all if p.magic in ALL_MAGICS} | {str(o.ticket) for o in ord_all if o.magic in ALL_MAGICS}
 
     stale_keys = [k for k in list(state["managed_tickets"].keys()) if k not in active_ids]
     for k in stale_keys:
@@ -440,21 +494,20 @@ def update_closed_trade_breaker(broker_sym, state):
                 net_profit = sum(d.profit + d.swap + d.commission for d in deals)
                 if net_profit < -0.50:
                     state["consecutive_losses_today"] = state.get("consecutive_losses_today", 0) + 1
-                    print(f"\n[CLOSED SL] #{k} PnL=${net_profit:+.2f} | Daily losses: {state['consecutive_losses_today']}/{MAX_CONSECUTIVE_LOSSES}")
+                    print(f"\n[CLOSED SL {meta.get('lane','')}] #{k} PnL={net_profit:+.2f} | Daily losses: {state['consecutive_losses_today']}/{MAX_CONSECUTIVE_LOSSES}")
                 else:
                     state["consecutive_losses_today"] = 0
-                    print(f"\n[CLOSED WIN/BE] #{k} PnL=${net_profit:+.2f} | Unlocked for next qualified setup")
+                    print(f"\n[CLOSED WIN/BE {meta.get('lane','')}] #{k} PnL={net_profit:+.2f} | Lane unlocked for next setup")
         except Exception:
             pass
         save_state(state)
 
 
-def pick_best_qualified_setup(mtf_data, state):
-    """Return (tf, locked_zone_dict, sa_dict) for the highest-priority qualified Strict Stand-Aside setup."""
+def pick_qualified_setup_for_tfs(mtf_data, tf_list, state):
     tfs = (mtf_data or {}).get("timeframes") or {}
     executed = set(state.get("executed_setup_ids", []))
 
-    for tf in ALLOWED_TIMEFRAMES:
+    for tf in tf_list:
         row = tfs.get(tf)
         if not row:
             continue
@@ -465,7 +518,6 @@ def pick_best_qualified_setup(mtf_data, state):
         et = row.get("entryTiming") or {}
         lc = et.get("lifecycle") or {}
 
-        # Strict Stand-Aside Verification (all 4 rules enforced client-side too!)
         if not sa.get("canTrade"):
             continue
         if direction not in ("LONG", "SHORT"):
@@ -511,22 +563,20 @@ def connect_mt5_with_retry():
                 return acc
         err = mt5.last_error()
         print(f"\n[MT5 WAIT] Cannot connect to MetaTrader 5: {err}")
-        if err and err[0] == -6:
-            print("  -> ACTION REQUIRED IN METATRADER 5:")
-            print("     1. Open MetaTrader 5 and log in to your Exness account (check green connection bars bottom-right).")
-            print("     2. Press Ctrl+E (Algo Trading button must be GREEN) & enable Tools -> Options -> Expert Advisors -> Allow algorithmic trading.")
-        print("  -> Retrying automatically in 5 seconds...")
+        print("  -> Ensure MetaTrader 5 is logged in & Algo Trading (Ctrl+E) is GREEN. Retrying in 5s...")
         time.sleep(5.0)
 
 
 def main():
-    print("=" * 72)
-    print("  INDECATOR MT5 AUTO-TRADER — STRICT STAND-ASIDE MODE")
-    print(f"  Timeframes : {', '.join(t.upper() for t in ALLOWED_TIMEFRAMES)} | Min 4/5 Conf + Grade A/A+ + Valid POI + >=1:2 R:R")
-    print(f"  Sizing     : Fixed {LOT_SIZE:.2f} Lots | Max Concurrent: {MAX_CONCURRENT_TRADES} Locked Trade")
-    print(f"  Protection : Auto BE @ +1R | TP1 (1:2) Partial/Lock | Full TP2 (1:2-1:10)")
-    print(f"  Mode       : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
-    print("=" * 72)
+    acquire_single_instance_lock()
+
+    print("=" * 76)
+    print("  INDECATOR MT5 AUTO-TRADER — DUAL-LANE STRICT STAND-ASIDE MODE")
+    print(f"  Lane 1 (SWING)    : 1H & 15M | Fixed {SWING_LOT_SIZE:.2f} Lots | Max 1 Locked Trade (50% Partial @ TP1)")
+    print(f"  Lane 2 (SCALP 5M) : 5M       | Fixed {SCALP_5M_LOT_SIZE:.2f} Lots | Max 1 Locked Trade (+0.5R Lock @ TP1)")
+    print("  Strict Filter     : >= 4/5 Conf + Grade A/A+ + Valid FVG/iFVG/OB POI + >= 1:2 R:R")
+    print(f"  Mode              : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
+    print("=" * 76)
 
     acc = connect_mt5_with_retry()
     broker_sym = resolve_broker_symbol(SYMBOL)
@@ -550,56 +600,59 @@ def main():
             algo_ok = bool(term.trade_allowed and acc.trade_allowed)
             tick = mt5.symbol_info_tick(broker_sym)
             bid = tick.bid if tick else 0.0
-            ask = tick.ask if tick else 0.0
 
-            # 1. Manage active open position (BE @ +1R, TP1 partial/lock, closed breaker)
+            # 1. Manage active open positions across BOTH lanes (BE @ +1R, TP1 partial/lock, closed breaker)
             manage_open_positions(broker_sym, state)
             update_closed_trade_breaker(broker_sym, state)
 
-            open_pos = get_our_positions(broker_sym)
-            pending_orders = get_our_pending_orders(broker_sym)
-            total_active = len(open_pos) + len(pending_orders)
-
             # 2. Fetch live Strict Stand-Aside signals from Indecator backend
-            mtf_data, api_used = fetch_mtf_signals()
-
-            # 3. Cancel stale pending order if that timeframe switched to STAND ASIDE
-            if pending_orders and mtf_data:
-                tfs_map = mtf_data.get("timeframes") or {}
-                for o in pending_orders:
-                    meta = state["managed_tickets"].get(str(o.ticket))
-                    if meta:
-                        tf_row = tfs_map.get(meta.get("tf"))
-                        sa_row = (tf_row or {}).get("standAside") or {}
-                        if not sa_row.get("canTrade"):
-                            cancel_pending_order(o.ticket, f"{meta.get('tf','').upper()} switched to STAND ASIDE ({sa_row.get('label')})")
-
-            # 4. Evaluate new entry ONLY when 0 positions and 0 pending orders are open
+            mtf_data, _ = fetch_mtf_signals()
             breaker_tripped = state.get("consecutive_losses_today", 0) >= MAX_CONSECUTIVE_LOSSES
-            status_summary = "SCANNING"
-            if open_pos:
-                pnl = sum(p.profit for p in open_pos)
-                status_summary = f"ACTIVE 1/1 (#{open_pos[0].ticket} PnL ${pnl:+.2f})"
-            elif pending_orders:
-                status_summary = f"LIMIT PENDING 1/1 (#{pending_orders[0].ticket} @ ${pending_orders[0].price_open:.2f})"
-            elif breaker_tripped:
-                status_summary = f"CIRCUIT BREAKER ({state['consecutive_losses_today']}/{MAX_CONSECUTIVE_LOSSES} LOSSES)"
-            elif not algo_ok and not DRY_RUN:
-                status_summary = "ALGO OFF (PRESS CTRL+E IN MT5)"
-            elif mtf_data:
-                tf_pick, setup_pick, sa_pick = pick_best_qualified_setup(mtf_data, state)
-                if setup_pick:
-                    status_summary = f"QUALIFIED {tf_pick.upper()} {setup_pick['direction']} @ ${setup_pick['entry']:.2f}"
-                    place_strict_setup_order(broker_sym, tf_pick, setup_pick, state)
-                else:
-                    tfs_map = mtf_data.get("timeframes") or {}
-                    labels = [
-                        f"{t.upper()}:{(tfs_map.get(t,{}).get('standAside') or {}).get('decision','WAIT')}"
-                        for t in ALLOWED_TIMEFRAMES
-                    ]
-                    status_summary = "STAND ASIDE (" + " | ".join(labels) + ")"
 
-            # 5. Send heartbeat to local dashboard every 3s
+            lane_summaries = []
+            total_open_pos = 0
+            total_pending_ord = 0
+
+            for lane in LANES:
+                open_pos = get_lane_positions(broker_sym, lane["magic"])
+                pend_ord = get_lane_pending_orders(broker_sym, lane["magic"])
+                total_open_pos += len(open_pos)
+                total_pending_ord += len(pend_ord)
+
+                # Cancel stale pending order if its TF switched back to STAND ASIDE
+                if pend_ord and mtf_data:
+                    tfs_map = mtf_data.get("timeframes") or {}
+                    for o in pend_ord:
+                        meta = state["managed_tickets"].get(str(o.ticket))
+                        if meta:
+                            tf_row = tfs_map.get(meta.get("tf"))
+                            sa_row = (tf_row or {}).get("standAside") or {}
+                            if not sa_row.get("canTrade"):
+                                cancel_pending_order(o.ticket, f"{lane['name']} {meta.get('tf','').upper()} switched to STAND ASIDE")
+
+                if open_pos:
+                    pnl = sum(p.profit for p in open_pos)
+                    lane_summaries.append(f"{lane['name']}:ACTIVE #{open_pos[0].ticket}({pnl:+.1f})")
+                elif pend_ord:
+                    lane_summaries.append(f"{lane['name']}:LIMIT #{pend_ord[0].ticket}@{pend_ord[0].price_open:.2f}({pend_ord[0].volume_current:.2f}L)")
+                elif breaker_tripped:
+                    lane_summaries.append(f"{lane['name']}:BREAKER")
+                elif not algo_ok and not DRY_RUN:
+                    lane_summaries.append(f"{lane['name']}:ALGO_OFF")
+                elif mtf_data:
+                    tf_pick, setup_pick, _ = pick_qualified_setup_for_tfs(mtf_data, lane["tfs"], state)
+                    if setup_pick:
+                        place_lane_order(broker_sym, lane, tf_pick, setup_pick, state)
+                        lane_summaries.append(f"{lane['name']}:PLACED {tf_pick.upper()}@{setup_pick['entry']:.2f}")
+                    else:
+                        tfs_map = mtf_data.get("timeframes") or {}
+                        decs = [f"{t.upper()}:{(tfs_map.get(t,{}).get('standAside') or {}).get('decision','WAIT')}" for t in lane["tfs"]]
+                        lane_summaries.append(f"{lane['name']}:FLAT({','.join(decs)})")
+                else:
+                    lane_summaries.append(f"{lane['name']}:WAIT_API")
+
+            status_line = " | ".join(lane_summaries)
+
             now = time.time()
             if now - last_hb >= 3.0:
                 last_hb = now
@@ -609,23 +662,25 @@ def main():
                     "broker": acc.company,
                     "account": acc.login,
                     "balance": round(acc.balance, 2),
+                    "currency": acc.currency,
                     "equity": round(acc.equity, 2),
                     "symbol": broker_sym,
                     "algoEnabled": algo_ok,
-                    "lotSize": LOT_SIZE,
-                    "timeframes": ALLOWED_TIMEFRAMES,
-                    "openPositions": len(open_pos),
-                    "pendingOrders": len(pending_orders),
-                    "statusText": status_summary,
+                    "swingLotSize": SWING_LOT_SIZE,
+                    "scalp5mLotSize": SCALP_5M_LOT_SIZE,
+                    "timeframes": ["1h", "15m", "5m"],
+                    "openPositions": total_open_pos,
+                    "pendingOrders": total_pending_ord,
+                    "statusText": status_line,
                     "consecutiveLossesToday": state.get("consecutive_losses_today", 0),
                     "updatedAt": int(now * 1000),
                 })
 
             algo_tag = "ALGO ON" if algo_ok else "ALGO OFF"
-            print(f"\r[{time.strftime('%H:%M:%S')}] {broker_sym} ${bid:.2f} | {algo_tag} | {status_summary}          ", end="", flush=True)
+            print(f"\r[{time.strftime('%H:%M:%S')}] {broker_sym} ${bid:.2f} | {algo_tag} | {status_line}        ", end="", flush=True)
 
         except KeyboardInterrupt:
-            print("\n\n[STOPPED] MT5 Auto-Trader stopped cleanly. Existing SL/TP levels remain active on broker.")
+            print("\n\n[STOPPED] MT5 Auto-Trader stopped cleanly. Existing broker SL/TP remain protected.")
             break
         except Exception as e:
             print(f"\n[LOOP WARN] {e}")
