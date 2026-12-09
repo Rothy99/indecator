@@ -35,6 +35,7 @@ SLOW_TIMEFRAMES = [
 ]
 
 local_session = requests.Session()
+local_session.trust_env = False  # Always post directly to 127.0.0.1 without system proxy interference
 cloud_session = requests.Session()
 
 

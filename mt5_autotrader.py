@@ -86,7 +86,9 @@ LANES = [
 ]
 ALL_MAGICS = {lane["magic"] for lane in LANES}
 
-http_session = requests.Session()
+local_http = requests.Session()
+local_http.trust_env = False  # Always connect directly to 127.0.0.1 without Windows system proxy interception
+cloud_http = requests.Session()
 
 
 def acquire_single_instance_lock():
@@ -213,18 +215,18 @@ _local_fail_streak = 0
 def fetch_mtf_signals():
     global _local_fail_streak
     try:
-        r = http_session.get(f"{LOCAL_API_BASE}/api/mtf?symbol={SYMBOL}", timeout=6.0)
+        r = local_http.get(f"{LOCAL_API_BASE}/api/mtf?symbol={SYMBOL}", timeout=6.0)
         if r.status_code == 200:
             _local_fail_streak = 0
             return r.json(), LOCAL_API_BASE
+        _local_fail_streak += 1
     except Exception:
         _local_fail_streak += 1
 
     # Only fall back to Vercel cloud if local server is genuinely down (>= 3 consecutive failures)
-    # Prevents local-vs-cloud locked entry flip-flopping on transient 1s local busy spikes!
     if _local_fail_streak >= 3:
         try:
-            r = http_session.get(f"{CLOUD_API_BASE}/api/mtf?symbol={SYMBOL}", timeout=6.0)
+            r = cloud_http.get(f"{CLOUD_API_BASE}/api/mtf?symbol={SYMBOL}", timeout=6.0)
             if r.status_code == 200:
                 return r.json(), CLOUD_API_BASE
         except Exception:
@@ -234,7 +236,7 @@ def fetch_mtf_signals():
 
 def post_status_heartbeat(status_payload):
     try:
-        http_session.post(f"{LOCAL_API_BASE}/api/mt5/autotrader", json=status_payload, timeout=1.5)
+        local_http.post(f"{LOCAL_API_BASE}/api/mt5/autotrader", json=status_payload, timeout=1.5)
     except Exception:
         pass
 
@@ -663,7 +665,7 @@ def manual_clear_pending(target_tf="all"):
     # Also reset locked chart entry on local backend so fresh POI can be analyzed immediately
     try:
         q = f"?symbol={SYMBOL}" + (f"&tf={target}" if target in ("5m", "15m", "1h", "4h", "1d") else "")
-        http_session.post(f"{LOCAL_API_BASE}/api/reset-entry{q}", timeout=2.5)
+        local_http.post(f"{LOCAL_API_BASE}/api/reset-entry{q}", timeout=2.5)
         print(f"[OK] Cleared locked chart entries on local terminal ({target.upper()}).")
     except Exception:
         pass
