@@ -43,12 +43,12 @@ def ensure_mt5_running():
         return True
     mt5_exe = r"C:\Program Files\MetaTrader 5\terminal64.exe"
     if os.path.exists(mt5_exe):
-        print("[BRIDGE] MetaTrader 5 not running — launching terminal64.exe...")
+        print("[BRIDGE] MetaTrader 5 not running — launching terminal64.exe visibly...")
         try:
-            subprocess.run(["wmic", "process", "call", "create", mt5_exe], capture_output=True)
+            os.startfile(mt5_exe)
         except Exception:
             subprocess.Popen([mt5_exe])
-        for _ in range(12):
+        for _ in range(15):
             time.sleep(1.0)
             if mt5.initialize():
                 return True
