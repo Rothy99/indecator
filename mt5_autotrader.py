@@ -532,7 +532,7 @@ def main():
     broker_sym = resolve_broker_symbol(SYMBOL)
     state = load_state()
 
-    print(f"[OK] MT5 Connected : {acc.company} | Account #{acc.login} | Balance: ${acc.balance:.2f}")
+    print(f"[OK] MT5 Connected : {acc.company} | Account #{acc.login} ({acc.server}) | Balance: {acc.balance:.2f} {acc.currency}")
     print(f"[OK] Broker Symbol : {SYMBOL} -> {broker_sym}")
     print(f"[OK] Daily Circuit : {state.get('consecutive_losses_today', 0)}/{MAX_CONSECUTIVE_LOSSES} consecutive losses today\n")
 
