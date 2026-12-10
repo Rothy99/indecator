@@ -39,7 +39,7 @@ if sys.platform == "win32":
 SYMBOL = "XAUUSD"
 MAX_SPREAD = 1.50             # Max $1.50 spread guard (blocks wide news/spike gaps)
 MAX_M1_SPIKE_RANGE = 12.00    # Pause new entries if last M1 candle exceeds $12 news spike
-MAX_ADAPTIVE_SL = 3.50        # Hard cap SL at $3.50 max (losses ALWAYS stay small!)
+MAX_ADAPTIVE_SL = 5.50        # Gold-safe SL cap ($4.00-$5.50 sits outside normal $3.67 M1 wick noise)
 FAST_TRAIL_SEC = 0.15         # ~6.6x/sec 50% Profit-Lock BE & early flow-cut management
 FLOW_POLL_SEC = 0.25          # 4x/sec live tick order-flow analysis (ultra-fast!)
 BAR_CACHE_SEC = 2.50          # Cache M1/M5 bars for 2.5s so tick IPC stays <10ms
@@ -69,9 +69,8 @@ PROFILES = {
         "require_be_for_add": True, # Strictly 1 position at risk at any moment
         "min_spacing": 0.80,
         "cooldown": 3,              # Instant 3s re-entry once flat or BE-locked
-        "sl_dist": 2.50,            # Small $2.50 base SL (ATR-adaptive hard cap $3.50)
-        "tp_dist": 6.00,            # 1:2.4 R:R -> 1 full TP pays for 2.4+ SLs!
-        "early_cut_loss": 1.40,     # Cut dead losing trade at -$1.40 if flow flips against us
+        "sl_dist": 4.00,            # Gold-safe $4.00 SL (outside normal $3.50 M1 wick noise!)
+        "tp_dist": 8.00,            # Exact 1:2 R:R
         "be_trigger": 1.00,         # At +$1.00 profit -> locks 50% (+$0.50 guaranteed profit!)
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit once BE triggers
         "trail_trigger": 3.00,      # Above +$3.00, trail max(50% profit, price - $1.20)
@@ -86,9 +85,8 @@ PROFILES = {
         "require_be_for_add": False, # Scales up to 5 positions on Order-Flow + ICT waves (blocks scaling into deep losers)
         "min_spacing": 0.60,        # Fast $0.60 scaling spacing
         "cooldown": 3,              # Fast 3s cooldown between scaled entries
-        "sl_dist": 2.80,            # Small $2.80 base SL (ATR-adaptive hard cap $3.50)
-        "tp_dist": 6.80,            # 1:2.4 R:R -> 1 full TP pays for 2.4+ SLs!
-        "early_cut_loss": 1.60,     # Cut dead losing trade at -$1.60 if flow flips against us
+        "sl_dist": 4.50,            # Gold-safe $4.50 SL (survives normal $3.67 M1 pullbacks!)
+        "tp_dist": 9.00,            # Exact 1:2 R:R
         "be_trigger": 0.80,         # At +$0.80 profit -> locks 50% (+$0.40 guaranteed profit!)
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit
         "trail_trigger": 2.00,      # Above +$2.00, trail max(50% profit, price - $0.80)
@@ -149,12 +147,12 @@ def select_profile():
         print("=" * 80)
         print("  [1] SAFE SNIPER (Recommended — Up to 5 Positions, 1 at Risk)")
         print("      * Max 5 positions total (adds #2..#5 ONLY after previous trades are locked at BE)")
-        print("      * Lot: 0.01 | SL: $2.50 (Cut -$1.40 on flip) | BE: +$1.00 locks 50% (+$0.50+) | TP: $6.00")
+        print("      * Lot: 0.01 | SL: $4.00 (5M Trend Aligned) | BE: +$1.00 locks 50% (+$0.50+) | TP: $8.00")
         print("      * Speed: 3s cooldown | $0.80 spacing")
         print("")
         print("  [2] AGGRESSIVE SCALING (Max 5 Positions — Order-Flow + ICT)")
-        print("      * Up to 5 same-direction entries ($0.60 spacing, 3s cooldown, blocks deep-loser adds)")
-        print("      * Lot: 0.01 | SL: $2.80 (Cut -$1.60 on flip) | BE: +$0.80 locks 50% (+$0.40+) | TP: $6.80")
+        print("      * Up to 5 same-direction entries ($0.60 spacing, 3s cooldown, 5M Trend Aligned)")
+        print("      * Lot: 0.01 | SL: $4.50 (No early panic cut) | BE: +$0.80 locks 50% (+$0.40+) | TP: $9.00")
         print("")
         print("  [3] CUSTOM (Set Lot Size, Positions 1-10, SL, BE Trigger, BE Lock %, TP)")
         print("=" * 80)
@@ -664,25 +662,25 @@ def compute_order_flow(broker_sym):
         reason = "WIDE_SPREAD"
     elif last_m1_range > MAX_M1_SPIKE_RANGE:
         reason = "NEWS_SPIKE"
-    # ICT Trigger 1: Silver-Bullet Liquidity Sweep (SSL/BSL) + CISD/Wick + Order-Flow Absorption
-    elif live_ssl_sweep and delta_5s >= 14.0 and delta_20s >= -3.0 and (bull_cisd or lower_wick_pct >= 0.30 or cur_price > float(c_last["open"])):
+    # ICT Trigger 1: Silver-Bullet Liquidity Sweep (ONLY WITH 5M Trend — never catch falling knives!)
+    elif live_ssl_sweep and htf_bias != "SELL" and delta_5s >= 14.0 and delta_20s >= 0.0 and (bull_cisd or lower_wick_pct >= 0.30 or cur_price > float(c_last["open"])):
         signal = "BUY"
         reason = "ICT_SWEEP"
-    elif live_bsl_sweep and delta_5s <= -14.0 and delta_20s <= 3.0 and (bear_cisd or upper_wick_pct >= 0.30 or cur_price < float(c_last["open"])):
+    elif live_bsl_sweep and htf_bias != "BUY" and delta_5s <= -14.0 and delta_20s <= 0.0 and (bear_cisd or upper_wick_pct >= 0.30 or cur_price < float(c_last["open"])):
         signal = "SELL"
         reason = "ICT_SWEEP"
-    # ICT Trigger 2: M1 Inversion FVG (iFVG) Retest + Order-Flow Trigger
-    elif in_bull_ifvg and not overext_buy and (mss_bias == "BUY" or htf_bias == "BUY" or bull_cisd) and delta_5s >= 10.0 and delta_20s >= 4.0:
+    # ICT Trigger 2: M1 Inversion FVG (iFVG) Retest WITH 5M Trend + Order-Flow Trigger
+    elif in_bull_ifvg and htf_bias != "SELL" and not overext_buy and (mss_bias == "BUY" or htf_bias == "BUY" or bull_cisd) and delta_5s >= 10.0 and delta_20s >= 4.0:
         signal = "BUY"
         reason = "ICT_IFVG"
-    elif in_bear_ifvg and not overext_sell and (mss_bias == "SELL" or htf_bias == "SELL" or bear_cisd) and delta_5s <= -10.0 and delta_20s <= -4.0:
+    elif in_bear_ifvg and htf_bias != "BUY" and not overext_sell and (mss_bias == "SELL" or htf_bias == "SELL" or bear_cisd) and delta_5s <= -10.0 and delta_20s <= -4.0:
         signal = "SELL"
         reason = "ICT_IFVG"
-    # ICT Trigger 3: M1 Fair Value Gap (FVG) Mitigation + MSS/HTF + Order-Flow Trigger
-    elif in_bull_fvg and not overext_buy and (mss_bias == "BUY" or htf_bias == "BUY") and delta_5s >= 10.0 and delta_20s >= 4.0:
+    # ICT Trigger 3: M1 Fair Value Gap (FVG) Mitigation WITH 5M Trend + Order-Flow Trigger
+    elif in_bull_fvg and htf_bias != "SELL" and not overext_buy and (mss_bias == "BUY" or htf_bias == "BUY") and delta_5s >= 10.0 and delta_20s >= 4.0:
         signal = "BUY"
         reason = "ICT_FVG"
-    elif in_bear_fvg and not overext_sell and (mss_bias == "SELL" or htf_bias == "SELL") and delta_5s <= -10.0 and delta_20s <= -4.0:
+    elif in_bear_fvg and htf_bias != "BUY" and not overext_sell and (mss_bias == "SELL" or htf_bias == "SELL") and delta_5s <= -10.0 and delta_20s <= -4.0:
         signal = "SELL"
         reason = "ICT_FVG"
     # ICT Trigger 4: M1 Order Block (OB) Mitigation + Order-Flow Trigger
@@ -737,16 +735,16 @@ def compute_order_flow(broker_sym):
     ):
         signal = "SELL"
         reason = "OF_CVD"
-    # Order-Flow Trigger 8: Fast Tape Absorption Flip at Wick / VWAP (OF_ABSORB)
+    # Order-Flow Trigger 8: Fast Tape Absorption Flip WITH 5M Trend at Wick / VWAP (OF_ABSORB)
     elif (
-        delta_5s >= 16.0 and cvd_accel >= 12.0 and vel_ratio >= 1.15
+        htf_bias != "SELL" and delta_5s >= 16.0 and cvd_accel >= 12.0 and vel_ratio >= 1.15
         and (lower_wick_pct >= 0.30 or abs(cur_price - vwap) <= 1.20)
         and not overext_buy and cur_price > float(c_last["open"])
     ):
         signal = "BUY"
         reason = "OF_ABSORB"
     elif (
-        delta_5s <= -16.0 and cvd_accel <= -12.0 and vel_ratio >= 1.15
+        htf_bias != "BUY" and delta_5s <= -16.0 and cvd_accel <= -12.0 and vel_ratio >= 1.15
         and (upper_wick_pct >= 0.30 or abs(cur_price - vwap) <= 1.20)
         and not overext_sell and cur_price < float(c_last["open"])
     ):
@@ -845,15 +843,6 @@ def manage_orderflow_trail_be(broker_sym, latest_flow, cfg):
         is_buy = p.type == mt5.POSITION_TYPE_BUY
         cur_price = tick.bid if is_buy else tick.ask
         gain = (cur_price - p.price_open) if is_buy else (p.price_open - cur_price)
-
-        # Asymmetric Loss Control: if trade is down >= -$1.60 AND both Δ5s & Δ20s reversed hard, cut early!
-        strong_against = (
-            (is_buy and d5 <= -DELTA_5S_EARLY_CUT and d20 <= -DELTA_20S_EARLY_CUT)
-            or ((not is_buy) and d5 >= DELTA_5S_EARLY_CUT and d20 >= DELTA_20S_EARLY_CUT)
-        )
-        if gain <= -early_cut and strong_against:
-            close_position_early(broker_sym, p, tick, "FLOW_CUT", gain)
-            continue
 
         if gain < be_trig:
             continue
@@ -1021,7 +1010,7 @@ def main():
     print(f"  Strategy : M1 ICT (Sweep + MSS/CHoCH + FVG/iFVG/OB + CISD) + 0.25s Tick Flow (Δ5s/Δ20s)")
     print(f"  Shield   : Anti-Chase RSI(28-72) | No Scaling into Losers | Post-SL Pause ({POST_SL_COOLDOWN_SEC}s/{STREAK_PAUSE_SEC}s)")
     print(f"  Sizing   : {cfg['lot']:.2f} Lots | Max Pos: {cfg['max_trades']} ({'Add ONLY after BE' if cfg['require_be_for_add'] else 'Scale ONLY into Winners'})")
-    print(f"  SL / TP  : Base SL -${cfg['sl_dist']:.2f} (Max ${MAX_ADAPTIVE_SL:.1f} | Cut -${cfg.get('early_cut_loss', 1.4):.2f} on flip) | TP 1:{rr:.1f} R:R")
+    print(f"  SL / TP  : Hard SL -${cfg['sl_dist']:.2f} (Max ${MAX_ADAPTIVE_SL:.1f} | No Early Panic Cut) | TP 1:{rr:.1f} R:R")
     print(f"  BE/Trail : At +${cfg['be_trigger']:.2f}+ locks {be_pct_int}% (+${cfg['be_trigger']*cfg['be_lock_pct']:.2f}+) | Flow-Flip {fl_pct_int}%")
     print(f"  Mode     : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
