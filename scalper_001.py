@@ -4,9 +4,9 @@ Indecator Order-Flow Gold Scalper — Dual-Mode Selector (Safe Sniper 1-Pos & Sc
 Real-time Exness MT5 Tick Order-Flow Scalper (Price-Displacement Delta + CVD + VWAP + Absorption).
 When launched via START_SCALP_001.bat (or `python scalper_001.py`), gives an instant mode menu:
 
-  [1] SAFE SNIPER (Recommended — Max 1 Risk Position, +2nd ONLY after #1 is at BE)
-      * Lot: 0.01 | SL: $3.50 | TP: $7.00 (1:2 R:R) | Cooldown: 3s | Spacing: $0.80
-      * BE: +$1.00 -> locks 50% of profit (+$0.50+) | Flow-Flip: 70% Lock
+  [1] SAFE SNIPER (Recommended — Max 5 Positions, Pyramid ONLY after previous at BE)
+      * Lot: 0.01 | SL: $3.50 (ATR-Adaptive) | TP: 1:2 R:R | Cooldown: 3s | Spacing: $0.80
+      * BE: +$1.00+ -> locks 50% of profit (+$0.50+) | Flow-Flip: 70% Lock
 
   [2] AGGRESSIVE SCALING (Up to 5 Positions — $0.60 spacing, 4s cooldown)
       * Lot: 0.01 | SL: $4.00 | TP: $8.00 (1:2 R:R)
@@ -61,9 +61,9 @@ DELTA_REVERSAL_TIGHTEN = 28.0 # Lock 70% profit if Δ5s flips >= 28% against ope
 
 PROFILES = {
     "1": {
-        "name": "SAFE SNIPER (1 RISK POS / 2ND AFTER BE)",
+        "name": "SAFE SNIPER (UP TO 5 POS / ADD ONLY AFTER BE)",
         "lot": 0.01,
-        "max_trades": 2,            # Up to 2 total, ONLY if existing position is already locked in profit (BE)!
+        "max_trades": 5,            # Up to 5 total, adding next entry ONLY after open positions are locked in profit (BE)!
         "require_be_for_add": True, # Strictly 1 position at risk at any moment
         "min_spacing": 0.80,
         "cooldown": 3,              # Instant 3s re-entry once flat or BE-locked
@@ -143,16 +143,16 @@ def select_profile():
         print("  INDECATOR TURBO ORDER-FLOW GOLD SCALPER — CHOOSE YOUR MODE")
         print("  Engine: 0.25s Live Tick Analysis (Δ5s/Δ20s) + 0.15s 50% Profit-Lock BE")
         print("=" * 80)
-        print("  [1] SAFE SNIPER (Recommended — 1 Position at Risk)")
-        print("      * Max 1 active risk trade (+ 2nd entry ONLY after #1 is locked in profit)")
-        print("      * Lot: 0.01 | SL: $3.50 | BE: +$1.00 locks 50% (+$0.50+) | TP: $7.00 (1:2)")
+        print("  [1] SAFE SNIPER (Recommended — Up to 5 Positions, 1 at Risk)")
+        print("      * Max 5 positions total (adds #2..#5 ONLY after previous trades are locked at BE)")
+        print("      * Lot: 0.01 | SL: $3.50 (ATR-Adaptive) | BE: +$1.00+ locks 50% | TP: 1:2")
         print("      * Speed: 3s cooldown | $0.80 spacing")
         print("")
         print("  [2] AGGRESSIVE SCALING (Up to 5 Concurrent Positions)")
         print("      * Up to 5 same-direction entries (min $0.60 spacing, 4s cooldown)")
-        print("      * Lot: 0.01 | SL: $4.00 | BE: +$0.80 locks 50% (+$0.40+) | TP: $8.00 (1:2)")
+        print("      * Lot: 0.01 | SL: $4.00 (ATR-Adaptive) | BE: +$0.80+ locks 50% | TP: 1:2")
         print("")
-        print("  [3] CUSTOM (Set Lot Size, Positions, SL, BE Trigger, BE Lock %, TP)")
+        print("  [3] CUSTOM (Set Lot Size, Positions 1-10, SL, BE Trigger, BE Lock %, TP)")
         print("=" * 80)
         choice = input("  Select mode [1 / 2 / 3] (Press Enter for 1): ").strip() or "1"
 
@@ -162,7 +162,7 @@ def select_profile():
             cfg = dict(PROFILES["1"])
             print("\n--- Custom Scalping Parameters ---")
             cfg["lot"] = ask_float("Lot Size (e.g. 0.01 or 0.05)", 0.01, 0.01, 5.0)
-            cfg["max_trades"] = ask_int("Max Concurrent Positions (1 - 5)", 1, 1, 5)
+            cfg["max_trades"] = ask_int("Max Concurrent Positions (1 - 10)", 5, 1, 10)
             be_only = input("  Allow extra entries ONLY after #1 is locked at BE? [Y/n]: ").strip().lower()
             cfg["require_be_for_add"] = (be_only != "n") if cfg["max_trades"] > 1 else True
             cfg["sl_dist"] = ask_float("Hard Stop Loss in $ (e.g. 3.5)", 3.50, 1.50, 15.0)
