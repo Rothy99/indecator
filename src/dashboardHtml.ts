@@ -282,6 +282,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <!-- Timeframe Filter Pills (5M, 15M, 1H, 4H, 1D) -->
           <div class="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[10px] mono shrink-0">
             <button id="radarTfALL" onclick="setRadarTfFilter('ALL')" class="px-1.5 py-1 rounded font-black bg-amber-400 text-slate-950 transition shrink-0 whitespace-nowrap">All TF</button>
+            <button id="radarTf1m" onclick="setRadarTfFilter('1m')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">1M</button>
             <button id="radarTf5m" onclick="setRadarTfFilter('5m')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">5M</button>
             <button id="radarTf15m" onclick="setRadarTfFilter('15m')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">15M</button>
             <button id="radarTf1h" onclick="setRadarTfFilter('1h')" class="px-1.5 py-1 rounded font-bold text-slate-400 hover:text-white transition shrink-0">1H</button>
@@ -424,6 +425,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
               <!-- Direct Chart Timeframe Switcher (5M, 15M, 1H, 4H, 1D) -->
               <div class="inline-flex rounded-lg bg-slate-950/90 p-0.5 border border-slate-800 text-[10px] mono shrink-0">
+                <button id="chart-tf-1m" onclick="switchTimeframe('1m')" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">1M</button>
                 <button id="chart-tf-5m" onclick="switchTimeframe('5m')" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">5M</button>
                 <button id="chart-tf-15m" onclick="switchTimeframe('15m')" class="px-2 py-0.5 rounded font-black bg-amber-400 text-slate-950 transition">15M</button>
                 <button id="chart-tf-1h" onclick="switchTimeframe('1h')" class="px-2 py-0.5 rounded font-bold text-slate-400 hover:text-white transition">1H</button>
@@ -929,6 +931,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <div class="inline-flex rounded-xl bg-slate-900 p-1 border border-slate-800 overflow-x-auto scrollbar-none flex-nowrap max-w-full gap-1">
               <button onclick="filterSignalList('90PLUS')" id="flt-90PLUS" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg text-xs font-black bg-amber-400 text-slate-950 shadow-sm">⭐ 90%+ ONLY</button>
               <button onclick="filterSignalList('ALL')" id="flt-ALL" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white">ALL TFs</button>
+              <button onclick="filterSignalList('1m')" id="flt-1m" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white">1M</button>
               <button onclick="filterSignalList('5m')" id="flt-5m" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white">5M</button>
               <button onclick="filterSignalList('15m')" id="flt-15m" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white">15M</button>
               <button onclick="filterSignalList('1h')" id="flt-1h" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white">1H</button>
@@ -1033,6 +1036,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <span class="text-[11px] font-bold text-slate-400 uppercase mr-1 shrink-0">Timeframe:</span>
               <div class="inline-flex rounded-lg bg-slate-950 p-0.5 border border-slate-800 flex-nowrap gap-0.5">
                 <button onclick="setD1HistoryFilter('timeframe', 'ALL')" id="d1flt-tf-ALL" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded text-xs font-black bg-amber-400 text-slate-950">ALL</button>
+                <button onclick="setD1HistoryFilter('timeframe', '1m')" id="d1flt-tf-1m" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white">1M</button>
                 <button onclick="setD1HistoryFilter('timeframe', '5m')" id="d1flt-tf-5m" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white">5M</button>
                 <button onclick="setD1HistoryFilter('timeframe', '15m')" id="d1flt-tf-15m" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white">15M</button>
                 <button onclick="setD1HistoryFilter('timeframe', '1h')" id="d1flt-tf-1h" class="whitespace-nowrap shrink-0 px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white">1H</button>
@@ -1467,6 +1471,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     const TF_LABELS = {
       '1m': 'M1 Scalp',
+      '1m': 'M1 Scalp',
       '5m': 'M5 Scalp',
       '15m': 'M15 Primary',
       '30m': 'M30 Intraday',
@@ -1591,7 +1596,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (currentTf !== tf) {
         currentTf = tf;
         lastCandleBar = null;
-        ['5m', '15m', '1h', '4h', '1d'].forEach((id) => {
+        ['1m', '5m', '15m', '1h', '4h', '1d'].forEach((id) => {
           const btn = document.getElementById('tf-' + id);
           if (btn) {
             btn.className = id === tf
@@ -1637,7 +1642,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function setRadarTfFilter(tf) {
       radarTfFilter = tf;
-      ['ALL', '5m', '15m', '1h', '4h', '1d'].forEach((k) => {
+      ['ALL', '1m', '5m', '15m', '1h', '4h', '1d'].forEach((k) => {
         const btn = document.getElementById('radarTf' + k);
         if (!btn) return;
         btn.className = k === tf
@@ -2887,7 +2892,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         // Sanity guard: never allow a stale/rogue >2% instant tick spike to draw a giant vertical wick
         const isValidTick = refClose <= 0 || Math.abs(bid - refClose) / refClose <= 0.02;
         if (isValidTick) {
-          const tfStepMap = { '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
+          const tfStepMap = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
           const stepSec = tfStepMap[currentTf] || 900;
           const nowSec = Math.floor((quote.timestamp ? quote.timestamp / 1000 : Date.now() / 1000));
           const bucketTime = Math.floor(nowSec / stepSec) * stepSec;
@@ -2963,7 +2968,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       // Live update ALL All-Timeframe Grid Cards & Table rows on every MT5 sub-second tick
       if (latestMtfData && latestMtfData.timeframes) {
-        const order = ['5m', '15m', '1h', '4h', '1d'];
+        const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
         order.forEach((tf) => {
           const gridCell = document.getElementById('mtf-grid-pnl-' + tf);
           const tableCell = document.getElementById('mtf-table-pnl-' + tf);
@@ -4661,7 +4666,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         document.getElementById('mtfMasterSummary').textContent = mtf.alignmentSummary;
         document.getElementById('mtfMasterBadge').textContent = \`MASTER: \${mtf.masterSignal}\`;
 
-        const order = ['5m', '15m', '1h', '4h', '1d'];
+        const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
         const uInfo = getAssetUnitInfo();
 
         // 0. Render Easy View: 6-Timeframe Quick Status Strip (Compact, High-Focus)
@@ -5611,7 +5616,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     }
 
     function getNextTimeframe() {
-      const tfs = ['5m', '15m', '1h', '4h', '1d'];
+      const tfs = ['1m', '5m', '15m', '1h', '4h', '1d'];
       const idx = tfs.indexOf(currentTf || '15m');
       return tfs[(idx + 1) % tfs.length];
     }
@@ -5683,6 +5688,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     }
 
     const TF_COLLAPSE_TITLES = {
+      '1m': '1Min (1m)',
       '5m': '5Mins (5m)',
       '15m': '15Mins (15m)',
       '1h': '1Hour (1h)',
@@ -5696,7 +5702,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       const matrixContainer = document.getElementById('matrixConfidentCardsContainer');
       if (!container && !matrixContainer) return;
 
-      const order = ['15m', '5m', '1h', '4h', '1d'];
+      const order = ['15m', '1m', '5m', '1h', '4h', '1d'];
       const currentHighConfSig = order.map((tf) => {
         const sigs = highConfidenceByTf[tf] || [];
         const sigsStr = sigs.map((s) => String(s.time) + '_' + String(s.outcome) + '_' + String(s.isLiveCurrent) + '_' + Number(s.pnlDollarsPerOz || 0).toFixed(1)).join(',');
@@ -6474,7 +6480,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     function setD1HistoryFilter(type, value) {
       if (type === 'timeframe') {
         d1HistoryState.timeframe = value;
-        ['ALL', '5m', '15m', '1h', '4h', '1d'].forEach((id) => {
+        ['ALL', '1m', '5m', '15m', '1h', '4h', '1d'].forEach((id) => {
           const btn = document.getElementById('d1flt-tf-' + id);
           if (!btn) return;
           btn.className = id === value
@@ -6711,7 +6717,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function filterSignalList(tf) {
       signalListFilter = tf;
-      ['90PLUS', 'ALL', '5m', '15m', '1h', '4h', '1d'].forEach((id) => {
+      ['90PLUS', 'ALL', '1m', '5m', '15m', '1h', '4h', '1d'].forEach((id) => {
         const btn = document.getElementById('flt-' + id);
         if (!btn) return;
         btn.className = id === tf
@@ -6725,7 +6731,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       currentTf = tf;
       lastCandleBar = null;
       selectedRRSetup = null;
-      ['5m', '15m', '1h', '4h', '1d'].forEach((id) => {
+      ['1m', '5m', '15m', '1h', '4h', '1d'].forEach((id) => {
         const btn = document.getElementById('tf-' + id);
         if (btn) {
           btn.className = id === tf
@@ -6849,7 +6855,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       function updateTimer() {
         const el = document.getElementById('countdownTimerText');
         if (!el) return;
-        const stepSec = currentTf === '5m' ? 300 : currentTf === '15m' ? 900 : currentTf === '1h' ? 3600 : currentTf === '4h' ? 14400 : 86400;
+        const stepSec = currentTf === '1m' ? 60 : currentTf === '5m' ? 300 : currentTf === '15m' ? 900 : currentTf === '1h' ? 3600 : currentTf === '4h' ? 14400 : 86400;
         const nowSec = Math.floor(Date.now() / 1000);
         const secLeft = Math.max(0, stepSec - (nowSec % stepSec));
         const h = Math.floor(secLeft / 3600);
@@ -7128,7 +7134,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       const key = e.key.toUpperCase();
       if (['1', '2', '3', '4', '5'].includes(key)) {
-        const tfMap = { '1': '5m', '2': '15m', '3': '1h', '4': '4h', '5': '1d' };
+        const tfMap = { '1': '1m', '2': '5m', '3': '15m', '4': '1h', '5': '4h', '6': '1d' };
         if (tfMap[key]) {
           e.preventDefault();
           switchTimeframe(tfMap[key]);

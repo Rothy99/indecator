@@ -1,7 +1,7 @@
 import { Candle } from './indicators.js';
 
-export type SupportedTimeframe = '5m' | '15m' | '1h' | '4h' | '1d';
-export const ALL_TIMEFRAMES: SupportedTimeframe[] = ['5m', '15m', '1h', '4h', '1d'];
+export type SupportedTimeframe = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
+export const ALL_TIMEFRAMES: SupportedTimeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
 
 export type SupportedSymbol = 'XAUUSD' | 'BTCUSD' | 'ETHUSD' | 'SOLUSD';
 export const ALL_SYMBOLS: SupportedSymbol[] = ['XAUUSD', 'BTCUSD', 'ETHUSD', 'SOLUSD'];
@@ -159,7 +159,8 @@ export function parseMt5Symbol(raw: any): SupportedSymbol {
 
 export function parseMt5Timeframe(raw: any): SupportedTimeframe {
   const s = String(raw || '15m').toUpperCase().trim().replace(/^PERIOD_/, '');
-  if (s === '5M' || s === 'M5' || s === '5' || s === '1M' || s === 'M1' || s === '1' || s === '3M' || s === 'M3' || s === '3') return '5m';
+  if (s === '1M' || s === 'M1' || s === '1') return '1m';
+  if (s === '5M' || s === 'M5' || s === '5' || s === '3M' || s === 'M3' || s === '3') return '5m';
   if (s === '15M' || s === 'M15' || s === '15' || s === '30M' || s === 'M30' || s === '30') return '15m';
   if (s === '1H' || s === 'H1' || s === '60') return '1h';
   if (s === '4H' || s === 'H4' || s === '240') return '4h';
@@ -215,7 +216,7 @@ export function ingestMt5Feed(payload: Mt5FeedPayload): { success: boolean; symb
 
     // Live-patch the active candle bar across all MT5-stored timeframes for sub-second sync
     const tfSteps: Record<SupportedTimeframe, number> = {
-      '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400,
+      '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400,
     };
     const nowSec = Math.floor(now / 1000);
     for (const activeTf of ALL_TIMEFRAMES) {
@@ -563,6 +564,7 @@ async function fetchKrakenRawCandles(symbol: SupportedSymbol, tf: SupportedTimef
   if (!pair) return null;
 
   const intervalMap: Record<SupportedTimeframe, number> = {
+    '1m': 1,
     '5m': 5,
     '15m': 15,
     '1h': 60,
@@ -627,7 +629,9 @@ async function fetchKrakenRawCandles(symbol: SupportedSymbol, tf: SupportedTimef
 async function fetchYahooRawCandles(ticker: string, tf: SupportedTimeframe): Promise<Candle[] | null> {
   const queryInterval = tf === '4h' ? '1h' : tf;
   const range =
-    tf === '5m'
+    tf === '1m'
+      ? '1d'
+      : tf === '5m'
       ? '5d'
       : tf === '15m'
       ? '5d'
@@ -769,7 +773,9 @@ async function fetchYahooCandlesForTf(tf: SupportedTimeframe): Promise<void> {
 async function fetchYahooCandlesForSilver(tf: SupportedTimeframe): Promise<void> {
   const queryInterval = tf === '4h' ? '1h' : tf;
   const range =
-    tf === '5m'
+    tf === '1m'
+      ? '1d'
+      : tf === '5m'
       ? '5d'
       : tf === '15m'
       ? '5d'
@@ -907,7 +913,9 @@ function aggregate1hTo4h(candles1h: Candle[]): Candle[] {
 
 function generateSimulatedCandles(symbol: SupportedSymbol, timeframe: SupportedTimeframe, count = 240): Candle[] {
   const stepSec =
-    timeframe === '5m'
+    timeframe === '1m'
+      ? 60
+      : timeframe === '5m'
       ? 300
       : timeframe === '15m'
       ? 900
@@ -921,7 +929,7 @@ function generateSimulatedCandles(symbol: SupportedSymbol, timeframe: SupportedT
 
   const quote = quotesBySymbol[symbol] || latestSpotQuote;
   let price = quote.bid || SYMBOL_CONFIGS[symbol].defaultPrice;
-  const pctScale = timeframe === '5m' ? 0.0012 : timeframe === '15m' ? 0.0022 : timeframe === '1d' ? 0.009 : 0.004;
+  const pctScale = timeframe === '1m' ? 0.0007 : timeframe === '5m' ? 0.0012 : timeframe === '15m' ? 0.0022 : timeframe === '1d' ? 0.009 : 0.004;
   const volScale = price * pctScale;
 
   // Deterministic pseudo-random walk (only used when completely offline with zero live feeds)

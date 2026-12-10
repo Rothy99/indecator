@@ -700,7 +700,7 @@ def fetch_web_indecator_setup():
 
     tfs = data.get("timeframes") or {}
     decs = []
-    for tf in ("5m", "15m"):
+    for tf in ("1m",):
         row = tfs.get(tf) or {}
         sa = row.get("standAside") or {}
         c5 = row.get("confirmation5") or {}
@@ -753,7 +753,7 @@ def main():
 
     print("=" * 80)
     print("  INDECATOR WEB-ENTRY M1 SCALPER (0.25% RISK | 1.5R TP | 3/SESSION)")
-    print("  Signal     : STRICTLY FROM OUR WEB INDECATOR (5M/15M Grade A/A+) + M1 Close Confirm")
+    print("  Signal     : STRICTLY FROM OUR WEB INDECATOR (1M Grade A/A+) + M1 Close Confirm")
     print("  Risk Rules : 0.25% Risk/Trade | 1.5R TP (+1R BE) | 1% Daily Loss Cap | 3/Session | 1 Pos")
     print("  Guards     : Martingale OFF | Grid OFF | Spread | Low ATR | US News (+/-30m)")
     print(f"  Mode       : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")

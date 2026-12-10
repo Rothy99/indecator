@@ -2578,8 +2578,8 @@ export function resolveLockedChartSetup(params: {
         const missedRanToTp1 = isLong
           ? (cur.high >= existing.tp1 || currentPrice >= existing.tp1)
           : (cur.low <= existing.tp1 || currentPrice <= existing.tp1);
-        const tfStepSec = timeframe === '5m' ? 300 : timeframe === '15m' ? 900 : timeframe === '1h' ? 3600 : timeframe === '4h' ? 14400 : 86400;
-        const maxPendingBars = timeframe === '5m' ? 24 : timeframe === '15m' ? 24 : timeframe === '1h' ? 18 : timeframe === '4h' ? 12 : 7;
+        const tfStepSec = timeframe === '1m' ? 60 : timeframe === '5m' ? 300 : timeframe === '15m' ? 900 : timeframe === '1h' ? 3600 : timeframe === '4h' ? 14400 : 86400;
+        const maxPendingBars = timeframe === '1m' ? 20 : timeframe === '5m' ? 24 : timeframe === '15m' ? 24 : timeframe === '1h' ? 18 : timeframe === '4h' ? 12 : 7;
         const barsWaiting = existing.anchorTime > 0 ? Math.floor((cur.time - existing.anchorTime) / tfStepSec) : 0;
         const expiredBeforeFill = barsWaiting > maxPendingBars;
         const failedBeforeFill = slInvalidatedBeforeFill || missedRanToTp1 || expiredBeforeFill;
@@ -2789,13 +2789,15 @@ export function resolveLockedChartSetup(params: {
   // Strict 1:2 Primary Target (TP1 = 2.0x SL) & Structural Full TP Runner in exact 1:2 to 1:10 P&L range!
   const tp1Mult = 2.0;
   const tfDefaultMult =
-    timeframe === '5m' ? 3.0
+    timeframe === '1m' ? 2.5
+    : timeframe === '5m' ? 3.0
     : timeframe === '15m' ? 4.0
     : timeframe === '1h' ? 5.0
     : timeframe === '4h' ? 7.0
     : 10.0;
   const tfMaxMult =
-    timeframe === '5m' ? 5.0
+    timeframe === '1m' ? 4.0
+    : timeframe === '5m' ? 5.0
     : timeframe === '15m' ? 6.5
     : timeframe === '1h' ? 8.5
     : 10.0;
@@ -3856,8 +3858,8 @@ export function analyzeGoldCandles(
   }
 
   // Strict Gold (XAUUSD) Risk Model: SL clamped strictly to 5-10 points ($5-$10), TP1 = 1:2 (+10..+20), TP2 = 1:3+ (+15..+30+)
-  let minSlDollars = 5.0;
-  let maxSlDollars = 10.0;
+  let minSlDollars = timeframe === '1m' ? 3.0 : 5.0;
+  let maxSlDollars = timeframe === '1m' ? 6.0 : 10.0;
 
   let spreadPips = 6.0;
   let maxAllowedSpreadPips = 25.0;
@@ -4357,7 +4359,7 @@ export function analyzeGoldCandles(
     lifecycle,
   };
 
-  const lookback24h = timeframe === '5m' ? 288 : timeframe === '15m' ? 96 : 24;
+  const lookback24h = timeframe === '1m' ? 240 : timeframe === '5m' ? 288 : timeframe === '15m' ? 96 : 24;
   const slice24h = candles.slice(-Math.min(candles.length, lookback24h));
   const open24h = slice24h[0]?.open ?? currentPrice;
   const priceChange24h = roundPrice(currentPrice - open24h);
