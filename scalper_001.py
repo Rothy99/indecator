@@ -54,18 +54,18 @@ PROFILES = {
     "1": {
         "name": "SAFE SNIPER (1 RISK POS / 2ND AFTER BE)",
         "lot": 0.01,
-        "max_trades": 2,            # Up to 2 total, ONLY if existing position is already risk-free at BE!
+        "max_trades": 2,            # Up to 2 total, ONLY if existing position is already locked in profit (BE)!
         "require_be_for_add": True, # Strictly 1 position at risk at any moment
         "min_spacing": 1.20,
         "cooldown": 15,
         "sl_dist": 3.50,
         "tp_dist": 7.00,            # Exact 1:2 R:R
-        "be_trigger": 1.50,         # Move SL to +$0.15 at +$1.50 profit (survives normal M1 noise!)
-        "be_lock": 0.15,
-        "trail_trigger": 3.00,      # Start trailing at +$3.00
-        "trail_dist": 1.20,         # Trail $1.20 behind price -> locks >= +$1.80
-        "flip_min_gain": 1.80,      # Flow-flip tighten only once gain >= +$1.80
-        "flip_trail": 0.55,
+        "be_trigger": 1.00,         # At +$1.00 profit -> lock 50% (+$0.50 guaranteed profit!)
+        "be_lock_pct": 0.50,        # Always lock at least 50% of profit once BE triggers
+        "trail_trigger": 3.00,      # Above +$3.00, trail max(50% profit, price - $1.20)
+        "trail_dist": 1.20,
+        "flip_min_gain": 1.50,      # On strong opposite flow flip, lock 70% of profit
+        "flip_lock_pct": 0.70,
     },
     "2": {
         "name": "AGGRESSIVE SCALING (UP TO 5 POSITIONS)",
@@ -76,12 +76,12 @@ PROFILES = {
         "cooldown": 12,
         "sl_dist": 4.00,
         "tp_dist": 8.00,            # Exact 1:2 R:R
-        "be_trigger": 0.80,         # Faster BE for multi-entry scaling
-        "be_lock": 0.10,
-        "trail_trigger": 2.00,
-        "trail_dist": 0.80,         # Locks >= +$1.20
+        "be_trigger": 0.80,         # At +$0.80 profit -> lock 50% (+$0.40 guaranteed profit!)
+        "be_lock_pct": 0.50,        # Always lock at least 50% of profit
+        "trail_trigger": 2.00,      # Above +$2.00, trail max(50% profit, price - $0.80)
+        "trail_dist": 0.80,
         "flip_min_gain": 1.00,
-        "flip_trail": 0.35,
+        "flip_lock_pct": 0.70,
     },
 }
 
@@ -134,14 +134,14 @@ def select_profile():
         print("  INDECATOR ORDER-FLOW GOLD SCALPER — CHOOSE YOUR MODE")
         print("=" * 80)
         print("  [1] SAFE SNIPER (Recommended — 1 Position at Risk)")
-        print("      * Max 1 active risk trade (+ 2nd entry ONLY after #1 is locked at BE)")
-        print("      * Lot: 0.01 | SL: $3.50 | BE: +$1.50 -> +$0.15 | Trail: +$3.00 (-$1.20) | TP: $7.00 (1:2)")
+        print("      * Max 1 active risk trade (+ 2nd entry ONLY after #1 is locked in profit)")
+        print("      * Lot: 0.01 | SL: $3.50 | BE: +$1.00 locks 50% (+$0.50+) | TP: $7.00 (1:2)")
         print("")
         print("  [2] AGGRESSIVE SCALING (Up to 5 Concurrent Positions)")
         print("      * Up to 5 same-direction entries (min $1.00 spacing, 12s cooldown)")
-        print("      * Lot: 0.01 | SL: $4.00 | BE: +$0.80 -> +$0.10 | Trail: +$2.00 (-$0.80) | TP: $8.00 (1:2)")
+        print("      * Lot: 0.01 | SL: $4.00 | BE: +$0.80 locks 50% (+$0.40+) | TP: $8.00 (1:2)")
         print("")
-        print("  [3] CUSTOM (Set Lot Size, Positions, SL, BE, TP manually)")
+        print("  [3] CUSTOM (Set Lot Size, Positions, SL, BE Trigger, BE Lock %, TP)")
         print("=" * 80)
         choice = input("  Select mode [1 / 2 / 3] (Press Enter for 1): ").strip() or "1"
 
@@ -152,15 +152,17 @@ def select_profile():
             print("\n--- Custom Scalping Parameters ---")
             cfg["lot"] = ask_float("Lot Size (e.g. 0.01 or 0.05)", 0.01, 0.01, 5.0)
             cfg["max_trades"] = ask_int("Max Concurrent Positions (1 - 5)", 1, 1, 5)
-            be_only = input("  Allow extra entries ONLY after #1 is at BE? [Y/n]: ").strip().lower()
+            be_only = input("  Allow extra entries ONLY after #1 is locked at BE? [Y/n]: ").strip().lower()
             cfg["require_be_for_add"] = (be_only != "n") if cfg["max_trades"] > 1 else True
             cfg["sl_dist"] = ask_float("Hard Stop Loss in $ (e.g. 3.5)", 3.50, 1.50, 15.0)
             cfg["tp_dist"] = ask_float("Take Profit in $ (1:2 recommended)", round(cfg["sl_dist"] * 2.0, 2), 2.00, 50.0)
-            cfg["be_trigger"] = ask_float("Auto-BE Trigger in $ profit (e.g. 1.5)", 1.50, 0.25, 10.0)
-            cfg["be_lock"] = ask_float("BE Locked Profit in $ (e.g. 0.15)", 0.15, 0.05, 5.0)
-            cfg["trail_trigger"] = max(cfg["be_trigger"] + 0.50, round(cfg["sl_dist"] * 0.85, 2))
+            cfg["be_trigger"] = ask_float("Auto-BE Trigger in $ profit (e.g. 1.0)", 1.00, 0.30, 10.0)
+            lock_pct_num = ask_float("Profit % to lock on BE (e.g. 50 = 50% of profit)", 50.0, 10.0, 85.0)
+            cfg["be_lock_pct"] = round(lock_pct_num / 100.0, 2)
+            cfg["trail_trigger"] = max(cfg["be_trigger"] + 1.00, round(cfg["sl_dist"] * 0.85, 2))
             cfg["trail_dist"] = max(0.50, round(cfg["sl_dist"] * 0.35, 2))
-            cfg["name"] = f"CUSTOM ({cfg['max_trades']} POS | {cfg['lot']:.2f}L | SL ${cfg['sl_dist']:.1f} / TP ${cfg['tp_dist']:.1f})"
+            cfg["flip_lock_pct"] = min(0.85, max(cfg["be_lock_pct"] + 0.15, 0.70))
+            cfg["name"] = f"CUSTOM ({cfg['max_trades']} POS | {cfg['lot']:.2f}L | BE {int(lock_pct_num)}% | SL ${cfg['sl_dist']:.1f} / TP ${cfg['tp_dist']:.1f})"
         else:
             cfg = dict(PROFILES["1"])
 
@@ -401,7 +403,13 @@ def compute_order_flow(broker_sym):
 
 
 def manage_orderflow_trail_be(broker_sym, latest_flow, cfg):
-    """Profile-aware 0.20s Smart BE + Breathing Trailing Stop + Flow-Flip Lock."""
+    """
+    0.20s Profit-Lock BE (50% of Profit) + Continuous Ratchet + Flow-Flip 70% Lock:
+      * Example: Gain >= +$1.00 -> locks 50% (+$0.50) guaranteed profit!
+      * Gain +$2.00 -> SL ratchets to +$1.00 (50% locked)
+      * Gain +$3.00 -> SL ratchets to max(50% = +$1.50, gain - trail_dist = +$1.80)
+      * Flow-Flip against open profitable trade -> locks 70% of current profit!
+    """
     positions = get_open_scalps(broker_sym)
     if not positions:
         return
@@ -413,62 +421,55 @@ def manage_orderflow_trail_be(broker_sym, latest_flow, cfg):
     d12 = float(latest_flow["delta_12s"]) if latest_flow else 0.0
 
     be_trig = cfg["be_trigger"]
-    be_lock = cfg["be_lock"]
+    lock_pct = cfg["be_lock_pct"]
     tr_trig = cfg["trail_trigger"]
     tr_dist = cfg["trail_dist"]
     fl_min = cfg["flip_min_gain"]
-    fl_tr = cfg["flip_trail"]
+    fl_pct = cfg["flip_lock_pct"]
 
     for p in positions:
         is_buy = p.type == mt5.POSITION_TYPE_BUY
         cur_price = tick.bid if is_buy else tick.ask
-        target_sl = None
-        tag = "SMART-TRAIL"
+        gain = (cur_price - p.price_open) if is_buy else (p.price_open - cur_price)
+        if gain < be_trig:
+            continue
 
-        if is_buy:
-            gain = cur_price - p.price_open
-            if gain >= fl_min and d12 <= -DELTA_REVERSAL_TIGHTEN:
-                target_sl = round(max(p.price_open + be_lock, cur_price - fl_tr), digits)
-                tag = "FLOW-FLIP LOCK"
-            elif gain >= tr_trig:
-                target_sl = round(max(p.price_open + be_lock, cur_price - tr_dist), digits)
-            elif gain >= be_trig:
-                target_sl = round(p.price_open + be_lock, digits)
-                tag = "BE PROTECTED"
+        # Core Rule: Lock at least 50% of current profit (e.g. +$1.00 -> +$0.50, +$2.00 -> +$1.00)
+        locked_profit = gain * lock_pct
+        tag = f"BE {int(lock_pct * 100)}% LOCK"
 
-            if target_sl and target_sl < cur_price - 0.08 and (p.sl == 0 or target_sl > p.sl + 0.02):
-                if not DRY_RUN:
-                    res = mt5.order_send({
-                        "action": mt5.TRADE_ACTION_SLTP,
-                        "position": p.ticket,
-                        "symbol": broker_sym,
-                        "sl": target_sl,
-                        "tp": p.tp,
-                    })
-                    if res and res.retcode == mt5.TRADE_RETCODE_DONE:
-                        print(f"\n[{tag}] BUY #{p.ticket} Gain +${gain:.2f} -> SL ${target_sl:.2f} (+${target_sl - p.price_open:.2f} locked)")
-        else:
-            gain = p.price_open - cur_price
-            if gain >= fl_min and d12 >= DELTA_REVERSAL_TIGHTEN:
-                target_sl = round(min(p.price_open - be_lock, cur_price + fl_tr), digits)
-                tag = "FLOW-FLIP LOCK"
-            elif gain >= tr_trig:
-                target_sl = round(min(p.price_open - be_lock, cur_price + tr_dist), digits)
-            elif gain >= be_trig:
-                target_sl = round(p.price_open - be_lock, digits)
-                tag = "BE PROTECTED"
+        # Above trail_trigger, tighten further if price - trail_dist locks even MORE than 50%
+        if gain >= tr_trig and (gain - tr_dist) > locked_profit:
+            locked_profit = gain - tr_dist
+            tag = "SMART-TRAIL"
 
-            if target_sl and target_sl > cur_price + 0.08 and (p.sl == 0 or target_sl < p.sl - 0.02):
-                if not DRY_RUN:
-                    res = mt5.order_send({
-                        "action": mt5.TRADE_ACTION_SLTP,
-                        "position": p.ticket,
-                        "symbol": broker_sym,
-                        "sl": target_sl,
-                        "tp": p.tp,
-                    })
-                    if res and res.retcode == mt5.TRADE_RETCODE_DONE:
-                        print(f"\n[{tag}] SELL #{p.ticket} Gain +${gain:.2f} -> SL ${target_sl:.2f} (+${p.price_open - target_sl:.2f} locked)")
+        # On violent opposite order-flow flip while in profit, lock 70% of profit immediately
+        opposite_flip = (is_buy and d12 <= -DELTA_REVERSAL_TIGHTEN) or ((not is_buy) and d12 >= DELTA_REVERSAL_TIGHTEN)
+        if gain >= fl_min and opposite_flip and (gain * fl_pct) > locked_profit:
+            locked_profit = gain * fl_pct
+            tag = f"FLOW-FLIP {int(fl_pct * 100)}%"
+
+        # Always keep at least $0.25 buffer from current price so Exness never rejects stop modification
+        locked_profit = min(locked_profit, gain - 0.25)
+        if locked_profit <= 0.05:
+            continue
+
+        target_sl = round(p.price_open + locked_profit if is_buy else p.price_open - locked_profit, digits)
+        improves_sl = (is_buy and (p.sl == 0 or target_sl > p.sl + 0.03)) or ((not is_buy) and (p.sl == 0 or target_sl < p.sl - 0.03))
+
+        if improves_sl and not DRY_RUN:
+            res = mt5.order_send({
+                "action": mt5.TRADE_ACTION_SLTP,
+                "position": p.ticket,
+                "symbol": broker_sym,
+                "sl": target_sl,
+                "tp": p.tp,
+            })
+            if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                side = "BUY" if is_buy else "SELL"
+                actual_locked = abs(target_sl - p.price_open)
+                pct_locked = int(round((actual_locked / max(0.01, gain)) * 100))
+                print(f"\n[{tag}] {side} #{p.ticket} Gain +${gain:.2f} -> SL ${target_sl:.2f} (+${actual_locked:.2f} / {pct_locked}% profit locked)")
 
 
 def is_far_enough(price, positions, min_spacing):
@@ -535,11 +536,13 @@ def main():
     acquire_single_instance_lock()
 
     rr = cfg["tp_dist"] / max(0.1, cfg["sl_dist"])
+    be_pct_int = int(round(cfg["be_lock_pct"] * 100))
+    fl_pct_int = int(round(cfg["flip_lock_pct"] * 100))
     print("\n" + "=" * 80)
     print(f"  INDECATOR ORDER-FLOW SCALPER — {cfg['name']}")
     print(f"  Sizing   : {cfg['lot']:.2f} Lots | Max Pos: {cfg['max_trades']} ({'Add ONLY after BE' if cfg['require_be_for_add'] else 'Multi-Entry Scaling'})")
     print(f"  SL / TP  : Hard SL -${cfg['sl_dist']:.2f} | TP +${cfg['tp_dist']:.2f} (1:{rr:.1f} R:R)")
-    print(f"  BE/Trail : BE @ +${cfg['be_trigger']:.2f} -> +${cfg['be_lock']:.2f} | Trail @ +${cfg['trail_trigger']:.2f} (-${cfg['trail_dist']:.2f}) | Flow-Flip Lock")
+    print(f"  BE/Trail : At +${cfg['be_trigger']:.2f}+ locks {be_pct_int}% of profit (e.g. +$1.00 -> +$0.50) | Flow-Flip {fl_pct_int}%")
     print(f"  Mode     : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
 
