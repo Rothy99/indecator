@@ -39,7 +39,7 @@ if sys.platform == "win32":
 SYMBOL = "XAUUSD"
 MAX_SPREAD = 1.50             # Max $1.50 spread guard (blocks wide news/spike gaps)
 MAX_M1_SPIKE_RANGE = 12.00    # Pause new entries if last M1 candle exceeds $12 news spike
-MAX_ADAPTIVE_SL = 4.00        # Cap SL at $4.00 max (never take oversized losses!)
+MAX_ADAPTIVE_SL = 3.50        # Hard cap SL at $3.50 max (losses ALWAYS stay small!)
 FAST_TRAIL_SEC = 0.15         # ~6.6x/sec 50% Profit-Lock BE & early flow-cut management
 FLOW_POLL_SEC = 0.25          # 4x/sec live tick order-flow analysis (ultra-fast!)
 BAR_CACHE_SEC = 2.50          # Cache M1/M5 bars for 2.5s so tick IPC stays <10ms
@@ -58,8 +58,8 @@ DELTA_5S_VWAP_FLOW = 10.0     # >= +10% / <= -10% continuation burst (must agree
 DELTA_20S_VWAP_FLOW = 5.0     # >= +5% / <= -5% 20s CVD must agree (stops noise flips!)
 DELTA_5S_ABSORB = 16.0        # >= 16% quick delta flip for liquidity sweep absorption
 DELTA_REVERSAL_TIGHTEN = 28.0 # Lock 70% profit if Δ5s flips >= 28% against open trade
-DELTA_5S_EARLY_CUT = 20.0     # Cut losing trade early if Δ5s flips >= 20% AND Δ20s >= 10% against us
-DELTA_20S_EARLY_CUT = 10.0
+DELTA_5S_EARLY_CUT = 18.0     # Cut losing trade early if Δ5s flips >= 18% AND Δ20s >= 8% against us
+DELTA_20S_EARLY_CUT = 8.0
 
 PROFILES = {
     "1": {
@@ -69,14 +69,14 @@ PROFILES = {
         "require_be_for_add": True, # Strictly 1 position at risk at any moment
         "min_spacing": 0.80,
         "cooldown": 3,              # Instant 3s re-entry once flat or BE-locked
-        "sl_dist": 2.50,            # Tight $2.50 base SL (ATR-adaptive max $4.00)
-        "tp_dist": 5.50,            # 1:2.2 R:R -> 1 full TP pays for 2+ SLs!
-        "early_cut_loss": 1.60,     # Cut dead losing trade at -$1.60 if flow flips against us
-        "be_trigger": 2.00,         # At +$2.00 profit -> locks 50% (+$1.00) with $1.00 room to run!
+        "sl_dist": 2.50,            # Small $2.50 base SL (ATR-adaptive hard cap $3.50)
+        "tp_dist": 6.00,            # 1:2.4 R:R -> 1 full TP pays for 2.4+ SLs!
+        "early_cut_loss": 1.40,     # Cut dead losing trade at -$1.40 if flow flips against us
+        "be_trigger": 2.20,         # At +$2.20 profit -> locks 50% (+$1.10) w/ $1.10 room to run!
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit once BE triggers
-        "trail_trigger": 3.50,      # Above +$3.50, trail max(50% profit, price - $1.40)
-        "trail_dist": 1.40,
-        "flip_min_gain": 2.20,      # On strong opposite flow flip, lock 70% of profit
+        "trail_trigger": 3.50,      # Above +$3.50, trail max(50% profit, price - $1.50)
+        "trail_dist": 1.50,
+        "flip_min_gain": 2.50,      # On strong opposite flow flip, lock 70% of profit
         "flip_lock_pct": 0.70,
     },
     "2": {
@@ -86,14 +86,14 @@ PROFILES = {
         "require_be_for_add": False, # Scales into winning moves only (NEVER adds to losers!)
         "min_spacing": 0.80,        # Clean $0.80 scaling spacing
         "cooldown": 4,              # Fast 4s cooldown between scaled entries
-        "sl_dist": 3.00,            # Tight $3.00 base SL (ATR-adaptive max $4.00)
-        "tp_dist": 6.50,            # 1:2.2 R:R -> 1 full TP pays for 2+ SLs!
-        "early_cut_loss": 1.80,     # Cut dead losing trade at -$1.80 if flow flips against us
-        "be_trigger": 2.00,         # At +$2.00 profit -> locks 50% (+$1.00) with $1.00 room to run!
+        "sl_dist": 2.80,            # Small $2.80 base SL (ATR-adaptive hard cap $3.50)
+        "tp_dist": 6.80,            # 1:2.4 R:R -> 1 full TP pays for 2.4+ SLs!
+        "early_cut_loss": 1.60,     # Cut dead losing trade at -$1.60 if flow flips against us
+        "be_trigger": 2.20,         # At +$2.20 profit -> locks 50% (+$1.10) w/ $1.10 room to run!
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit
-        "trail_trigger": 3.50,      # Above +$3.50, trail max(50% profit, price - $1.40)
-        "trail_dist": 1.40,
-        "flip_min_gain": 2.20,
+        "trail_trigger": 3.50,      # Above +$3.50, trail max(50% profit, price - $1.50)
+        "trail_dist": 1.50,
+        "flip_min_gain": 2.50,
         "flip_lock_pct": 0.70,
     },
 }
@@ -149,12 +149,12 @@ def select_profile():
         print("=" * 80)
         print("  [1] SAFE SNIPER (Recommended — Up to 5 Positions, 1 at Risk)")
         print("      * Max 5 positions total (adds #2..#5 ONLY after previous trades are locked at BE)")
-        print("      * Lot: 0.01 | SL: $2.50 (Cut -$1.60 on flip) | BE: +$2.00 locks 50% (+$1.00) | TP: $5.50")
+        print("      * Lot: 0.01 | SL: $2.50 (Cut -$1.40 on flip) | BE: +$2.20 locks 50% (+$1.10) | TP: $6.00")
         print("      * Speed: 3s cooldown | $0.80 spacing")
         print("")
         print("  [2] AGGRESSIVE SCALING (Up to 5 Winning Positions)")
         print("      * Up to 5 same-direction entries (ONLY scales into winners, never losers!)")
-        print("      * Lot: 0.01 | SL: $3.00 (Cut -$1.80 on flip) | BE: +$2.00 locks 50% (+$1.00) | TP: $6.50")
+        print("      * Lot: 0.01 | SL: $2.80 (Cut -$1.60 on flip) | BE: +$2.20 locks 50% (+$1.10) | TP: $6.80")
         print("")
         print("  [3] CUSTOM (Set Lot Size, Positions 1-10, SL, BE Trigger, BE Lock %, TP)")
         print("=" * 80)
@@ -628,9 +628,9 @@ def manage_orderflow_trail_be(broker_sym, latest_flow, cfg):
             locked_profit = gain * fl_pct
             tag = f"FLOW-FLIP {int(fl_pct * 100)}%"
 
-        # Keep at least $0.60 buffer from current price so normal Gold jitter doesn't choke winners
-        locked_profit = min(locked_profit, gain - 0.60)
-        if locked_profit <= 0.50:
+        # Keep at least $0.90 buffer from current price so normal Gold jitter doesn't choke winners
+        locked_profit = min(locked_profit, gain - 0.90)
+        if locked_profit <= 0.80:
             continue
 
         target_sl = round(p.price_open + locked_profit if is_buy else p.price_open - locked_profit, digits)
