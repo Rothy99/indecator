@@ -52,12 +52,12 @@ FLOW_POLL_SEC = 0.80          # Compute tick order-flow snapshot every 0.8s
 MAGIC_NUMBER = 992601
 DRY_RUN = "--dry-run" in sys.argv
 
-# Order-Flow Thresholds (Calibrated for Exness XAUUSDc ~25 ticks/sec bid/ask feed)
-DELTA_12S_IMPULSE = 14.0      # >= +14% / <= -14% net aggressive tick imbalance (12s)
-DELTA_45S_TREND = 6.0         # >= +6% / <= -6% CVD direction alignment (45s)
-VELOCITY_MIN_RATIO = 0.85     # >= 0.85x active tick rate (filters dead off-hours)
+# Order-Flow Thresholds (Price-Displacement Weighted Tick Delta on Exness XAUUSDc)
+DELTA_12S_IMPULSE = 12.0      # >= +12% / <= -12% net price-weighted tick imbalance (12s)
+DELTA_45S_TREND = 5.0         # >= +5% / <= -5% CVD direction alignment (45s)
+VELOCITY_MIN_RATIO = 0.70     # >= 0.70x active tick rate (filters dead market)
 DELTA_12S_ABSORB = 18.0       # >= 18% delta flip for liquidity sweep absorption
-DELTA_REVERSAL_TIGHTEN = 28.0 # Tighten profitable SL if Δ12s flips >= 28% against open trade
+DELTA_REVERSAL_TIGHTEN = 30.0 # Tighten profitable SL if Δ12s flips >= 30% against open trade
 
 if "--max-trades" in sys.argv:
     try:
@@ -198,18 +198,18 @@ def compute_order_flow(broker_sym):
 
         if diff == 0.0:
             continue
-        # Weight each tick by 1 + scaled price displacement so big aggressive sweeps carry more weight
-        weight = 1.0 + min(4.0, abs(diff) * 12.0)
+        # Price-displacement weighted order flow (true directional buy vs sell pressure, immune to 50/50 bid-ask jitter)
+        mag = abs(diff)
         if ts >= cut_45:
             if diff > 0:
-                buy_45 += weight
+                buy_45 += mag
             else:
-                sell_45 += weight
+                sell_45 += mag
         if ts >= cut_12:
             if diff > 0:
-                buy_12 += weight
+                buy_12 += mag
             else:
-                sell_12 += weight
+                sell_12 += mag
 
     tot_12 = buy_12 + sell_12
     tot_45 = buy_45 + sell_45
@@ -273,7 +273,7 @@ def compute_order_flow(broker_sym):
         delta_12s >= DELTA_12S_IMPULSE
         and delta_45s >= DELTA_45S_TREND
         and vel_ratio >= VELOCITY_MIN_RATIO
-        and cur_price >= vwap - 0.20
+        and cur_price >= vwap - 0.50
         and htf_bias != "SELL"
     ):
         signal = "BUY"
@@ -282,11 +282,28 @@ def compute_order_flow(broker_sym):
         delta_12s <= -DELTA_12S_IMPULSE
         and delta_45s <= -DELTA_45S_TREND
         and vel_ratio >= VELOCITY_MIN_RATIO
-        and cur_price <= vwap + 0.20
+        and cur_price <= vwap + 0.50
         and htf_bias != "BUY"
     ):
         signal = "SELL"
         reason = "FLOW_IMPULSE"
+    # Trigger 3: Strong Trend Order-Flow Continuation (aligned with VWAP + 5M HTF + active M1 candle + live Δ12s)
+    elif (
+        htf_bias == "BUY"
+        and cur_price > vwap
+        and delta_12s >= 8.0
+        and cur_price > float(c_last["open"])
+    ):
+        signal = "BUY"
+        reason = "VWAP_FLOW"
+    elif (
+        htf_bias == "SELL"
+        and cur_price < vwap
+        and delta_12s <= -8.0
+        and cur_price < float(c_last["open"])
+    ):
+        signal = "SELL"
+        reason = "VWAP_FLOW"
 
     return {
         "signal": signal,
