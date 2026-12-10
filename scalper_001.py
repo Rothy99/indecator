@@ -80,12 +80,12 @@ PROFILES = {
         "flip_lock_pct": 0.70,
     },
     "2": {
-        "name": "AGGRESSIVE SCALING (UP TO 5 WINNING POSITIONS)",
+        "name": "AGGRESSIVE SCALING (MAX 5 POSITIONS — ORDER FLOW + ICT)",
         "lot": 0.01,
         "max_trades": 5,
-        "require_be_for_add": False, # Scales into winning moves only (NEVER adds to losers!)
-        "min_spacing": 0.80,        # Clean $0.80 scaling spacing
-        "cooldown": 4,              # Fast 4s cooldown between scaled entries
+        "require_be_for_add": False, # Scales up to 5 positions on Order-Flow + ICT waves (blocks scaling into deep losers)
+        "min_spacing": 0.60,        # Fast $0.60 scaling spacing
+        "cooldown": 3,              # Fast 3s cooldown between scaled entries
         "sl_dist": 2.80,            # Small $2.80 base SL (ATR-adaptive hard cap $3.50)
         "tp_dist": 6.80,            # 1:2.4 R:R -> 1 full TP pays for 2.4+ SLs!
         "early_cut_loss": 1.60,     # Cut dead losing trade at -$1.60 if flow flips against us
@@ -152,8 +152,8 @@ def select_profile():
         print("      * Lot: 0.01 | SL: $2.50 (Cut -$1.40 on flip) | BE: +$1.00 locks 50% (+$0.50+) | TP: $6.00")
         print("      * Speed: 3s cooldown | $0.80 spacing")
         print("")
-        print("  [2] AGGRESSIVE SCALING (Up to 5 Winning Positions)")
-        print("      * Up to 5 same-direction entries (ONLY scales into winners, never losers!)")
+        print("  [2] AGGRESSIVE SCALING (Max 5 Positions — Order-Flow + ICT)")
+        print("      * Up to 5 same-direction entries ($0.60 spacing, 3s cooldown, blocks deep-loser adds)")
         print("      * Lot: 0.01 | SL: $2.80 (Cut -$1.60 on flip) | BE: +$0.80 locks 50% (+$0.40+) | TP: $6.80")
         print("")
         print("  [3] CUSTOM (Set Lot Size, Positions 1-10, SL, BE Trigger, BE Lock %, TP)")
@@ -562,18 +562,24 @@ def compute_order_flow(broker_sym):
 
     buy_5 = sell_5 = 0.0
     buy_20 = sell_20 = 0.0
+    up_cnt_5 = dn_cnt_5 = 0
     cnt_5 = cnt_base = 0
+    first_mid_5 = None
 
     prev_mid = (float(ticks[0]["bid"]) + float(ticks[0]["ask"])) * 0.5
+    last_mid = prev_mid
     for i in range(1, len(ticks)):
         tk = ticks[i]
         ts = int(tk["time"])
         mid = (float(tk["bid"]) + float(tk["ask"])) * 0.5
         diff = mid - prev_mid
         prev_mid = mid
+        last_mid = mid
 
         if ts >= cut_5:
             cnt_5 += 1
+            if first_mid_5 is None:
+                first_mid_5 = mid
         elif ts >= cut_20:
             cnt_base += 1
 
@@ -588,13 +594,19 @@ def compute_order_flow(broker_sym):
         if ts >= cut_5:
             if diff > 0:
                 buy_5 += mag
+                up_cnt_5 += 1
             else:
                 sell_5 += mag
+                dn_cnt_5 += 1
 
     tot_5 = buy_5 + sell_5
     tot_20 = buy_20 + sell_20
     delta_5s = ((buy_5 - sell_5) / tot_5 * 100.0) if tot_5 > 0 else 0.0
     delta_20s = ((buy_20 - sell_20) / tot_20 * 100.0) if tot_20 > 0 else 0.0
+    dir_cnt_5 = up_cnt_5 + dn_cnt_5
+    tick_imbal_5s = ((up_cnt_5 - dn_cnt_5) / dir_cnt_5 * 100.0) if dir_cnt_5 > 0 else 0.0
+    micro_move_5s = (last_mid - first_mid_5) if first_mid_5 is not None else 0.0
+    cvd_accel = delta_5s - delta_20s
 
     rate_5 = cnt_5 / 5.0
     rate_base = max(0.5, cnt_base / 15.0)
@@ -684,17 +696,62 @@ def compute_order_flow(broker_sym):
     elif (
         mss_bias == "BUY" and htf_bias == "BUY" and m1_bias == "BUY" and bull_cisd
         and not overext_buy and cur_price >= vwap - 0.50
-        and delta_5s >= 14.0 and delta_20s >= 8.0
+        and delta_5s >= 12.0 and delta_20s >= 6.0
     ):
         signal = "BUY"
         reason = "ICT_MSS"
     elif (
         mss_bias == "SELL" and htf_bias == "SELL" and m1_bias == "SELL" and bear_cisd
         and not overext_sell and cur_price <= vwap + 0.50
-        and delta_5s <= -14.0 and delta_20s <= -8.0
+        and delta_5s <= -12.0 and delta_20s <= -6.0
     ):
         signal = "SELL"
         reason = "ICT_MSS"
+    # Order-Flow Trigger 6: Tape Velocity Burst + Delta Imbalance + Micro-Push (OF_BURST)
+    elif (
+        vel_ratio >= 1.25 and delta_5s >= 12.0 and delta_20s >= 5.0
+        and micro_move_5s >= 0.30 and m1_bias == "BUY" and htf_bias != "SELL"
+        and not overext_buy
+    ):
+        signal = "BUY"
+        reason = "OF_BURST"
+    elif (
+        vel_ratio >= 1.25 and delta_5s <= -12.0 and delta_20s <= -5.0
+        and micro_move_5s <= -0.30 and m1_bias == "SELL" and htf_bias != "BUY"
+        and not overext_sell
+    ):
+        signal = "SELL"
+        reason = "OF_BURST"
+    # Order-Flow Trigger 7: Sustained CVD + Tick Imbalance + VWAP Trend Continuation (OF_CVD)
+    elif (
+        delta_5s >= 9.0 and delta_20s >= 7.0 and tick_imbal_5s >= 10.0
+        and cur_price >= vwap - 0.35 and m1_bias == "BUY" and htf_bias == "BUY"
+        and not overext_buy
+    ):
+        signal = "BUY"
+        reason = "OF_CVD"
+    elif (
+        delta_5s <= -9.0 and delta_20s <= -7.0 and tick_imbal_5s <= -10.0
+        and cur_price <= vwap + 0.35 and m1_bias == "SELL" and htf_bias == "SELL"
+        and not overext_sell
+    ):
+        signal = "SELL"
+        reason = "OF_CVD"
+    # Order-Flow Trigger 8: Fast Tape Absorption Flip at Wick / VWAP (OF_ABSORB)
+    elif (
+        delta_5s >= 16.0 and cvd_accel >= 12.0 and vel_ratio >= 1.15
+        and (lower_wick_pct >= 0.30 or abs(cur_price - vwap) <= 1.20)
+        and not overext_buy and cur_price > float(c_last["open"])
+    ):
+        signal = "BUY"
+        reason = "OF_ABSORB"
+    elif (
+        delta_5s <= -16.0 and cvd_accel <= -12.0 and vel_ratio >= 1.15
+        and (upper_wick_pct >= 0.30 or abs(cur_price - vwap) <= 1.20)
+        and not overext_sell and cur_price < float(c_last["open"])
+    ):
+        signal = "SELL"
+        reason = "OF_ABSORB"
     elif overext_buy or overext_sell:
         reason = "OVEREXT"
     elif in_bull_ifvg or in_bear_ifvg or in_bull_fvg or in_bear_fvg or in_bull_ob or in_bear_ob or live_ssl_sweep or live_bsl_sweep:
@@ -716,6 +773,8 @@ def compute_order_flow(broker_sym):
         "delta_5s": round(delta_5s, 1),
         "delta_20s": round(delta_20s, 1),
         "delta_12s": round(delta_5s, 1),  # Back-compat key for Flow-Flip check
+        "tick_imbal_5s": round(tick_imbal_5s, 1),
+        "micro_move_5s": round(micro_move_5s, 2),
         "vel_ratio": round(vel_ratio, 2),
         "vwap": round(vwap, 2),
         "above_vwap": cur_price >= vwap,
@@ -1014,12 +1073,13 @@ def main():
                 dir_lock_active = (guard["blocked_dir"] is not None) and (now < guard["blocked_until"])
 
                 # Check if allowed to open a new entry under selected mode
-                # NEVER scale into losing positions (stops triple-SL wipeouts!)
+                # Mode 1: add ONLY after existing trades are locked at BE
+                # Mode 2 (Max 5 Pos): scale smoothly up to 5 while trades aren't in real drawdown (allow -$0.25 spread)
                 all_at_be = all(is_position_at_be(p) for p in positions)
-                all_in_profit = all(p.profit >= 0.0 for p in positions)
+                all_healthy = all(p.profit >= -0.25 for p in positions)
                 can_add = (open_cnt < cfg["max_trades"]) and (
                     open_cnt == 0
-                    or (all_at_be if cfg["require_be_for_add"] else all_in_profit)
+                    or (all_at_be if cfg["require_be_for_add"] else all_healthy)
                 )
 
                 if latest_flow and can_add and (algo_ok or DRY_RUN) and cooldown_rem == 0 and shield_rem == 0:
@@ -1044,8 +1104,8 @@ def main():
                 if latest_flow:
                     rsn = latest_flow["reason"] if latest_flow["signal"] == "WAIT" else f"{latest_flow['signal']}:{latest_flow['reason']}"
                     of_str = (
-                        f"ICT:{rsn}({latest_flow['poi_tag']}|MSS:{latest_flow['mss_bias']}|5M:{latest_flow['htf_bias']}"
-                        f"|{latest_flow['delta_5s']:+.0f}%Δ5/{latest_flow['delta_20s']:+.0f}%Δ20|ATR${latest_flow['atr_m1']:.1f})"
+                        f"ICT+OF:{rsn}({latest_flow['poi_tag']}|MSS:{latest_flow['mss_bias']}|5M:{latest_flow['htf_bias']}"
+                        f"|{latest_flow['delta_5s']:+.0f}%Δ5/{latest_flow['delta_20s']:+.0f}%Δ20|V:{latest_flow['vel_ratio']:.1f}x|T:{latest_flow['tick_imbal_5s']:+.0f}%)"
                     )
                 else:
                     of_str = "ICT:WARMING"
