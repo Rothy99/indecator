@@ -1,18 +1,18 @@
 """
-Indecator Order-Flow Gold Scalper — Dual-Mode Selector (Safe Sniper 1-Pos & Scaling 5-Pos)
-==========================================================================================
-Real-time Exness MT5 Tick Order-Flow Scalper (Price-Displacement Delta + CVD + VWAP + Absorption).
+Indecator ICT + Order-Flow Gold Scalper — Dual-Mode Selector (Up to 5 Positions)
+=================================================================================
+Real-time Exness MT5 M1 ICT (Sweep + MSS/CHoCH + FVG/iFVG/OB + CISD) + Sub-Second Tick Order Flow.
 When launched via START_SCALP_001.bat (or `python scalper_001.py`), gives an instant mode menu:
 
   [1] SAFE SNIPER (Recommended — Max 5 Positions, Pyramid ONLY after previous at BE)
-      * Lot: 0.01 | SL: $3.50 (ATR-Adaptive) | TP: 1:2 R:R | Cooldown: 3s | Spacing: $0.80
-      * BE: +$1.00+ -> locks 50% of profit (+$0.50+) | Flow-Flip: 70% Lock
+      * Lot: 0.01 | SL: $2.50 (Cut -$1.40 on flip) | TP: $6.00 (1:2.4 R:R)
+      * BE: +$2.20+ -> locks 50% (+$1.10+) w/ $0.90+ room | Flow-Flip: 70% Lock
 
-  [2] AGGRESSIVE SCALING (Up to 5 Positions — $0.60 spacing, 4s cooldown)
-      * Lot: 0.01 | SL: $4.00 | TP: $8.00 (1:2 R:R)
-      * BE: +$0.80 -> locks 50% of profit (+$0.40+) | Flow-Flip: 70% Lock
+  [2] AGGRESSIVE SCALING (Up to 5 Winning Positions — NEVER scales into losers)
+      * Lot: 0.01 | SL: $2.80 (Cut -$1.60 on flip) | TP: $6.80 (1:2.4 R:R)
+      * BE: +$2.20+ -> locks 50% (+$1.10+) w/ $0.90+ room | Flow-Flip: 70% Lock
 
-  [3] CUSTOM (Choose Lot Size, Max Positions, SL, BE Trigger, TP)
+  [3] CUSTOM (Choose Lot Size, Max Positions 1-10, SL, BE Trigger, BE Lock %, TP)
 
 CLI Flags (non-interactive):
   python scalper_001.py --mode 1            # Safe Sniper (1 risk pos, 2nd only after BE)
@@ -144,8 +144,8 @@ def select_profile():
         cfg = dict(PROFILES["1"])
     else:
         print("=" * 80)
-        print("  INDECATOR TURBO ORDER-FLOW GOLD SCALPER — CHOOSE YOUR MODE")
-        print("  Engine: 0.25s Live Tick Analysis (Δ5s/Δ20s) + 0.15s 50% Profit-Lock BE")
+        print("  INDECATOR ICT + ORDER-FLOW GOLD SCALPER — CHOOSE YOUR MODE")
+        print("  Strategy: M1 ICT (Sweep + MSS + FVG/iFVG/OB + CISD) + 0.25s Tick Flow")
         print("=" * 80)
         print("  [1] SAFE SNIPER (Recommended — Up to 5 Positions, 1 at Risk)")
         print("      * Max 5 positions total (adds #2..#5 ONLY after previous trades are locked at BE)")
@@ -311,8 +311,163 @@ def calc_rsi(vals, period=14):
 _bar_cache = {
     "ts": 0.0, "m1": None, "m5": None, "vwap": 0.0, "htf_bias": "NEUTRAL",
     "m1_bias": "NEUTRAL", "m1_ema9": 0.0, "m1_rsi": 50.0, "atr_m1": 2.5,
-    "last_m1_range": 0.0, "swing_high": 0.0, "swing_low": 0.0,
+    "last_m1_range": 0.0, "swing_high": 0.0, "swing_low": 0.0, "ict": None,
 }
+
+
+def detect_m1_ict_structures(m1_rates, atr_m1):
+    """
+    Real-Time M1 ICT Structure Detector (cached every 2.5s so live tick analysis stays <2ms):
+      - Active Bull/Bear FVG (Fair Value Gaps) & iFVG (Inversion FVGs)
+      - Unmitigated Bull/Bear Order Blocks (OB) backed by Displacement candles
+      - Fractal Swing Highs/Lows, Recent BSL/SSL Liquidity Sweeps, MSS/CHoCH, CISD, & Dealing-Range Equilibrium
+    """
+    n = len(m1_rates)
+    opens = [float(r["open"]) for r in m1_rates]
+    highs = [float(r["high"]) for r in m1_rates]
+    lows = [float(r["low"]) for r in m1_rates]
+    closes = [float(r["close"]) for r in m1_rates]
+
+    min_gap = max(0.20, atr_m1 * 0.08)
+    bull_fvgs, bear_fvgs = [], []
+    bull_ifvgs, bear_ifvgs = [], []
+
+    # 1. Scan last 28 M1 bars for active FVGs and violated Inversion FVGs (iFVGs)
+    start_fvg = max(2, n - 28)
+    for i in range(start_fvg, n - 1):
+        # Bullish FVG: bar[i].low > bar[i-2].high
+        if lows[i] - highs[i - 2] >= min_gap:
+            z_lo, z_hi = highs[i - 2], lows[i]
+            violated_idx = -1
+            for j in range(i + 1, n - 1):
+                if closes[j] < z_lo:
+                    violated_idx = j
+                    break
+            if violated_idx == -1:
+                bull_fvgs.append((z_lo, z_hi))
+            else:
+                # Violated Bull FVG becomes Bearish iFVG unless subsequently reclaimed above z_hi
+                reclaimed = any(closes[k] > z_hi for k in range(violated_idx + 1, n - 1))
+                if not reclaimed:
+                    bear_ifvgs.append((z_lo, z_hi))
+
+        # Bearish FVG: bar[i-2].low > bar[i].high
+        if lows[i - 2] - highs[i] >= min_gap:
+            z_lo, z_hi = highs[i], lows[i - 2]
+            violated_idx = -1
+            for j in range(i + 1, n - 1):
+                if closes[j] > z_hi:
+                    violated_idx = j
+                    break
+            if violated_idx == -1:
+                bear_fvgs.append((z_lo, z_hi))
+            else:
+                # Violated Bear FVG becomes Bullish iFVG unless subsequently broken below z_lo
+                reclaimed = any(closes[k] < z_lo for k in range(violated_idx + 1, n - 1))
+                if not reclaimed:
+                    bull_ifvgs.append((z_lo, z_hi))
+
+    # 2. Scan last 24 M1 bars for unmitigated Displacement Order Blocks (OB)
+    bull_obs, bear_obs = [], []
+    start_ob = max(1, n - 24)
+    for i in range(start_ob, n - 1):
+        body = abs(closes[i] - opens[i])
+        rng = max(0.05, highs[i] - lows[i])
+        is_disp = (body >= max(0.60, atr_m1 * 0.55)) and ((body / rng) >= 0.50)
+        if not is_disp:
+            continue
+        if closes[i] > opens[i] and closes[i - 1] < opens[i - 1]:
+            ob_lo, ob_hi = lows[i - 1], highs[i - 1]
+            if not any(closes[j] < ob_lo for j in range(i + 1, n - 1)):
+                bull_obs.append((ob_lo, ob_hi))
+        elif closes[i] < opens[i] and closes[i - 1] > opens[i - 1]:
+            ob_lo, ob_hi = lows[i - 1], highs[i - 1]
+            if not any(closes[j] > ob_hi for j in range(i + 1, n - 1)):
+                bear_obs.append((ob_lo, ob_hi))
+
+    # 3. 3-bar Swing Fractals -> MSS / CHoCH + Recent Liquidity Sweeps (last 8 bars)
+    swing_highs, swing_lows = [], []
+    for i in range(max(1, n - 36), n - 2):
+        if highs[i] >= highs[i - 1] and highs[i] >= highs[i + 1]:
+            swing_highs.append((i, highs[i]))
+        if lows[i] <= lows[i - 1] and lows[i] <= lows[i + 1]:
+            swing_lows.append((i, lows[i]))
+
+    last_closed = closes[-2]
+    mss_bias = "NEUTRAL"
+    recent_sh = [lvl for idx, lvl in swing_highs if idx <= n - 4]
+    recent_sl = [lvl for idx, lvl in swing_lows if idx <= n - 4]
+    ref_sh = recent_sh[-1] if recent_sh else max(highs[-14:-2])
+    ref_sl = recent_sl[-1] if recent_sl else min(lows[-14:-2])
+
+    # Check if recent 6 closed bars broke structure (MSS/BOS) with displacement
+    broke_up = any(closes[k] > ref_sh for k in range(max(0, n - 7), n))
+    broke_dn = any(closes[k] < ref_sl for k in range(max(0, n - 7), n))
+    if broke_up and not broke_dn:
+        mss_bias = "BUY"
+    elif broke_dn and not broke_up:
+        mss_bias = "SELL"
+    elif last_closed > ref_sh:
+        mss_bias = "BUY"
+    elif last_closed < ref_sl:
+        mss_bias = "SELL"
+
+    # Recent SSL / BSL liquidity sweep within last 6 M1 bars
+    prior_15_low = min(lows[-18:-3])
+    prior_15_high = max(highs[-18:-3])
+    recent_ssl_sweep = any(
+        (lows[k] <= min(ref_sl, prior_15_low) + 0.15) and (closes[k] > min(ref_sl, prior_15_low))
+        for k in range(max(0, n - 6), n)
+    )
+    recent_bsl_sweep = any(
+        (highs[k] >= max(ref_sh, prior_15_high) - 0.15) and (closes[k] < max(ref_sh, prior_15_high))
+        for k in range(max(0, n - 6), n)
+    )
+
+    # 4. CISD (Change in State of Delivery) on latest 2 M1 bars
+    bull_cisd = False
+    bear_cisd = False
+    for k in range(n - 3, max(1, n - 10), -1):
+        if closes[k] < opens[k]:
+            # Found recent down-close candle: Bull CISD if latest close > its open
+            if closes[-1] > opens[k] or closes[-2] > opens[k]:
+                bull_cisd = True
+            break
+    for k in range(n - 3, max(1, n - 10), -1):
+        if closes[k] > opens[k]:
+            # Found recent up-close candle: Bear CISD if latest close < its open
+            if closes[-1] < opens[k] or closes[-2] < opens[k]:
+                bear_cisd = True
+            break
+
+    # 5. Dealing Range Equilibrium (30-bar Premium / Discount)
+    dr_hi = max(highs[-30:])
+    dr_lo = min(lows[-30:])
+    dr_eq = (dr_hi + dr_lo) * 0.5
+    dr_rng = max(1.0, dr_hi - dr_lo)
+
+    return {
+        "bull_fvgs": bull_fvgs[-4:],
+        "bear_fvgs": bear_fvgs[-4:],
+        "bull_ifvgs": bull_ifvgs[-3:],
+        "bear_ifvgs": bear_ifvgs[-3:],
+        "bull_obs": bull_obs[-3:],
+        "bear_obs": bear_obs[-3:],
+        "mss_bias": mss_bias,
+        "recent_ssl_sweep": recent_ssl_sweep,
+        "recent_bsl_sweep": recent_bsl_sweep,
+        "bull_cisd": bull_cisd,
+        "bear_cisd": bear_cisd,
+        "eq": dr_eq,
+        "dr_rng": dr_rng,
+    }
+
+
+def _price_in_zones(price, zones, pad=0.45):
+    for z_lo, z_hi in zones:
+        if (z_lo - pad) <= price <= (z_hi + pad):
+            return True
+    return False
 
 
 def refresh_bar_context(broker_sym):
@@ -320,9 +475,9 @@ def refresh_bar_context(broker_sym):
     if _bar_cache["m1"] is not None and (now - _bar_cache["ts"]) < BAR_CACHE_SEC:
         return _bar_cache
 
-    m1_rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 32)
-    m5_rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M5, 0, 26)
-    if m1_rates is None or len(m1_rates) < 18:
+    m1_rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 60)
+    m5_rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M5, 0, 30)
+    if m1_rates is None or len(m1_rates) < 35:
         return None
 
     pv_sum = 0.0
@@ -371,6 +526,7 @@ def refresh_bar_context(broker_sym):
         elif c5 < ema20 and ema9 <= ema20 + 0.25:
             htf_bias = "SELL"
 
+    ict = detect_m1_ict_structures(m1_rates, atr_m1)
     prior_12 = m1_rates[-14:-2]
     _bar_cache["ts"] = now
     _bar_cache["m1"] = m1_rates
@@ -384,13 +540,14 @@ def refresh_bar_context(broker_sym):
     _bar_cache["last_m1_range"] = last_m1_range
     _bar_cache["swing_high"] = max(float(r["high"]) for r in prior_12)
     _bar_cache["swing_low"] = min(float(r["low"]) for r in prior_12)
+    _bar_cache["ict"] = ict
     return _bar_cache
 
 
 def compute_order_flow(broker_sym):
-    """Turbo Sub-Second MT5 Tick Order-Flow + 5-Layer Anti-SL Shield (M1 EMA + RSI + ATR + VWAP)."""
+    """M1 ICT (Sweep + MSS/CHoCH + FVG/iFVG/OB + CISD) + Sub-Second Tick Order Flow (Δ5s/Δ20s)."""
     ctx = refresh_bar_context(broker_sym)
-    if not ctx:
+    if not ctx or not ctx.get("ict"):
         return None
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -453,6 +610,7 @@ def compute_order_flow(broker_sym):
     last_m1_range = ctx["last_m1_range"]
     swing_high = ctx["swing_high"]
     swing_low = ctx["swing_low"]
+    ict = ctx["ict"]
     c_last = m1_rates[-1]
     c_prev = m1_rates[-2]
     cur_price = float(ticks[-1]["bid"])
@@ -462,68 +620,95 @@ def compute_order_flow(broker_sym):
     lower_wick_pct = (min(float(c_last["open"]), float(c_last["close"])) - float(c_last["low"])) / rng
     upper_wick_pct = (float(c_last["high"]) - max(float(c_last["open"]), float(c_last["close"]))) / rng
 
-    swept_ssl = min(float(c_last["low"]), float(c_prev["low"])) <= swing_low and cur_price > swing_low
-    swept_bsl = max(float(c_last["high"]), float(c_prev["high"])) >= swing_high and cur_price < swing_high
+    live_ssl_sweep = (min(float(c_last["low"]), float(c_prev["low"])) <= swing_low and cur_price > swing_low) or ict["recent_ssl_sweep"]
+    live_bsl_sweep = (max(float(c_last["high"]), float(c_prev["high"])) >= swing_high and cur_price < swing_high) or ict["recent_bsl_sweep"]
 
-    # Anti-Chasing / Overextension Guards (stops selling crash bottoms & buying blow-off tops!)
+    # ICT POI Mitigation checks (price tapping/inside active M1 FVG, iFVG, or Order Block)
+    pad = max(0.35, min(0.85, atr_m1 * 0.16))
+    in_bull_fvg = _price_in_zones(cur_price, ict["bull_fvgs"], pad)
+    in_bear_fvg = _price_in_zones(cur_price, ict["bear_fvgs"], pad)
+    in_bull_ifvg = _price_in_zones(cur_price, ict["bull_ifvgs"], pad)
+    in_bear_ifvg = _price_in_zones(cur_price, ict["bear_ifvgs"], pad)
+    in_bull_ob = _price_in_zones(cur_price, ict["bull_obs"], pad)
+    in_bear_ob = _price_in_zones(cur_price, ict["bear_obs"], pad)
+
+    mss_bias = ict["mss_bias"]
+    bull_cisd = ict["bull_cisd"]
+    bear_cisd = ict["bear_cisd"]
+    in_discount = cur_price <= ict["eq"] + ict["dr_rng"] * 0.15
+    in_premium = cur_price >= ict["eq"] - ict["dr_rng"] * 0.15
+
+    # Anti-Chasing / Overextension Guards
     dist_ema9 = cur_price - m1_ema9
-    dist_vwap = cur_price - vwap
     max_ema_stretch = max(3.50, atr_m1 * 1.60)
-    max_vwap_stretch = max(6.00, atr_m1 * 2.50)
     overext_buy = (m1_rsi >= 72.0) or (dist_ema9 > max_ema_stretch)
     overext_sell = (m1_rsi <= 28.0) or (-dist_ema9 > max_ema_stretch)
-    vwap_far_buy = dist_vwap > max_vwap_stretch
-    vwap_far_sell = -dist_vwap > max_vwap_stretch
 
     signal = "WAIT"
-    reason = "CHOP"
+    reason = "NO_POI"
 
     # Shield 1: Extreme News Spike / Wide Spread Pause
     if cur_spread > MAX_SPREAD:
         reason = "WIDE_SPREAD"
     elif last_m1_range > MAX_M1_SPIKE_RANGE:
         reason = "NEWS_SPIKE"
-    # Trigger 1: Liquidity Sweep + Strong 5s Delta Flip Absorption (allowed even at extremes!)
-    elif swept_ssl and delta_5s >= DELTA_5S_ABSORB and delta_20s >= -5.0 and (lower_wick_pct >= 0.30 or cur_price > float(c_last["open"])):
+    # ICT Trigger 1: Silver-Bullet Liquidity Sweep (SSL/BSL) + CISD/Wick + Order-Flow Absorption
+    elif live_ssl_sweep and delta_5s >= 14.0 and delta_20s >= -3.0 and (bull_cisd or lower_wick_pct >= 0.30 or cur_price > float(c_last["open"])):
         signal = "BUY"
-        reason = "SWEEP_ABSORB"
-    elif swept_bsl and delta_5s <= -DELTA_5S_ABSORB and delta_20s <= 5.0 and (upper_wick_pct >= 0.30 or cur_price < float(c_last["open"])):
+        reason = "ICT_SWEEP"
+    elif live_bsl_sweep and delta_5s <= -14.0 and delta_20s <= 3.0 and (bear_cisd or upper_wick_pct >= 0.30 or cur_price < float(c_last["open"])):
         signal = "SELL"
-        reason = "SWEEP_ABSORB"
-    # Trigger 2: Turbo 5s + 20s Impulse aligned with M1 EMA + 5M HTF (not overextended!)
+        reason = "ICT_SWEEP"
+    # ICT Trigger 2: M1 Inversion FVG (iFVG) Retest + Order-Flow Trigger
+    elif in_bull_ifvg and not overext_buy and (mss_bias == "BUY" or htf_bias == "BUY" or bull_cisd) and delta_5s >= 10.0 and delta_20s >= 4.0:
+        signal = "BUY"
+        reason = "ICT_IFVG"
+    elif in_bear_ifvg and not overext_sell and (mss_bias == "SELL" or htf_bias == "SELL" or bear_cisd) and delta_5s <= -10.0 and delta_20s <= -4.0:
+        signal = "SELL"
+        reason = "ICT_IFVG"
+    # ICT Trigger 3: M1 Fair Value Gap (FVG) Mitigation + MSS/HTF + Order-Flow Trigger
+    elif in_bull_fvg and not overext_buy and (mss_bias == "BUY" or htf_bias == "BUY") and delta_5s >= 10.0 and delta_20s >= 4.0:
+        signal = "BUY"
+        reason = "ICT_FVG"
+    elif in_bear_fvg and not overext_sell and (mss_bias == "SELL" or htf_bias == "SELL") and delta_5s <= -10.0 and delta_20s <= -4.0:
+        signal = "SELL"
+        reason = "ICT_FVG"
+    # ICT Trigger 4: M1 Order Block (OB) Mitigation + Order-Flow Trigger
+    elif in_bull_ob and not overext_buy and htf_bias != "SELL" and in_discount and delta_5s >= 10.0 and delta_20s >= 5.0:
+        signal = "BUY"
+        reason = "ICT_OB"
+    elif in_bear_ob and not overext_sell and htf_bias != "BUY" and in_premium and delta_5s <= -10.0 and delta_20s <= -5.0:
+        signal = "SELL"
+        reason = "ICT_OB"
+    # ICT Trigger 5: Aligned MSS + CISD + 5M HTF Displacement Continuation (Not Overextended)
     elif (
-        delta_5s >= DELTA_5S_IMPULSE and delta_20s >= DELTA_20S_TREND
-        and m1_bias == "BUY" and htf_bias != "SELL"
-        and cur_price >= vwap - 0.60 and not overext_buy
+        mss_bias == "BUY" and htf_bias == "BUY" and m1_bias == "BUY" and bull_cisd
+        and not overext_buy and cur_price >= vwap - 0.50
+        and delta_5s >= 14.0 and delta_20s >= 8.0
     ):
         signal = "BUY"
-        reason = "TURBO_FLOW"
+        reason = "ICT_MSS"
     elif (
-        delta_5s <= -DELTA_5S_IMPULSE and delta_20s <= -DELTA_20S_TREND
-        and m1_bias == "SELL" and htf_bias != "BUY"
-        and cur_price <= vwap + 0.60 and not overext_sell
+        mss_bias == "SELL" and htf_bias == "SELL" and m1_bias == "SELL" and bear_cisd
+        and not overext_sell and cur_price <= vwap + 0.50
+        and delta_5s <= -14.0 and delta_20s <= -8.0
     ):
         signal = "SELL"
-        reason = "TURBO_FLOW"
-    # Trigger 3: Pullback-Safe VWAP Continuation (requires M1 + 5M + Δ5s + Δ20s + NOT stretched!)
-    elif (
-        htf_bias == "BUY" and m1_bias == "BUY"
-        and cur_price >= vwap and not vwap_far_buy and not overext_buy
-        and delta_5s >= DELTA_5S_VWAP_FLOW and delta_20s >= DELTA_20S_VWAP_FLOW
-        and cur_price >= float(c_last["open"])
-    ):
-        signal = "BUY"
-        reason = "VWAP_FLOW"
-    elif (
-        htf_bias == "SELL" and m1_bias == "SELL"
-        and cur_price <= vwap and not vwap_far_sell and not overext_sell
-        and delta_5s <= -DELTA_5S_VWAP_FLOW and delta_20s <= -DELTA_20S_VWAP_FLOW
-        and cur_price <= float(c_last["open"])
-    ):
-        signal = "SELL"
-        reason = "VWAP_FLOW"
+        reason = "ICT_MSS"
     elif overext_buy or overext_sell:
         reason = "OVEREXT"
+    elif in_bull_ifvg or in_bear_ifvg or in_bull_fvg or in_bear_fvg or in_bull_ob or in_bear_ob or live_ssl_sweep or live_bsl_sweep:
+        reason = "WAIT_FLOW"
+
+    fvg_cnt = len(ict["bull_fvgs"]) + len(ict["bear_fvgs"]) + len(ict["bull_ifvgs"]) + len(ict["bear_ifvgs"])
+    ob_cnt = len(ict["bull_obs"]) + len(ict["bear_obs"])
+    poi_tag = (
+        "iFVG+" if in_bull_ifvg else "iFVG-" if in_bear_ifvg
+        else "FVG+" if in_bull_fvg else "FVG-" if in_bear_fvg
+        else "OB+" if in_bull_ob else "OB-" if in_bear_ob
+        else "SWP+" if live_ssl_sweep else "SWP-" if live_bsl_sweep
+        else f"Z:{fvg_cnt}/{ob_cnt}"
+    )
 
     return {
         "signal": signal,
@@ -536,6 +721,8 @@ def compute_order_flow(broker_sym):
         "above_vwap": cur_price >= vwap,
         "htf_bias": htf_bias,
         "m1_bias": m1_bias,
+        "mss_bias": mss_bias,
+        "poi_tag": poi_tag,
         "m1_rsi": round(m1_rsi, 1),
         "atr_m1": round(atr_m1, 2),
         "price": cur_price,
@@ -729,7 +916,7 @@ def execute_orderflow_scalp(broker_sym, direction, flow, idx, cfg):
     eff_be = max(cfg["be_trigger"], round(sl_dist * 0.75, 2))
     final_sl = round(price - sl_dist if is_buy else price + sl_dist, digits)
     final_tp = round(price + tp_dist if is_buy else price - tp_dist, digits)
-    comment = f"OF|{flow['reason'][:6]} #{idx}"
+    comment = f"{flow['reason'][:9]} #{idx}"
 
     if DRY_RUN:
         print(
@@ -772,12 +959,12 @@ def main():
     be_pct_int = int(round(cfg["be_lock_pct"] * 100))
     fl_pct_int = int(round(cfg["flip_lock_pct"] * 100))
     print("\n" + "=" * 80)
-    print(f"  INDECATOR TURBO ORDER-FLOW SCALPER — {cfg['name']}")
-    print(f"  Engine   : 0.25s Tick Flow (Δ5s/Δ20s + M1 EMA/RSI/ATR) | 0.15s BE & Early Flow-Cut")
+    print(f"  INDECATOR ICT + ORDER-FLOW SCALPER — {cfg['name']}")
+    print(f"  Strategy : M1 ICT (Sweep + MSS/CHoCH + FVG/iFVG/OB + CISD) + 0.25s Tick Flow (Δ5s/Δ20s)")
     print(f"  Shield   : Anti-Chase RSI(28-72) | No Scaling into Losers | Post-SL Pause ({POST_SL_COOLDOWN_SEC}s/{STREAK_PAUSE_SEC}s)")
     print(f"  Sizing   : {cfg['lot']:.2f} Lots | Max Pos: {cfg['max_trades']} ({'Add ONLY after BE' if cfg['require_be_for_add'] else 'Scale ONLY into Winners'})")
-    print(f"  SL / TP  : Base SL -${cfg['sl_dist']:.2f} (Max ${MAX_ADAPTIVE_SL:.0f} | Cut -${cfg.get('early_cut_loss', 1.6):.2f} on flip) | TP 1:{rr:.1f} R:R")
-    print(f"  BE/Trail : At +${cfg['be_trigger']:.2f}+ locks {be_pct_int}% (+${cfg['be_trigger']*cfg['be_lock_pct']:.2f}+) w/ $0.60+ room | Flow-Flip {fl_pct_int}%")
+    print(f"  SL / TP  : Base SL -${cfg['sl_dist']:.2f} (Max ${MAX_ADAPTIVE_SL:.1f} | Cut -${cfg.get('early_cut_loss', 1.4):.2f} on flip) | TP 1:{rr:.1f} R:R")
+    print(f"  BE/Trail : At +${cfg['be_trigger']:.2f}+ locks {be_pct_int}% (+${cfg['be_trigger']*cfg['be_lock_pct']:.2f}+) w/ $0.90+ room | Flow-Flip {fl_pct_int}%")
     print(f"  Mode     : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
 
@@ -856,14 +1043,13 @@ def main():
                 if shield_rem > 0:
                     algo_tag = f"SHIELD {shield_rem}s"
                 if latest_flow:
-                    vw_tag = ">VWAP" if latest_flow["above_vwap"] else "<VWAP"
-                    rsn = latest_flow["reason"] if latest_flow["signal"] == "WAIT" and latest_flow["reason"] != "CHOP" else latest_flow["signal"]
+                    rsn = latest_flow["reason"] if latest_flow["signal"] == "WAIT" else f"{latest_flow['signal']}:{latest_flow['reason']}"
                     of_str = (
-                        f"OF:{rsn}({latest_flow['delta_5s']:+.0f}%Δ5|{latest_flow['delta_20s']:+.0f}%Δ20"
-                        f"|ATR${latest_flow['atr_m1']:.1f}|R{latest_flow['m1_rsi']:.0f}|M1:{latest_flow['m1_bias']}|5M:{latest_flow['htf_bias']}|{vw_tag})"
+                        f"ICT:{rsn}({latest_flow['poi_tag']}|MSS:{latest_flow['mss_bias']}|5M:{latest_flow['htf_bias']}"
+                        f"|{latest_flow['delta_5s']:+.0f}%Δ5/{latest_flow['delta_20s']:+.0f}%Δ20|ATR${latest_flow['atr_m1']:.1f})"
                     )
                 else:
-                    of_str = "OF:WARMING"
+                    of_str = "ICT:WARMING"
                 be_cnt = sum(1 for p in positions if is_position_at_be(p))
                 pos_str = f"{open_cnt}/{cfg['max_trades']}({total_pnl:+.2f}|BE:{be_cnt})" if open_cnt > 0 else f"0/{cfg['max_trades']}"
                 print(f"\r[{time.strftime('%H:%M:%S')}] {broker_sym} ${bid:.2f} | {of_str} | {pos_str} | [{algo_tag}]      ", end="", flush=True)
