@@ -79,9 +79,9 @@ if "--scalp-lot" in sys.argv:
 
 LANES = [
     {"name": "SWING", "tfs": ["1h", "15m"], "lot": SWING_LOT_SIZE, "magic": MAGIC_SWING},
-    {"name": "SCALP_5M", "tfs": ["5m"], "lot": SCALP_5M_LOT_SIZE, "magic": MAGIC_SCALP_5M},
 ]
-ALL_MAGICS = {lane["magic"] for lane in LANES}
+# Keep MAGIC_SCALP_5M in ALL_MAGICS only so any already-open 5M ticket stays managed by BE until closed
+ALL_MAGICS = {MAGIC_SWING, MAGIC_SCALP_5M}
 
 local_http = requests.Session()
 local_http.trust_env = False  # Connect directly to 127.0.0.1 bypassing Windows proxy
@@ -619,7 +619,7 @@ def pick_qualified_setup_for_tfs(mtf_data, tf_list, state):
             continue
         if int(c5.get("passedCount", 0)) < 4:
             continue
-        if grade not in ("A", "A+"):
+        if grade != "A+":
             continue
 
         # Exhaustion Guard: never buy stretched overbought tops or sell oversold bottoms
@@ -792,8 +792,8 @@ def main():
     acquire_single_instance_lock()
 
     print("=" * 80)
-    print("  INDECATOR MT5 AUTO-TRADER — 0.10L + TP1/TP2 PROFIT-LOCK LADDER")
-    print(f"  Lanes       : SWING (1H/15M: {SWING_LOT_SIZE:.2f}L) + SCALP (5M: {SCALP_5M_LOT_SIZE:.2f}L) | GLOBAL MAX 1 OPEN POS")
+    print("  INDECATOR MT5 AUTO-TRADER — 0.10L GRADE A+ ONLY (1H & 15M)")
+    print(f"  Lane        : SWING (1H & 15M: {SWING_LOT_SIZE:.2f}L | GRADE A+ ONLY) | GLOBAL MAX 1 OPEN POS")
     print(f"  BE Ladder   : +0.8R->BE+10% | +1.5R->+0.5R | Hit TP1->+1.0R | Near TP2->SL=TP1")
     print(f"  Protections : Anti-Falling-Knife | 15m Post-SL Cooldown | RSI {RSI_OVERSOLD_MIN:.0f}-{RSI_OVERBOUGHT_MAX:.0f} | 2-Loss Breaker")
     print(f"  Mode        : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
@@ -919,10 +919,10 @@ def main():
                         "symbol": broker_sym,
                         "algoEnabled": algo_ok,
                         "swingLotSize": SWING_LOT_SIZE,
-                        "scalp5mLotSize": SCALP_5M_LOT_SIZE,
+                        "minGrade": "A+",
                         "tp1BeProfitPct": TP1_BE_PROFIT_PCT,
                         "nearTp2Progress": NEAR_TP2_PROGRESS,
-                        "timeframes": ["1h", "15m", "5m"],
+                        "timeframes": ["1h", "15m"],
                         "openPositions": len(all_open_pos),
                         "pendingOrders": total_pending_ord,
                         "statusText": status_line,
