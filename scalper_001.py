@@ -52,12 +52,12 @@ FLOW_POLL_SEC = 0.80          # Compute tick order-flow snapshot every 0.8s
 MAGIC_NUMBER = 992601
 DRY_RUN = "--dry-run" in sys.argv
 
-# Order-Flow Thresholds
-DELTA_12S_IMPULSE = 28.0      # >= +28% / <= -28% net aggressive tick imbalance (12s)
-DELTA_45S_TREND = 15.0        # >= +15% / <= -15% CVD direction alignment (45s)
-VELOCITY_MIN_RATIO = 1.10     # >= 1.10x tick rate surge for impulse entries
-DELTA_12S_ABSORB = 35.0       # >= 35% delta flip for liquidity sweep absorption
-DELTA_REVERSAL_TIGHTEN = 50.0 # Tighten profitable SL if Δ12s flips >= 50% against open trade
+# Order-Flow Thresholds (Calibrated for Exness XAUUSDc ~25 ticks/sec bid/ask feed)
+DELTA_12S_IMPULSE = 14.0      # >= +14% / <= -14% net aggressive tick imbalance (12s)
+DELTA_45S_TREND = 6.0         # >= +6% / <= -6% CVD direction alignment (45s)
+VELOCITY_MIN_RATIO = 0.85     # >= 0.85x active tick rate (filters dead off-hours)
+DELTA_12S_ABSORB = 18.0       # >= 18% delta flip for liquidity sweep absorption
+DELTA_REVERSAL_TIGHTEN = 28.0 # Tighten profitable SL if Δ12s flips >= 28% against open trade
 
 if "--max-trades" in sys.argv:
     try:
