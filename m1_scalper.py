@@ -46,11 +46,19 @@ if sys.platform == "win32":
     except Exception:
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
-# --- Strategy Configuration (XAUUSD M1-Only) ---
+# --- Strategy Configuration (Web Indecator Entry + M1 Risk & Confirmation) ---
+LOCAL_API_BASE = os.environ.get("INDECATOR_LOCAL_BASE", "http://127.0.0.1:3000")
+CLOUD_API_BASE = os.environ.get("INDECATOR_CLOUD_BASE", "https://indecator-lke5.vercel.app")
+WEB_ENTRY_ZONE_PAD = 2.50       # Enter within $2.50 of Web Indecator's locked entry price
 SYMBOL = "XAUUSD"
 MAGIC_NUMBER = 992602
 DRY_RUN = "--dry-run" in sys.argv
 BACKTEST_MODE = "--backtest" in sys.argv
+
+local_http = requests.Session()
+local_http.trust_env = False    # Direct localhost bypasses Windows system proxy
+cloud_http = requests.Session()
+_web_fail_streak = 0
 
 # Risk & Limits
 RISK_PER_TRADE_PCT = 0.0025     # 0.25% equity risk per trade
@@ -665,6 +673,67 @@ def run_backtest(broker_sym):
         print(line)
 
 
+def fetch_web_indecator_setup():
+    """Fetches the active Strict Stand-Aside entry directly from our Web Indecator (/api/mtf)."""
+    global _web_fail_streak
+    data = None
+    try:
+        r = local_http.get(f"{LOCAL_API_BASE}/api/mtf?symbol={SYMBOL}", timeout=4.0)
+        if r.status_code == 200:
+            data = r.json()
+            _web_fail_streak = 0
+        else:
+            _web_fail_streak += 1
+    except Exception:
+        _web_fail_streak += 1
+
+    if data is None and _web_fail_streak >= 3:
+        try:
+            r = cloud_http.get(f"{CLOUD_API_BASE}/api/mtf?symbol={SYMBOL}", timeout=5.0)
+            if r.status_code == 200:
+                data = r.json()
+        except Exception:
+            pass
+
+    if not data:
+        return None, "WAIT_WEB_API"
+
+    tfs = data.get("timeframes") or {}
+    decs = []
+    for tf in ("5m", "15m"):
+        row = tfs.get(tf) or {}
+        sa = row.get("standAside") or {}
+        c5 = row.get("confirmation5") or {}
+        grade = str(row.get("grade") or "C")
+        raw_dir = str(row.get("direction") or "NONE").upper()
+        conf_cnt = int(c5.get("passedCount", 0))
+        decs.append(f"{tf.upper()}:{sa.get('decision', 'WAIT')}")
+        if not sa.get("canTrade") or raw_dir not in ("LONG", "SHORT"):
+            continue
+        if grade not in ("A", "A+") or conf_cnt < 4:
+            continue
+        entry = float(row.get("entry") or 0)
+        sl = float(row.get("stopLoss") or 0)
+        tp1 = float(row.get("tp1") or 0)
+        tp2 = float(row.get("tp2") or 0)
+        if entry <= 0 or sl <= 0 or tp1 <= 0:
+            continue
+        side = "BUY" if raw_dir == "LONG" else "SELL"
+        return {
+            "id": f"WEB_{tf}_{side}_{round(entry, 2)}_{round(sl, 2)}",
+            "tf": tf,
+            "direction": side,
+            "entry": entry,
+            "sl": sl,
+            "tp1": tp1,
+            "tp2": tp2 or tp1,
+            "grade": grade,
+            "conf5": conf_cnt,
+        }, f"{tf.upper()}:{side}@{entry:.2f}({grade})"
+
+    return None, f"STAND_ASIDE({','.join(decs)})"
+
+
 def main():
     mt5_path = r"C:\Program Files\MetaTrader 5\terminal64.exe"
     if not (mt5.initialize(path=mt5_path) if os.path.exists(mt5_path) else mt5.initialize()):
@@ -680,28 +749,29 @@ def main():
     acquire_single_instance_lock()
     acc = mt5.account_info()
     state = load_state(acc.login, acc.balance)
+    state.setdefault("executed_web_ids", [])
 
     print("=" * 80)
-    print("  INDECATOR XAUUSD M1-ONLY SCALPING BOT (STRICT LIQUIDITY SWEEP)")
-    print("  Chart      : 1-Minute (M1) ONLY — Zero H1 / M5 Analysis")
-    print("  Indicators : EMA 20 / EMA 50 / EMA 200 | ATR 14 | RSI 14")
-    print(f"  Risk Rules : 0.25% Risk/Trade | 1.5R TP (+1R BE) | 1% Daily Loss Cap | 3/Session | 1 Pos")
-    print("  Guards     : Martingale OFF | Grid OFF | EMA Chop | Flat EMA200 | Low ATR | US News (+/-30m)")
+    print("  INDECATOR WEB-ENTRY M1 SCALPER (0.25% RISK | 1.5R TP | 3/SESSION)")
+    print("  Signal     : STRICTLY FROM OUR WEB INDECATOR (5M/15M Grade A/A+) + M1 Close Confirm")
+    print("  Risk Rules : 0.25% Risk/Trade | 1.5R TP (+1R BE) | 1% Daily Loss Cap | 3/Session | 1 Pos")
+    print("  Guards     : Martingale OFF | Grid OFF | Spread | Low ATR | US News (+/-30m)")
     print(f"  Mode       : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
     print(f"[OK] MT5 Connected : {acc.company} | Account #{acc.login} ({acc.server}) | Balance: {acc.balance:.2f} {acc.currency}")
-    print(f"[OK] Symbol        : {SYMBOL} -> {broker_sym} | Magic: {MAGIC_NUMBER}\n")
+    print(f"[OK] Symbol        : {SYMBOL} -> {broker_sym} | Magic: {MAGIC_NUMBER}")
+    print(f"[OK] Web API       : {LOCAL_API_BASE}/api/mtf?symbol={SYMBOL}\n")
 
     last_evaluated_bar_time = 0
     last_status_print = 0.0
     last_eval = None
+    last_web_status = "WAIT_WEB_API"
 
     while True:
         try:
             now = time.time()
             manage_open_m1_be(broker_sym, state)
 
-            # Fetch 300 M1 bars (strictly M1 only!)
             rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 300)
             tick = mt5.symbol_info_tick(broker_sym)
             term = mt5.terminal_info()
@@ -710,12 +780,12 @@ def main():
                 time.sleep(POLL_SEC)
                 continue
 
-            # Reset daily state on new UTC date
             today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
             if state.get("day") != today or state.get("account") != acc.login:
                 state = load_state(acc.login, acc.balance)
+                state.setdefault("executed_web_ids", [])
 
-            closed_bar_time = int(rates[-2]["time"])  # Last fully CLOSED M1 candle
+            closed_bar_time = int(rates[-2]["time"])
             spread = float(tick.ask - tick.bid)
             sess_key = get_utc_session()
             sess_count = int(state["session_trades"].get(sess_key, 0))
@@ -723,12 +793,12 @@ def main():
             max_daily_loss = float(state.get("day_start_balance", acc.balance)) * DAILY_MAX_LOSS_PCT
             open_pos = get_open_m1_positions(broker_sym)
 
-            # Evaluate strictly on each new M1 CANDLE CLOSE
+            # Evaluate strictly on each new M1 CANDLE CLOSE using OUR WEB INDECATOR ENTRY!
             if closed_bar_time != last_evaluated_bar_time:
                 last_evaluated_bar_time = closed_bar_time
                 news_blk, news_title = check_us_high_impact_news()
+                web_setup, last_web_status = fetch_web_indecator_setup()
 
-                # Compute indicators strictly on closed M1 bars (rates[:-1])
                 closed = rates[:-1]
                 opens = [float(r["open"]) for r in closed]
                 highs = [float(r["high"]) for r in closed]
@@ -741,37 +811,78 @@ def main():
                 atr14 = calc_atr_series(highs, lows, closes, 14)
                 rsi14 = calc_rsi_series(closes, 14)
 
-                last_eval = evaluate_m1_closed_bar(
-                    opens, highs, lows, closes, ema20, ema50, ema200, atr14, rsi14,
-                    idx=len(closed) - 1, spread=spread, news_blocked=news_blk, news_title=news_title
-                )
+                c_open, c_close = opens[-1], closes[-1]
+                cur_atr = atr14[-1]
+                cur_rsi = rsi14[-1]
+                last_eval = {
+                    "decision": "STAND_ASIDE",
+                    "reason": "NO_WEB_SETUP",
+                    "ema20": round(ema20[-1], 2),
+                    "ema50": round(ema50[-1], 2),
+                    "ema200": round(ema200[-1], 2),
+                    "atr14": round(cur_atr, 2),
+                    "rsi14": round(cur_rsi, 1),
+                }
 
                 if daily_pnl <= -max_daily_loss:
-                    last_eval["decision"] = "STAND_ASIDE"
                     last_eval["reason"] = f"DAILY_LOSS_1%({daily_pnl:+.2f})"
                 elif sess_count >= MAX_TRADES_PER_SESSION:
-                    last_eval["decision"] = "STAND_ASIDE"
                     last_eval["reason"] = f"SESSION_CAP({sess_count}/{MAX_TRADES_PER_SESSION})"
                 elif len(open_pos) >= MAX_OPEN_POSITIONS:
-                    last_eval["decision"] = "STAND_ASIDE"
                     last_eval["reason"] = "POS_OPEN(1/1)"
-                elif last_eval["decision"] in ("BUY", "SELL"):
-                    execute_m1_order(broker_sym, last_eval, acc, state, sess_key)
-                    open_pos = get_open_m1_positions(broker_sym)
-                    sess_count = int(state["session_trades"].get(sess_key, 0))
+                elif spread > MAX_SPREAD:
+                    last_eval["reason"] = f"HIGH_SPREAD(${spread:.2f})"
+                elif news_blk:
+                    last_eval["reason"] = f"US_NEWS({news_title})"
+                elif cur_atr < MIN_ATR_14:
+                    last_eval["reason"] = f"LOW_ATR(${cur_atr:.2f})"
+                elif not web_setup:
+                    last_eval["reason"] = "WEB_STAND_ASIDE"
+                elif web_setup["id"] in state.get("executed_web_ids", []):
+                    last_eval["reason"] = "SETUP_ALREADY_TAKEN"
+                else:
+                    side = web_setup["direction"]
+                    is_buy = side == "BUY"
+                    w_entry = web_setup["entry"]
+                    w_sl = web_setup["sl"]
+                    w_tp1 = web_setup["tp1"]
+                    ref_price = tick.ask if is_buy else tick.bid
+
+                    sl_safe = (ref_price > w_sl + 1.00) if is_buy else (ref_price < w_sl - 1.00)
+                    before_tp1 = (ref_price < w_tp1 - 1.50) if is_buy else (ref_price > w_tp1 + 1.50)
+                    near_entry = (ref_price <= w_entry + WEB_ENTRY_ZONE_PAD) if is_buy else (ref_price >= w_entry - WEB_ENTRY_ZONE_PAD)
+                    m1_confirm = (c_close > c_open and cur_rsi > 50.0) if is_buy else (c_close < c_open and cur_rsi < 50.0)
+
+                    if not sl_safe:
+                        last_eval["reason"] = "WEB_SL_BROKEN"
+                    elif not before_tp1:
+                        last_eval["reason"] = "WEB_PAST_TP1"
+                    elif not near_entry:
+                        last_eval["reason"] = f"WAIT_WEB_TAP(${w_entry:.2f})"
+                    elif not m1_confirm:
+                        last_eval["reason"] = "WAIT_M1_CONFIRM"
+                    else:
+                        sl_dist = abs(ref_price - w_sl)
+                        last_eval["decision"] = side
+                        last_eval["reason"] = f"WEB_{web_setup['tf']}_{web_setup['grade']}"
+                        last_eval["sl_price"] = w_sl
+                        last_eval["sl_dist"] = sl_dist
+                        if execute_m1_order(broker_sym, last_eval, acc, state, sess_key):
+                            state.setdefault("executed_web_ids", []).append(web_setup["id"])
+                            if len(state["executed_web_ids"]) > 50:
+                                state["executed_web_ids"] = state["executed_web_ids"][-50:]
+                            save_state(state)
+                            open_pos = get_open_m1_positions(broker_sym)
+                            sess_count = int(state["session_trades"].get(sess_key, 0))
 
             if now - last_status_print >= 1.0:
                 last_status_print = now
                 algo_tag = "ALGO ON" if term.trade_allowed else "ALGO OFF"
                 pos_str = f"OPEN #{open_pos[0].ticket}({open_pos[0].profit:+.2f})" if open_pos else "FLAT(0/1)"
-                if last_eval:
-                    st = (
-                        f"M1:{last_eval['decision']}({last_eval['reason']}) "
-                        f"| E20:{last_eval.get('ema20',0):.1f} E50:{last_eval.get('ema50',0):.1f} E200:{last_eval.get('ema200',0):.1f} "
-                        f"| ATR:{last_eval.get('atr14',0):.2f} RSI:{last_eval.get('rsi14',0):.0f}"
-                    )
-                else:
-                    st = "M1:WAIT_CLOSE"
+                st = (
+                    f"WEB:{last_web_status} -> {last_eval['decision']}({last_eval['reason']}) | ATR:{last_eval.get('atr14',0):.2f} RSI:{last_eval.get('rsi14',0):.0f}"
+                    if last_eval else f"WEB:{last_web_status} | WAIT_M1_CLOSE"
+                )
                 print(
                     f"\r[{time.strftime('%H:%M:%S')}] {broker_sym} ${tick.bid:.2f} | {st} "
                     f"| {pos_str} | S:{sess_count}/{MAX_TRADES_PER_SESSION} D:{daily_pnl:+.1f} | [{algo_tag}]    ",
