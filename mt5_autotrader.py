@@ -511,6 +511,33 @@ def manage_open_positions_fast(broker_sym, state):
 
         lane_tag = meta.get("lane", "SWING")
 
+        # STAGE 0: HALFWAY to Full TP (50% of TP2) OR +1.0R -> Move SL to Flat BE (Entry +/- $0.10) immediately!
+        half_tp_gain = min(risk_dist * 1.0, tp2_dist * 0.50)
+        flat_be_sl = round(entry + 0.10 if is_buy else entry - 0.10, digits)
+        live_allows_flat_be = (is_buy and cur > flat_be_sl + 0.30) or ((not is_buy) and cur < flat_be_sl - 0.30)
+        if (not meta.get("be_moved")) and peak_gain >= half_tp_gain and live_allows_flat_be:
+            needs_move = (is_buy and (p.sl == 0 or flat_be_sl > p.sl + 0.01)) or ((not is_buy) and (p.sl == 0 or flat_be_sl < p.sl - 0.01))
+            if needs_move and not DRY_RUN:
+                res = mt5.order_send({
+                    "action": mt5.TRADE_ACTION_SLTP,
+                    "position": p.ticket,
+                    "symbol": broker_sym,
+                    "sl": flat_be_sl,
+                    "tp": p.tp,
+                })
+                if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                    meta["be_moved"] = True
+                    save_state(state)
+                    print(
+                        f"\n[HALF-TP / +1R -> BE {lane_tag}] #{p.ticket} gain +${peak_gain:.2f} "
+                        f"-> SL moved to BE ${flat_be_sl:.2f} (Risk-Free! Next: TP1 ${tp1_price:.2f} -> BE+10%)"
+                    )
+                else:
+                    print(f"\n[BE WARN {lane_tag}] #{p.ticket} SL->BE failed: {getattr(res, 'comment', res)} (code {getattr(res, 'retcode', -1)})")
+            elif not needs_move:
+                meta["be_moved"] = True
+                save_state(state)
+
         # STAGE 1: HIT TP1 -> Move SL to BE + 10% of TP1 profit!
         be_10_sl = round(
             entry + tp1_dist * TP1_BE_PROFIT_PCT if is_buy else entry - tp1_dist * TP1_BE_PROFIT_PCT,
@@ -803,7 +830,7 @@ def main():
     print("=" * 80)
     print("  INDECATOR MT5 AUTO-TRADER — 0.10L + TP1/TP2 PROFIT-LOCK LADDER")
     print(f"  Lanes       : SWING (1H/15M: {SWING_LOT_SIZE:.2f}L) + SCALP (5M: {SCALP_5M_LOT_SIZE:.2f}L) | GLOBAL MAX 1 OPEN POS")
-    print(f"  BE Ladder   : Hit TP1 -> SL = BE +10% Profit | Near TP2 ({int(NEAR_TP2_PROGRESS*100)}%) -> SL = TP1")
+    print(f"  BE Ladder   : Half-TP/+1R -> BE | Hit TP1 -> BE +10% Profit | Near TP2 ({int(NEAR_TP2_PROGRESS*100)}%) -> SL = TP1")
     print(f"  Protections : Anti-Falling-Knife | 15m Post-SL Cooldown | RSI {RSI_OVERSOLD_MIN:.0f}-{RSI_OVERBOUGHT_MAX:.0f} | 2-Loss Breaker")
     print(f"  Mode        : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
@@ -876,7 +903,10 @@ def main():
                     if open_pos:
                         pnl = sum(p.profit for p in open_pos)
                         t_meta = state["managed_tickets"].get(str(open_pos[0].ticket), {})
-                        be_tag = " SL=TP1" if t_meta.get("tp2_locked_tp1") else (" BE+10%" if t_meta.get("tp1_handled") else "")
+                        be_tag = (
+                            " SL=TP1" if t_meta.get("tp2_locked_tp1")
+                            else (" BE+10%" if t_meta.get("tp1_handled") else (" BE" if t_meta.get("be_moved") else ""))
+                        )
                         lane_summaries.append(f"{lane['name']}:ACTIVE #{open_pos[0].ticket}({pnl:+.1f}{be_tag})")
                     elif has_any_open_pos:
                         lane_summaries.append(f"{lane['name']}:LOCKED(1/1 OPEN)")
