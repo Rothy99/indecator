@@ -2,14 +2,13 @@
 Indecator Institutional MT5 Auto-Trader — Hardened Anti-SL & Fast Auto-BE Edition
 =================================================================================
 Two Strict Stand-Aside lanes on XAUUSD (XAUUSDc) with Global 1-Position Safety Cap:
-  1. SWING LANE (1H & 15M) — Magic 992605 | Fixed 0.05 Lots
-  2. SCALP LANE (5M)       — Magic 992606 | Fixed 0.05 Lots
+  1. SWING LANE (1H & 15M) — Magic 992605 | Fixed 0.10 Lots
+  2. SCALP LANE (5M)       — Magic 992606 | Fixed 0.10 Lots
 
-Hardened Protections (Anti-SL + Fast Auto-BE):
-  * FAST AUTO-BE (0.25s Watcher + M1 High/Low Wick Check):
-      - Moves SL to Breakeven (Entry +/- $0.05) at +0.6R (e.g. +$3.00 on $5 SL, +$5-6 on $8-10 SL)
-      - Checks 4x/second AND checks M1 candle high/low since entry so fast wicks NEVER slip between polls
-  * TP1 (1:2) Partial Close: Closes 50% (0.02 lots) & holds 0.03 lots runner to Full TP2 (1:2-1:10)
+Hardened Protections (Anti-SL + TP1/TP2 Profit-Lock Ladder):
+  * FAST 0.25s PROFIT-LOCK LADDER (+ M1 High/Low Wick Check):
+      - Stage 1 (HIT TP1): Moves SL to BE + 10% of TP1 profit (Entry +/- 10% of TP1 gain)
+      - Stage 2 (NEAR TP2 — >=70% from TP1 to TP2): Moves SL up to TP1 (locks 100% of TP1 profit!)
   * GLOBAL 1-POSITION CAP: Max 1 active open position total across ALL lanes (no double-SL stacking!)
   * FALLING-KNIFE FILTER: Blocks/cancels BUY limits when consecutive red 5M displacement candles are dumping
       straight down (and blocks SELL into vertical green spikes)
@@ -45,16 +44,16 @@ LOCAL_API_BASE = os.environ.get("INDECATOR_LOCAL_BASE", "http://127.0.0.1:3000")
 CLOUD_API_BASE = os.environ.get("INDECATOR_CLOUD_BASE", "https://indecator-lke5.vercel.app")
 SYMBOL = "XAUUSD"
 
-SWING_LOT_SIZE = 0.05
-SCALP_5M_LOT_SIZE = 0.05
+SWING_LOT_SIZE = 0.10
+SCALP_5M_LOT_SIZE = 0.10
 MAGIC_SWING = 992605
 MAGIC_SCALP_5M = 992606
 
 MAX_SPREAD_POINTS = 3.50            # $3.50 (35 pips) max spread guard for Gold
 MARKET_TAP_TOLERANCE = 0.35         # Enter Market if live price is within $0.35 of locked POI
-BE_TRIGGER_R = 0.60                 # Move SL to Breakeven at +0.6R (fast protection!)
-BE_BUFFER = 0.05                    # Move SL to Entry +/- $0.05 to cover spread/commission
-FAST_TICK_SEC = 0.25                # Check BE & TP1 every 0.25s (4x per second)
+TP1_BE_PROFIT_PCT = 0.10            # When TP1 is hit -> set SL to BE + 10% of TP1 profit
+NEAR_TP2_PROGRESS = 0.70            # When price reaches 70% from TP1 -> TP2 -> move SL to TP1
+FAST_TICK_SEC = 0.25                # Check TP1 / Near-TP2 SL locks every 0.25s (4x per second)
 SIGNAL_POLL_SEC = 1.50              # Poll Indecator MTF signals every 1.5s
 POST_SL_COOLDOWN_SEC = 15 * 60      # 15-minute cooldown after any SL hit
 MAX_CONSECUTIVE_LOSSES = 2
@@ -397,7 +396,7 @@ def place_lane_order(broker_sym, lane, tf, setup, state):
     if DRY_RUN:
         print(
             f"\n[DRY-RUN {lane['name']}] {tf.upper()} {kind_label} {vol:.2f} lots {broker_sym} @ ${order_price:.2f} "
-            f"| SL ${sl:.2f} | BE@{BE_TRIGGER_R:.1f}R | TP1 ${tp1:.2f} | TP2 ${tp2:.2f} (1:{rr_ratio:.1f})"
+            f"| SL ${sl:.2f} | TP1 ${tp1:.2f} (BE+10%) | TP2 ${tp2:.2f} (Near->TP1) (1:{rr_ratio:.1f})"
         )
         state["executed_setup_ids"].append(setup_id)
         save_state(state)
@@ -406,8 +405,11 @@ def place_lane_order(broker_sym, lane, tf, setup, state):
     res = mt5.order_send(req)
     if res and res.retcode in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_PLACED):
         ticket = str(res.order)
-        be_dist = round(risk_dist * BE_TRIGGER_R, digits)
-        be_trigger = round(order_price + be_dist if is_buy else order_price - be_dist, digits)
+        tp1_dist = abs(tp1 - order_price)
+        be_10_sl = round(
+            order_price + tp1_dist * TP1_BE_PROFIT_PCT if is_buy else order_price - tp1_dist * TP1_BE_PROFIT_PCT,
+            digits,
+        )
         state["managed_tickets"][ticket] = {
             "lane": lane["name"],
             "magic": lane["magic"],
@@ -417,11 +419,12 @@ def place_lane_order(broker_sym, lane, tf, setup, state):
             "entry": order_price,
             "initial_sl": sl,
             "risk_dist": round(risk_dist, digits),
-            "be_trigger": be_trigger,
             "tp1": tp1,
             "tp2": tp2,
+            "be_10_sl": be_10_sl,
             "be_moved": False,
             "tp1_handled": False,
+            "tp2_locked_tp1": False,
             "zone_type": setup.get("zoneType", "POI"),
             "placed_at": int(time.time()),
         }
@@ -429,7 +432,7 @@ def place_lane_order(broker_sym, lane, tf, setup, state):
         save_state(state)
         print(
             f"\n[EXECUTED {lane['name']}] #{ticket} {tf.upper()} {kind_label} {vol:.2f} lots {broker_sym} @ ${order_price:.2f} "
-            f"| SL ${sl:.2f} (-${risk_dist:.2f}) | BE@{BE_TRIGGER_R:.1f}R ${be_trigger:.2f} | TP1 ${tp1:.2f} | TP2 ${tp2:.2f} (1:{rr_ratio:.1f})"
+            f"| SL ${sl:.2f} (-${risk_dist:.2f}) | TP1 ${tp1:.2f} (SL->${be_10_sl:.2f} +10%) | TP2 ${tp2:.2f} (Near->SL=TP1) (1:{rr_ratio:.1f})"
         )
         return True
 
@@ -441,10 +444,9 @@ def place_lane_order(broker_sym, lane, tf, setup, state):
 
 def manage_open_positions_fast(broker_sym, state):
     """
-    Runs 4x/second (0.25s) to guarantee ZERO missed BE triggers:
-    - Checks BOTH live tick AND recent M1 candle high/low since entry time!
-    - Moves SL to Breakeven (+$0.05 buffer) at +0.6R
-    - Closes 50% partial at TP1 (1:2) when volume >= 2*min_lot
+    Runs 4x/second (0.25s) with M1 wick check to enforce the exact TP1 / TP2 BE Ladder:
+      - Stage 1 (HIT TP1): Moves SL to BE + 10% of TP1 profit (locks +10% profit cleanly!)
+      - Stage 2 (NEAR TP2 — >=70% from TP1 to TP2): Moves SL to TP1 (locks 100% of TP1 profit!)
     """
     positions = get_all_bot_positions(broker_sym)
     if not positions:
@@ -455,8 +457,6 @@ def manage_open_positions_fast(broker_sym, state):
     if not info or not tick:
         return
     digits = info.digits
-    vmin = info.volume_min or 0.01
-    vstep = info.volume_step or 0.01
     m1_bars = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 3)
 
     for p in positions:
@@ -469,6 +469,8 @@ def manage_open_positions_fast(broker_sym, state):
         if not meta:
             risk_dist = abs(entry - p.sl) if p.sl > 0 else 6.0
             lane_name = "SCALP_5M" if p.magic == MAGIC_SCALP_5M else "SWING"
+            tp1_est = round(entry + risk_dist * 2.0 if is_buy else entry - risk_dist * 2.0, digits)
+            tp1_dist_est = abs(tp1_est - entry)
             meta = {
                 "lane": lane_name,
                 "magic": p.magic,
@@ -478,11 +480,12 @@ def manage_open_positions_fast(broker_sym, state):
                 "entry": entry,
                 "initial_sl": p.sl,
                 "risk_dist": round(risk_dist, digits),
-                "be_trigger": round(entry + risk_dist * BE_TRIGGER_R if is_buy else entry - risk_dist * BE_TRIGGER_R, digits),
-                "tp1": round(entry + risk_dist * 2.0 if is_buy else entry - risk_dist * 2.0, digits),
-                "tp2": p.tp,
+                "tp1": tp1_est,
+                "tp2": float(p.tp) if p.tp > 0 else round(entry + risk_dist * 3.0 if is_buy else entry - risk_dist * 3.0, digits),
+                "be_10_sl": round(entry + tp1_dist_est * TP1_BE_PROFIT_PCT if is_buy else entry - tp1_dist_est * TP1_BE_PROFIT_PCT, digits),
                 "be_moved": False,
                 "tp1_handled": False,
+                "tp2_locked_tp1": False,
                 "zone_type": "POI",
                 "placed_at": int(p.time),
             }
@@ -490,7 +493,11 @@ def manage_open_positions_fast(broker_sym, state):
             save_state(state)
 
         risk_dist = max(1.0, float(meta.get("risk_dist", 6.0)))
-        be_required_gain = risk_dist * BE_TRIGGER_R
+        tp1_price = float(meta.get("tp1") or (entry + risk_dist * 2.0 if is_buy else entry - risk_dist * 2.0))
+        tp2_price = float(p.tp if p.tp > 0 else meta.get("tp2") or tp1_price)
+        tp1_dist = max(0.50, (tp1_price - entry) if is_buy else (entry - tp1_price))
+        tp2_dist = max(tp1_dist, (tp2_price - entry) if is_buy else (entry - tp2_price))
+
         live_gain = (cur - entry) if is_buy else (entry - cur)
 
         # Also check peak M1 wick since position open time so fast spikes NEVER slip between polls
@@ -504,71 +511,69 @@ def manage_open_positions_fast(broker_sym, state):
 
         lane_tag = meta.get("lane", "SWING")
 
-        # 1. Fast Auto-Breakeven at +0.6R (must have live price safely above BE target so broker accepts SL!)
-        be_sl = round(entry + BE_BUFFER if is_buy else entry - BE_BUFFER, digits)
-        live_allows_be = (is_buy and cur > be_sl + 0.30) or ((not is_buy) and cur < be_sl - 0.30)
-        if (not meta.get("be_moved")) and peak_gain >= be_required_gain and live_allows_be:
-            needs_move = (is_buy and (p.sl == 0 or be_sl > p.sl + 0.01)) or ((not is_buy) and (p.sl == 0 or be_sl < p.sl - 0.01))
+        # STAGE 1: HIT TP1 -> Move SL to BE + 10% of TP1 profit!
+        be_10_sl = round(
+            entry + tp1_dist * TP1_BE_PROFIT_PCT if is_buy else entry - tp1_dist * TP1_BE_PROFIT_PCT,
+            digits,
+        )
+        live_allows_be10 = (is_buy and cur > be_10_sl + 0.30) or ((not is_buy) and cur < be_10_sl - 0.30)
+        if (not meta.get("tp1_handled")) and peak_gain >= tp1_dist and live_allows_be10:
+            needs_move = (is_buy and (p.sl == 0 or be_10_sl > p.sl + 0.01)) or ((not is_buy) and (p.sl == 0 or be_10_sl < p.sl - 0.01))
             if needs_move and not DRY_RUN:
                 res = mt5.order_send({
                     "action": mt5.TRADE_ACTION_SLTP,
                     "position": p.ticket,
                     "symbol": broker_sym,
-                    "sl": be_sl,
+                    "sl": be_10_sl,
                     "tp": p.tp,
                 })
                 if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                    meta["tp1_handled"] = True
                     meta["be_moved"] = True
                     save_state(state)
-                    print(f"\n[BE PROTECTED {lane_tag}] #{p.ticket} hit +{BE_TRIGGER_R:.1f}R (peak +${peak_gain:.2f}) -> SL moved to BE ${be_sl:.2f}")
+                    locked_amt = abs(be_10_sl - entry)
+                    print(
+                        f"\n[TP1 HIT -> BE +10% {lane_tag}] #{p.ticket} hit TP1 ${tp1_price:.2f} "
+                        f"-> SL moved to ${be_10_sl:.2f} (+${locked_amt:.2f} / 10% TP1 profit locked) | Targeting TP2 ${tp2_price:.2f}"
+                    )
                 else:
-                    print(f"\n[BE WARN {lane_tag}] #{p.ticket} SL->BE failed: {getattr(res, 'comment', res)} (code {getattr(res, 'retcode', -1)})")
+                    print(f"\n[BE10 WARN {lane_tag}] #{p.ticket} SL->BE+10% failed: {getattr(res, 'comment', res)} (code {getattr(res, 'retcode', -1)})")
             elif not needs_move:
+                meta["tp1_handled"] = True
                 meta["be_moved"] = True
                 save_state(state)
 
-        # 2. TP1 (1:2): Close 50% partial when volume >= 2*min_lot (e.g. 0.05 -> close 0.02, hold 0.03)
-        if (not meta.get("tp1_handled")) and live_gain >= risk_dist * 2.0:
-            if p.volume >= vmin * 2.0 - 1e-9:
-                half_vol = max(vmin, math.floor(((p.volume * 0.5) + 1e-9) / vstep) * vstep)
-                half_vol = round(half_vol, 4)
-                if not DRY_RUN:
-                    close_req = {
-                        "action": mt5.TRADE_ACTION_DEAL,
-                        "symbol": broker_sym,
-                        "volume": half_vol,
-                        "type": mt5.ORDER_TYPE_SELL if is_buy else mt5.ORDER_TYPE_BUY,
-                        "position": p.ticket,
-                        "price": tick.bid if is_buy else tick.ask,
-                        "deviation": 30,
-                        "magic": p.magic,
-                        "comment": "SA|TP1 50%",
-                        "type_time": mt5.ORDER_TIME_GTC,
-                        "type_filling": get_filling_mode(broker_sym),
-                    }
-                    res = mt5.order_send(close_req)
-                    if res and res.retcode == mt5.TRADE_RETCODE_DONE:
-                        meta["tp1_handled"] = True
-                        save_state(state)
-                        print(f"\n[TP1 1:2 HIT {lane_tag}] #{p.ticket} closed 50% ({half_vol:.2f} lots) @ ${res.price:.2f} | Runner riding to TP2 ${p.tp:.2f}")
-            else:
-                lock_sl = round(entry + risk_dist * 0.5 if is_buy else entry - risk_dist * 0.5, digits)
-                needs_move = (is_buy and (p.sl == 0 or lock_sl > p.sl + 0.01)) or ((not is_buy) and (p.sl == 0 or lock_sl < p.sl - 0.01))
+        # STAGE 2: NEAR TP2 (>=70% from TP1 -> TP2, or within $1.50 of TP2) -> Move SL to TP1!
+        runner_leg = tp2_dist - tp1_dist
+        if (not meta.get("tp2_locked_tp1")) and runner_leg > 0.50:
+            near_tp2_gain = min(tp1_dist + runner_leg * NEAR_TP2_PROGRESS, max(tp1_dist + 0.40, tp2_dist - 1.50))
+            tp1_sl = round(tp1_price, digits)
+            live_allows_tp1_sl = (is_buy and cur > tp1_sl + 0.30) or ((not is_buy) and cur < tp1_sl - 0.30)
+            if peak_gain >= near_tp2_gain and live_allows_tp1_sl:
+                needs_move = (is_buy and (p.sl == 0 or tp1_sl > p.sl + 0.01)) or ((not is_buy) and (p.sl == 0 or tp1_sl < p.sl - 0.01))
                 if needs_move and not DRY_RUN:
                     res = mt5.order_send({
                         "action": mt5.TRADE_ACTION_SLTP,
                         "position": p.ticket,
                         "symbol": broker_sym,
-                        "sl": lock_sl,
+                        "sl": tp1_sl,
                         "tp": p.tp,
                     })
                     if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                        meta["tp2_locked_tp1"] = True
                         meta["tp1_handled"] = True
                         meta["be_moved"] = True
                         save_state(state)
-                        print(f"\n[TP1 1:2 HIT {lane_tag}] #{p.ticket} SL locked at +0.5R (${lock_sl:.2f}), runner targeting TP2 ${p.tp:.2f}")
-                else:
+                        print(
+                            f"\n[NEAR TP2 -> SL=TP1 {lane_tag}] #{p.ticket} near TP2 ${tp2_price:.2f} (live ${cur:.2f}) "
+                            f"-> SL locked at TP1 ${tp1_sl:.2f} (+${tp1_dist:.2f} locked!)"
+                        )
+                    else:
+                        print(f"\n[TP1-LOCK WARN {lane_tag}] #{p.ticket} SL->TP1 failed: {getattr(res, 'comment', res)} (code {getattr(res, 'retcode', -1)})")
+                elif not needs_move:
+                    meta["tp2_locked_tp1"] = True
                     meta["tp1_handled"] = True
+                    meta["be_moved"] = True
                     save_state(state)
 
 
@@ -796,9 +801,9 @@ def main():
     acquire_single_instance_lock()
 
     print("=" * 80)
-    print("  INDECATOR MT5 AUTO-TRADER — HARDENED ANTI-SL & FAST AUTO-BE EDITION")
+    print("  INDECATOR MT5 AUTO-TRADER — 0.10L + TP1/TP2 PROFIT-LOCK LADDER")
     print(f"  Lanes       : SWING (1H/15M: {SWING_LOT_SIZE:.2f}L) + SCALP (5M: {SCALP_5M_LOT_SIZE:.2f}L) | GLOBAL MAX 1 OPEN POS")
-    print(f"  Fast BE     : 0.25s Tick + M1 Wick Check -> Auto BE @ +{BE_TRIGGER_R:.1f}R | 50% Partial @ TP1 (1:2)")
+    print(f"  BE Ladder   : Hit TP1 -> SL = BE +10% Profit | Near TP2 ({int(NEAR_TP2_PROGRESS*100)}%) -> SL = TP1")
     print(f"  Protections : Anti-Falling-Knife | 15m Post-SL Cooldown | RSI {RSI_OVERSOLD_MIN:.0f}-{RSI_OVERBOUGHT_MAX:.0f} | 2-Loss Breaker")
     print(f"  Mode        : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
@@ -806,6 +811,16 @@ def main():
     acc = connect_mt5_with_retry()
     broker_sym = resolve_broker_symbol(SYMBOL)
     state = load_state()
+
+    # Auto-reset breaker & executed list when switching to a new MT5 account!
+    if state.get("account") != acc.login:
+        state["account"] = acc.login
+        state["consecutive_losses_today"] = 0
+        state["last_sl_time"] = 0
+        state["executed_setup_ids"] = []
+        state["managed_tickets"] = {}
+        save_state(state)
+        print(f"[INFO] Switched to account #{acc.login} -> Daily breaker & state reset cleanly.")
 
     print(f"[OK] MT5 Connected : {acc.company} | Account #{acc.login} ({acc.server}) | Balance: {acc.balance:.2f} {acc.currency}")
     print(f"[OK] Broker Symbol : {SYMBOL} -> {broker_sym}")
@@ -860,7 +875,8 @@ def main():
 
                     if open_pos:
                         pnl = sum(p.profit for p in open_pos)
-                        be_tag = " BE" if state["managed_tickets"].get(str(open_pos[0].ticket), {}).get("be_moved") else ""
+                        t_meta = state["managed_tickets"].get(str(open_pos[0].ticket), {})
+                        be_tag = " SL=TP1" if t_meta.get("tp2_locked_tp1") else (" BE+10%" if t_meta.get("tp1_handled") else "")
                         lane_summaries.append(f"{lane['name']}:ACTIVE #{open_pos[0].ticket}({pnl:+.1f}{be_tag})")
                     elif has_any_open_pos:
                         lane_summaries.append(f"{lane['name']}:LOCKED(1/1 OPEN)")
@@ -910,7 +926,8 @@ def main():
                         "algoEnabled": algo_ok,
                         "swingLotSize": SWING_LOT_SIZE,
                         "scalp5mLotSize": SCALP_5M_LOT_SIZE,
-                        "beTriggerR": BE_TRIGGER_R,
+                        "tp1BeProfitPct": TP1_BE_PROFIT_PCT,
+                        "nearTp2Progress": NEAR_TP2_PROGRESS,
                         "timeframes": ["1h", "15m", "5m"],
                         "openPositions": len(all_open_pos),
                         "pendingOrders": total_pending_ord,

@@ -6,11 +6,11 @@ When launched via START_SCALP_001.bat (or `python scalper_001.py`), gives an ins
 
   [1] SAFE SNIPER (Recommended — Max 5 Positions, Pyramid ONLY after previous at BE)
       * Lot: 0.01 | SL: $2.50 (Cut -$1.40 on flip) | TP: $6.00 (1:2.4 R:R)
-      * BE: +$2.20+ -> locks 50% (+$1.10+) w/ $0.90+ room | Flow-Flip: 70% Lock
+      * BE: +$1.00 -> locks 50% (+$0.50+) | Trail: +$3.00 -> -$1.20 | Flow-Flip: 70% Lock
 
   [2] AGGRESSIVE SCALING (Up to 5 Winning Positions — NEVER scales into losers)
       * Lot: 0.01 | SL: $2.80 (Cut -$1.60 on flip) | TP: $6.80 (1:2.4 R:R)
-      * BE: +$2.20+ -> locks 50% (+$1.10+) w/ $0.90+ room | Flow-Flip: 70% Lock
+      * BE: +$0.80 -> locks 50% (+$0.40+) | Trail: +$2.00 -> -$0.80 | Flow-Flip: 70% Lock
 
   [3] CUSTOM (Choose Lot Size, Max Positions 1-10, SL, BE Trigger, BE Lock %, TP)
 
@@ -72,11 +72,11 @@ PROFILES = {
         "sl_dist": 2.50,            # Small $2.50 base SL (ATR-adaptive hard cap $3.50)
         "tp_dist": 6.00,            # 1:2.4 R:R -> 1 full TP pays for 2.4+ SLs!
         "early_cut_loss": 1.40,     # Cut dead losing trade at -$1.40 if flow flips against us
-        "be_trigger": 2.20,         # At +$2.20 profit -> locks 50% (+$1.10) w/ $1.10 room to run!
+        "be_trigger": 1.00,         # At +$1.00 profit -> locks 50% (+$0.50 guaranteed profit!)
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit once BE triggers
-        "trail_trigger": 3.50,      # Above +$3.50, trail max(50% profit, price - $1.50)
-        "trail_dist": 1.50,
-        "flip_min_gain": 2.50,      # On strong opposite flow flip, lock 70% of profit
+        "trail_trigger": 3.00,      # Above +$3.00, trail max(50% profit, price - $1.20)
+        "trail_dist": 1.20,
+        "flip_min_gain": 1.50,      # On strong opposite flow flip, lock 70% of profit
         "flip_lock_pct": 0.70,
     },
     "2": {
@@ -89,11 +89,11 @@ PROFILES = {
         "sl_dist": 2.80,            # Small $2.80 base SL (ATR-adaptive hard cap $3.50)
         "tp_dist": 6.80,            # 1:2.4 R:R -> 1 full TP pays for 2.4+ SLs!
         "early_cut_loss": 1.60,     # Cut dead losing trade at -$1.60 if flow flips against us
-        "be_trigger": 2.20,         # At +$2.20 profit -> locks 50% (+$1.10) w/ $1.10 room to run!
+        "be_trigger": 0.80,         # At +$0.80 profit -> locks 50% (+$0.40 guaranteed profit!)
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit
-        "trail_trigger": 3.50,      # Above +$3.50, trail max(50% profit, price - $1.50)
-        "trail_dist": 1.50,
-        "flip_min_gain": 2.50,
+        "trail_trigger": 2.00,      # Above +$2.00, trail max(50% profit, price - $0.80)
+        "trail_dist": 0.80,
+        "flip_min_gain": 1.00,
         "flip_lock_pct": 0.70,
     },
 }
@@ -149,12 +149,12 @@ def select_profile():
         print("=" * 80)
         print("  [1] SAFE SNIPER (Recommended — Up to 5 Positions, 1 at Risk)")
         print("      * Max 5 positions total (adds #2..#5 ONLY after previous trades are locked at BE)")
-        print("      * Lot: 0.01 | SL: $2.50 (Cut -$1.40 on flip) | BE: +$2.20 locks 50% (+$1.10) | TP: $6.00")
+        print("      * Lot: 0.01 | SL: $2.50 (Cut -$1.40 on flip) | BE: +$1.00 locks 50% (+$0.50+) | TP: $6.00")
         print("      * Speed: 3s cooldown | $0.80 spacing")
         print("")
         print("  [2] AGGRESSIVE SCALING (Up to 5 Winning Positions)")
         print("      * Up to 5 same-direction entries (ONLY scales into winners, never losers!)")
-        print("      * Lot: 0.01 | SL: $2.80 (Cut -$1.60 on flip) | BE: +$2.20 locks 50% (+$1.10) | TP: $6.80")
+        print("      * Lot: 0.01 | SL: $2.80 (Cut -$1.60 on flip) | BE: +$0.80 locks 50% (+$0.40+) | TP: $6.80")
         print("")
         print("  [3] CUSTOM (Set Lot Size, Positions 1-10, SL, BE Trigger, BE Lock %, TP)")
         print("=" * 80)
@@ -171,7 +171,7 @@ def select_profile():
             cfg["require_be_for_add"] = (be_only != "n") if cfg["max_trades"] > 1 else True
             cfg["sl_dist"] = ask_float("Hard Stop Loss in $ (e.g. 2.5)", 2.50, 1.50, 10.0)
             cfg["tp_dist"] = ask_float("Take Profit in $ (1:2.2 recommended)", round(cfg["sl_dist"] * 2.2, 2), 2.50, 50.0)
-            cfg["be_trigger"] = ask_float("Auto-BE Trigger in $ profit (e.g. 2.0 -> locks $1.00)", 2.00, 0.80, 10.0)
+            cfg["be_trigger"] = ask_float("Auto-BE Trigger in $ profit (e.g. 1.0 -> locks $0.50)", 1.00, 0.30, 10.0)
             lock_pct_num = ask_float("Profit % to lock on BE (e.g. 50 = 50% of profit)", 50.0, 20.0, 85.0)
             cfg["be_lock_pct"] = round(lock_pct_num / 100.0, 2)
             cfg["early_cut_loss"] = round(cfg["sl_dist"] * 0.65, 2)
@@ -773,15 +773,14 @@ def manage_orderflow_trail_be(broker_sym, latest_flow, cfg):
     d20 = float(latest_flow["delta_20s"]) if latest_flow else 0.0
     atr_m1 = float(latest_flow["atr_m1"]) if latest_flow else 2.5
 
-    # Positive-Expectancy BE floor: always >= $2.00 so locked BE is >= +$1.00 (never +$0.20 choke!)
-    eff_sl = min(MAX_ADAPTIVE_SL, max(cfg["sl_dist"], round(atr_m1 * 0.70, 2)))
-    be_trig = max(cfg["be_trigger"], round(eff_sl * 0.75, 2))
+    # Fast 50% Profit-Lock BE (exact same responsive BE as before: +$1.00 -> +$0.50, +$0.80 -> +$0.40)
+    be_trig = cfg["be_trigger"]
     lock_pct = cfg["be_lock_pct"]
-    tr_trig = max(cfg["trail_trigger"], round(be_trig + 1.50, 2))
-    tr_dist = max(cfg["trail_dist"], round(atr_m1 * 0.30, 2))
-    fl_min = max(cfg["flip_min_gain"], round(be_trig + 0.20, 2))
+    tr_trig = cfg["trail_trigger"]
+    tr_dist = cfg["trail_dist"]
+    fl_min = cfg["flip_min_gain"]
     fl_pct = cfg["flip_lock_pct"]
-    early_cut = float(cfg.get("early_cut_loss", 1.60))
+    early_cut = float(cfg.get("early_cut_loss", 1.40))
 
     for p in positions:
         is_buy = p.type == mt5.POSITION_TYPE_BUY
@@ -815,9 +814,9 @@ def manage_orderflow_trail_be(broker_sym, latest_flow, cfg):
             locked_profit = gain * fl_pct
             tag = f"FLOW-FLIP {int(fl_pct * 100)}%"
 
-        # Keep at least $0.90 buffer from current price so normal Gold jitter doesn't choke winners
-        locked_profit = min(locked_profit, gain - 0.90)
-        if locked_profit <= 0.80:
+        # Keep $0.25 broker buffer so Exness accepts SL immediately at +$0.80 / +$1.00 BE!
+        locked_profit = min(locked_profit, gain - 0.25)
+        if locked_profit <= 0.05:
             continue
 
         target_sl = round(p.price_open + locked_profit if is_buy else p.price_open - locked_profit, digits)
@@ -913,7 +912,7 @@ def execute_orderflow_scalp(broker_sym, direction, flow, idx, cfg):
     rr_ratio = cfg["tp_dist"] / max(0.1, cfg["sl_dist"])
     sl_dist = min(MAX_ADAPTIVE_SL, max(cfg["sl_dist"], round(atr_m1 * 0.70, 2)))
     tp_dist = round(sl_dist * rr_ratio, 2)
-    eff_be = max(cfg["be_trigger"], round(sl_dist * 0.75, 2))
+    eff_be = cfg["be_trigger"]
     final_sl = round(price - sl_dist if is_buy else price + sl_dist, digits)
     final_tp = round(price + tp_dist if is_buy else price - tp_dist, digits)
     comment = f"{flow['reason'][:9]} #{idx}"
@@ -964,7 +963,7 @@ def main():
     print(f"  Shield   : Anti-Chase RSI(28-72) | No Scaling into Losers | Post-SL Pause ({POST_SL_COOLDOWN_SEC}s/{STREAK_PAUSE_SEC}s)")
     print(f"  Sizing   : {cfg['lot']:.2f} Lots | Max Pos: {cfg['max_trades']} ({'Add ONLY after BE' if cfg['require_be_for_add'] else 'Scale ONLY into Winners'})")
     print(f"  SL / TP  : Base SL -${cfg['sl_dist']:.2f} (Max ${MAX_ADAPTIVE_SL:.1f} | Cut -${cfg.get('early_cut_loss', 1.4):.2f} on flip) | TP 1:{rr:.1f} R:R")
-    print(f"  BE/Trail : At +${cfg['be_trigger']:.2f}+ locks {be_pct_int}% (+${cfg['be_trigger']*cfg['be_lock_pct']:.2f}+) w/ $0.90+ room | Flow-Flip {fl_pct_int}%")
+    print(f"  BE/Trail : At +${cfg['be_trigger']:.2f}+ locks {be_pct_int}% (+${cfg['be_trigger']*cfg['be_lock_pct']:.2f}+) | Flow-Flip {fl_pct_int}%")
     print(f"  Mode     : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
 
