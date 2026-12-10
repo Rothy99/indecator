@@ -5,12 +5,12 @@ Real-time Exness MT5 Tick Order-Flow Scalper (Price-Displacement Delta + CVD + V
 When launched via START_SCALP_001.bat (or `python scalper_001.py`), gives an instant mode menu:
 
   [1] SAFE SNIPER (Recommended — Max 1 Risk Position, +2nd ONLY after #1 is at BE)
-      * Lot: 0.01 | SL: $3.50 | TP: $7.00 (1:2 R:R)
-      * BE: +$1.50 -> SL +$0.15 | Trail: +$3.00 -> -$1.20 behind price | Flow-Flip Lock
+      * Lot: 0.01 | SL: $3.50 | TP: $7.00 (1:2 R:R) | Cooldown: 3s | Spacing: $0.80
+      * BE: +$1.00 -> locks 50% of profit (+$0.50+) | Flow-Flip: 70% Lock
 
-  [2] AGGRESSIVE SCALING (Up to 5 Positions — $1.00 spacing, 12s cooldown)
+  [2] AGGRESSIVE SCALING (Up to 5 Positions — $0.60 spacing, 4s cooldown)
       * Lot: 0.01 | SL: $4.00 | TP: $8.00 (1:2 R:R)
-      * BE: +$0.80 -> SL +$0.10 | Trail: +$2.00 -> -$0.80 behind price | Flow-Flip Lock
+      * BE: +$0.80 -> locks 50% of profit (+$0.40+) | Flow-Flip: 70% Lock
 
   [3] CUSTOM (Choose Lot Size, Max Positions, SL, BE Trigger, TP)
 
@@ -35,20 +35,21 @@ if sys.platform == "win32":
     except Exception:
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
-# --- Global Constants ---
+# --- Global Constants (Turbo Sub-Second Order Flow) ---
 SYMBOL = "XAUUSD"
 MAX_SPREAD = 3.00             # Max $3.00 (30 pips) spread guard
-FAST_TRAIL_SEC = 0.20         # 5x/sec BE & trailing stop management
-FLOW_POLL_SEC = 0.80          # Tick order-flow snapshot every 0.8s
+FAST_TRAIL_SEC = 0.15         # ~6.6x/sec 50% Profit-Lock BE & trailing stop management
+FLOW_POLL_SEC = 0.25          # 4x/sec live tick order-flow analysis (ultra-fast!)
+BAR_CACHE_SEC = 2.50          # Cache M1/M5 bars for 2.5s so tick IPC stays <10ms
 MAGIC_NUMBER = 992601
 DRY_RUN = "--dry-run" in sys.argv
 
-# Order-Flow Thresholds (Price-Displacement Weighted Tick Delta on Exness XAUUSDc)
-DELTA_12S_IMPULSE = 12.0      # >= +12% / <= -12% net price-weighted tick imbalance (12s)
-DELTA_45S_TREND = 5.0         # >= +5% / <= -5% CVD direction alignment (45s)
-VELOCITY_MIN_RATIO = 0.70     # >= 0.70x active tick rate
-DELTA_12S_ABSORB = 18.0       # >= 18% delta flip for liquidity sweep absorption
-DELTA_REVERSAL_TIGHTEN = 32.0 # Tighten profitable SL if Δ12s flips >= 32% against open trade
+# Turbo Order-Flow Thresholds (5s micro-burst + 20s CVD on Exness XAUUSDc)
+DELTA_5S_IMPULSE = 10.0       # >= +10% / <= -10% net price-weighted tick burst (5s)
+DELTA_20S_TREND = 4.0         # >= +4% / <= -4% short CVD alignment (20s)
+DELTA_5S_VWAP_FLOW = 6.0      # >= +6% / <= -6% quick continuation with VWAP + 5M trend
+DELTA_5S_ABSORB = 14.0        # >= 14% quick delta flip for liquidity sweep absorption
+DELTA_REVERSAL_TIGHTEN = 28.0 # Lock 70% profit if Δ5s flips >= 28% against open trade
 
 PROFILES = {
     "1": {
@@ -56,8 +57,8 @@ PROFILES = {
         "lot": 0.01,
         "max_trades": 2,            # Up to 2 total, ONLY if existing position is already locked in profit (BE)!
         "require_be_for_add": True, # Strictly 1 position at risk at any moment
-        "min_spacing": 1.20,
-        "cooldown": 15,
+        "min_spacing": 0.80,
+        "cooldown": 3,              # Instant 3s re-entry once flat or BE-locked
         "sl_dist": 3.50,
         "tp_dist": 7.00,            # Exact 1:2 R:R
         "be_trigger": 1.00,         # At +$1.00 profit -> lock 50% (+$0.50 guaranteed profit!)
@@ -72,8 +73,8 @@ PROFILES = {
         "lot": 0.01,
         "max_trades": 5,
         "require_be_for_add": False,
-        "min_spacing": 1.00,
-        "cooldown": 12,
+        "min_spacing": 0.60,        # Fast scaling every $0.60
+        "cooldown": 4,              # Fast 4s cooldown between scaled entries
         "sl_dist": 4.00,
         "tp_dist": 8.00,            # Exact 1:2 R:R
         "be_trigger": 0.80,         # At +$0.80 profit -> lock 50% (+$0.40 guaranteed profit!)
@@ -131,14 +132,16 @@ def select_profile():
         cfg = dict(PROFILES["1"])
     else:
         print("=" * 80)
-        print("  INDECATOR ORDER-FLOW GOLD SCALPER — CHOOSE YOUR MODE")
+        print("  INDECATOR TURBO ORDER-FLOW GOLD SCALPER — CHOOSE YOUR MODE")
+        print("  Engine: 0.25s Live Tick Analysis (Δ5s/Δ20s) + 0.15s 50% Profit-Lock BE")
         print("=" * 80)
         print("  [1] SAFE SNIPER (Recommended — 1 Position at Risk)")
         print("      * Max 1 active risk trade (+ 2nd entry ONLY after #1 is locked in profit)")
         print("      * Lot: 0.01 | SL: $3.50 | BE: +$1.00 locks 50% (+$0.50+) | TP: $7.00 (1:2)")
+        print("      * Speed: 3s cooldown | $0.80 spacing")
         print("")
         print("  [2] AGGRESSIVE SCALING (Up to 5 Concurrent Positions)")
-        print("      * Up to 5 same-direction entries (min $1.00 spacing, 12s cooldown)")
+        print("      * Up to 5 same-direction entries (min $0.60 spacing, 4s cooldown)")
         print("      * Lot: 0.01 | SL: $4.00 | BE: +$0.80 locks 50% (+$0.40+) | TP: $8.00 (1:2)")
         print("")
         print("  [3] CUSTOM (Set Lot Size, Positions, SL, BE Trigger, BE Lock %, TP)")
@@ -266,60 +269,18 @@ def calc_ema(vals, period):
     return ema
 
 
-def compute_order_flow(broker_sym):
-    """Live MT5 Tick Order-Flow (Price-Displacement Weighted Δ12s/Δ45s + Velocity + M1 VWAP + Sweep Absorption)."""
-    now_utc = datetime.datetime.now(datetime.timezone.utc)
-    t_start = now_utc - datetime.timedelta(seconds=65)
-    ticks = mt5.copy_ticks_from(broker_sym, t_start, 6000, mt5.COPY_TICKS_ALL)
+_bar_cache = {"ts": 0.0, "m1": None, "m5": None, "vwap": 0.0, "htf_bias": "NEUTRAL", "swing_high": 0.0, "swing_low": 0.0}
+
+
+def refresh_bar_context(broker_sym):
+    now = time.time()
+    if _bar_cache["m1"] is not None and (now - _bar_cache["ts"]) < BAR_CACHE_SEC:
+        return _bar_cache
+
     m1_rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 32)
     m5_rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M5, 0, 26)
-
-    if ticks is None or len(ticks) < 15 or m1_rates is None or len(m1_rates) < 15:
+    if m1_rates is None or len(m1_rates) < 15:
         return None
-
-    last_ts = int(ticks[-1]["time"])
-    cut_12 = last_ts - 12
-    cut_45 = last_ts - 45
-
-    buy_12 = sell_12 = 0.0
-    buy_45 = sell_45 = 0.0
-    cnt_12 = cnt_base = 0
-
-    prev_mid = (float(ticks[0]["bid"]) + float(ticks[0]["ask"])) * 0.5
-    for i in range(1, len(ticks)):
-        tk = ticks[i]
-        ts = int(tk["time"])
-        mid = (float(tk["bid"]) + float(tk["ask"])) * 0.5
-        diff = mid - prev_mid
-        prev_mid = mid
-
-        if ts >= cut_12:
-            cnt_12 += 1
-        elif ts >= last_ts - 60:
-            cnt_base += 1
-
-        if diff == 0.0:
-            continue
-        mag = abs(diff)
-        if ts >= cut_45:
-            if diff > 0:
-                buy_45 += mag
-            else:
-                sell_45 += mag
-        if ts >= cut_12:
-            if diff > 0:
-                buy_12 += mag
-            else:
-                sell_12 += mag
-
-    tot_12 = buy_12 + sell_12
-    tot_45 = buy_45 + sell_45
-    delta_12s = ((buy_12 - sell_12) / tot_12 * 100.0) if tot_12 > 0 else 0.0
-    delta_45s = ((buy_45 - sell_45) / tot_45 * 100.0) if tot_45 > 0 else 0.0
-
-    rate_12 = cnt_12 / 12.0
-    rate_base = max(0.5, cnt_base / 48.0)
-    vel_ratio = rate_12 / rate_base
 
     pv_sum = 0.0
     v_sum = 0.0
@@ -336,14 +297,83 @@ def compute_order_flow(broker_sym):
         ema9 = calc_ema(m5_closes, 9)
         ema20 = calc_ema(m5_closes, 20)
         c5 = m5_closes[-1]
-        if c5 > ema20 and ema9 >= ema20 - 0.20:
+        if c5 > ema20 and ema9 >= ema20 - 0.25:
             htf_bias = "BUY"
-        elif c5 < ema20 and ema9 <= ema20 + 0.20:
+        elif c5 < ema20 and ema9 <= ema20 + 0.25:
             htf_bias = "SELL"
 
     prior_12 = m1_rates[-14:-2]
-    swing_high = max(float(r["high"]) for r in prior_12)
-    swing_low = min(float(r["low"]) for r in prior_12)
+    _bar_cache["ts"] = now
+    _bar_cache["m1"] = m1_rates
+    _bar_cache["m5"] = m5_rates
+    _bar_cache["vwap"] = vwap
+    _bar_cache["htf_bias"] = htf_bias
+    _bar_cache["swing_high"] = max(float(r["high"]) for r in prior_12)
+    _bar_cache["swing_low"] = min(float(r["low"]) for r in prior_12)
+    return _bar_cache
+
+
+def compute_order_flow(broker_sym):
+    """Turbo Sub-Second MT5 Tick Order-Flow (5s Micro-Burst + 20s CVD + Cached M1 VWAP + Sweep Absorption)."""
+    ctx = refresh_bar_context(broker_sym)
+    if not ctx:
+        return None
+
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    t_start = now_utc - datetime.timedelta(seconds=26)
+    ticks = mt5.copy_ticks_from(broker_sym, t_start, 2000, mt5.COPY_TICKS_ALL)
+    if ticks is None or len(ticks) < 10:
+        return None
+
+    last_ts = int(ticks[-1]["time"])
+    cut_5 = last_ts - 5
+    cut_20 = last_ts - 20
+
+    buy_5 = sell_5 = 0.0
+    buy_20 = sell_20 = 0.0
+    cnt_5 = cnt_base = 0
+
+    prev_mid = (float(ticks[0]["bid"]) + float(ticks[0]["ask"])) * 0.5
+    for i in range(1, len(ticks)):
+        tk = ticks[i]
+        ts = int(tk["time"])
+        mid = (float(tk["bid"]) + float(tk["ask"])) * 0.5
+        diff = mid - prev_mid
+        prev_mid = mid
+
+        if ts >= cut_5:
+            cnt_5 += 1
+        elif ts >= cut_20:
+            cnt_base += 1
+
+        if diff == 0.0:
+            continue
+        mag = abs(diff)
+        if ts >= cut_20:
+            if diff > 0:
+                buy_20 += mag
+            else:
+                sell_20 += mag
+        if ts >= cut_5:
+            if diff > 0:
+                buy_5 += mag
+            else:
+                sell_5 += mag
+
+    tot_5 = buy_5 + sell_5
+    tot_20 = buy_20 + sell_20
+    delta_5s = ((buy_5 - sell_5) / tot_5 * 100.0) if tot_5 > 0 else 0.0
+    delta_20s = ((buy_20 - sell_20) / tot_20 * 100.0) if tot_20 > 0 else 0.0
+
+    rate_5 = cnt_5 / 5.0
+    rate_base = max(0.5, cnt_base / 15.0)
+    vel_ratio = rate_5 / rate_base
+
+    m1_rates = ctx["m1"]
+    vwap = ctx["vwap"]
+    htf_bias = ctx["htf_bias"]
+    swing_high = ctx["swing_high"]
+    swing_low = ctx["swing_low"]
     c_last = m1_rates[-1]
     c_prev = m1_rates[-2]
     cur_price = float(ticks[-1]["bid"])
@@ -358,42 +388,34 @@ def compute_order_flow(broker_sym):
     signal = "WAIT"
     reason = "CHOP"
 
-    if swept_ssl and delta_12s >= DELTA_12S_ABSORB and (lower_wick_pct >= 0.35 or cur_price > float(c_last["open"])):
+    # Trigger 1: Quick Liquidity Sweep + 5s Delta Flip Absorption
+    if swept_ssl and delta_5s >= DELTA_5S_ABSORB and (lower_wick_pct >= 0.30 or cur_price > float(c_last["open"])):
         signal = "BUY"
         reason = "SWEEP_ABSORB"
-    elif swept_bsl and delta_12s <= -DELTA_12S_ABSORB and (upper_wick_pct >= 0.35 or cur_price < float(c_last["open"])):
+    elif swept_bsl and delta_5s <= -DELTA_5S_ABSORB and (upper_wick_pct >= 0.30 or cur_price < float(c_last["open"])):
         signal = "SELL"
         reason = "SWEEP_ABSORB"
-    elif (
-        delta_12s >= DELTA_12S_IMPULSE
-        and delta_45s >= DELTA_45S_TREND
-        and vel_ratio >= VELOCITY_MIN_RATIO
-        and cur_price >= vwap - 0.50
-        and htf_bias != "SELL"
-    ):
+    # Trigger 2: Turbo 5s + 20s Order-Flow Impulse
+    elif delta_5s >= DELTA_5S_IMPULSE and delta_20s >= DELTA_20S_TREND and cur_price >= vwap - 0.60 and htf_bias != "SELL":
         signal = "BUY"
-        reason = "FLOW_IMPULSE"
-    elif (
-        delta_12s <= -DELTA_12S_IMPULSE
-        and delta_45s <= -DELTA_45S_TREND
-        and vel_ratio >= VELOCITY_MIN_RATIO
-        and cur_price <= vwap + 0.50
-        and htf_bias != "BUY"
-    ):
+        reason = "TURBO_FLOW"
+    elif delta_5s <= -DELTA_5S_IMPULSE and delta_20s <= -DELTA_20S_TREND and cur_price <= vwap + 0.60 and htf_bias != "BUY":
         signal = "SELL"
-        reason = "FLOW_IMPULSE"
-    elif htf_bias == "BUY" and cur_price > vwap and delta_12s >= 8.0 and cur_price > float(c_last["open"]):
+        reason = "TURBO_FLOW"
+    # Trigger 3: Fast Trend Continuation aligned with VWAP + 5M HTF + 5s Delta
+    elif htf_bias == "BUY" and cur_price >= vwap and delta_5s >= DELTA_5S_VWAP_FLOW and cur_price >= float(c_last["open"]):
         signal = "BUY"
         reason = "VWAP_FLOW"
-    elif htf_bias == "SELL" and cur_price < vwap and delta_12s <= -8.0 and cur_price < float(c_last["open"]):
+    elif htf_bias == "SELL" and cur_price <= vwap and delta_5s <= -DELTA_5S_VWAP_FLOW and cur_price <= float(c_last["open"]):
         signal = "SELL"
         reason = "VWAP_FLOW"
 
     return {
         "signal": signal,
         "reason": reason,
-        "delta_12s": round(delta_12s, 1),
-        "delta_45s": round(delta_45s, 1),
+        "delta_5s": round(delta_5s, 1),
+        "delta_20s": round(delta_20s, 1),
+        "delta_12s": round(delta_5s, 1),  # Back-compat key for Flow-Flip check
         "vel_ratio": round(vel_ratio, 2),
         "vwap": round(vwap, 2),
         "above_vwap": cur_price >= vwap,
@@ -404,7 +426,7 @@ def compute_order_flow(broker_sym):
 
 def manage_orderflow_trail_be(broker_sym, latest_flow, cfg):
     """
-    0.20s Profit-Lock BE (50% of Profit) + Continuous Ratchet + Flow-Flip 70% Lock:
+    0.15s Profit-Lock BE (50% of Profit) + Continuous Ratchet + Flow-Flip 70% Lock:
       * Example: Gain >= +$1.00 -> locks 50% (+$0.50) guaranteed profit!
       * Gain +$2.00 -> SL ratchets to +$1.00 (50% locked)
       * Gain +$3.00 -> SL ratchets to max(50% = +$1.50, gain - trail_dist = +$1.80)
@@ -539,7 +561,8 @@ def main():
     be_pct_int = int(round(cfg["be_lock_pct"] * 100))
     fl_pct_int = int(round(cfg["flip_lock_pct"] * 100))
     print("\n" + "=" * 80)
-    print(f"  INDECATOR ORDER-FLOW SCALPER — {cfg['name']}")
+    print(f"  INDECATOR TURBO ORDER-FLOW SCALPER — {cfg['name']}")
+    print(f"  Engine   : 0.25s Tick Flow (Δ5s/Δ20s + Cached Bars) | 0.15s BE Guard | Cooldown {cfg['cooldown']}s")
     print(f"  Sizing   : {cfg['lot']:.2f} Lots | Max Pos: {cfg['max_trades']} ({'Add ONLY after BE' if cfg['require_be_for_add'] else 'Multi-Entry Scaling'})")
     print(f"  SL / TP  : Hard SL -${cfg['sl_dist']:.2f} | TP +${cfg['tp_dist']:.2f} (1:{rr:.1f} R:R)")
     print(f"  BE/Trail : At +${cfg['be_trigger']:.2f}+ locks {be_pct_int}% of profit (e.g. +$1.00 -> +$0.50) | Flow-Flip {fl_pct_int}%")
@@ -600,7 +623,7 @@ def main():
                 algo_tag = "ALGO ON" if algo_ok else "ALGO OFF"
                 if latest_flow:
                     vw_tag = ">VWAP" if latest_flow["above_vwap"] else "<VWAP"
-                    of_str = f"OF:{latest_flow['signal']}({latest_flow['delta_12s']:+.0f}%Δ12|{latest_flow['delta_45s']:+.0f}%Δ45|{latest_flow['vel_ratio']:.1f}x|{vw_tag}|5M:{latest_flow['htf_bias']})"
+                    of_str = f"OF:{latest_flow['signal']}({latest_flow['delta_5s']:+.0f}%Δ5|{latest_flow['delta_20s']:+.0f}%Δ20|{latest_flow['vel_ratio']:.1f}x|{vw_tag}|5M:{latest_flow['htf_bias']})"
                 else:
                     of_str = "OF:WARMING"
                 be_cnt = sum(1 for p in positions if is_position_at_be(p))
