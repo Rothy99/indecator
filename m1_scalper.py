@@ -65,9 +65,9 @@ RISK_PER_TRADE_PCT = 0.0025     # 0.25% equity risk per trade
 DAILY_MAX_LOSS_PCT = 0.0500     # 5.00% daily max loss limit (allows ~10-12 0.01L trades before breaker)
 MAX_TRADES_PER_SESSION = 10     # Quick M1 cap: up to 10 trades/session (protected by 1% daily cap)
 MAX_OPEN_POSITIONS = 1          # Strictly 1 open position (Grid OFF, Martingale OFF)
-TP_RR_MULTIPLE = 1.25           # Quick 1.25R scalping Take Profit
-BE_AT_R = 0.55                  # Step 1 BE: at +0.55R -> lock +0.15R secured profit
-TRAIL_AT_R = 0.85               # Step 2 BE: at +0.85R -> lock +0.45R secured profit
+TP_RR_MULTIPLE = 2.00           # Exact 1:2 R:R Take Profit
+BE_AT_R = 0.80                  # Step 1 BE: at +0.80R -> lock +0.15R secured profit
+TRAIL_AT_R = 1.30               # Step 2 BE: at +1.30R -> lock +0.60R secured profit
 ATR_SL_BUFFER_MULT = 0.40       # SL placed beyond sweep extreme + 0.40 * ATR14
 MIN_SL_ATR_MULT = 1.25          # Floor SL distance >= 1.25 * ATR14 (survive Gold M1 wicks)
 MAX_LOT_RISK_CAP_MULT = 3.50    # Allow 0.01L min lot up to 0.875% risk during active NY volatility
@@ -582,9 +582,9 @@ def manage_open_m1_be(broker_sym, state):
         gain = (cur - entry) if is_buy else (entry - cur)
         step = int(meta.get("be_step", 1 if meta.get("be_done") else 0))
 
-        # Step 2: +0.85R -> lock +0.45R profit
+        # Step 2: +1.30R -> lock +0.60R profit on the way to 1:2 TP
         if step < 2 and gain >= sl_dist * TRAIL_AT_R:
-            lock_dist = max(0.50, sl_dist * 0.45)
+            lock_dist = max(0.60, sl_dist * 0.60)
             new_sl = round(entry + lock_dist if is_buy else entry - lock_dist, digits)
             needs_move = (is_buy and (p.sl == 0 or new_sl > p.sl + 0.01)) or ((not is_buy) and (p.sl == 0 or new_sl < p.sl - 0.01))
             if needs_move and not DRY_RUN:
@@ -599,10 +599,10 @@ def manage_open_m1_be(broker_sym, state):
                     meta["be_step"] = 2
                     meta["be_done"] = True
                     save_state(state)
-                    print(f"\n[M1 TRAIL +0.85R] #{p.ticket} gain +${gain:.2f} -> SL locked +0.45R @ ${new_sl:.2f} | TP ${p.tp:.2f}")
-        # Step 1: +0.55R -> lock +0.15R secured profit (min $0.25)
+                    print(f"\n[M1 TRAIL +1.3R] #{p.ticket} gain +${gain:.2f} -> SL locked +0.60R @ ${new_sl:.2f} | TP 1:2 ${p.tp:.2f}")
+        # Step 1: +0.80R -> lock +0.15R secured profit (min $0.30)
         elif step < 1 and gain >= sl_dist * BE_AT_R:
-            lock_dist = max(0.25, sl_dist * 0.15)
+            lock_dist = max(0.30, sl_dist * 0.15)
             new_sl = round(entry + lock_dist if is_buy else entry - lock_dist, digits)
             needs_move = (is_buy and (p.sl == 0 or new_sl > p.sl + 0.01)) or ((not is_buy) and (p.sl == 0 or new_sl < p.sl - 0.01))
             if needs_move and not DRY_RUN:
@@ -617,7 +617,7 @@ def manage_open_m1_be(broker_sym, state):
                     meta["be_step"] = 1
                     meta["be_done"] = True
                     save_state(state)
-                    print(f"\n[M1 QUICK BE +0.55R] #{p.ticket} gain +${gain:.2f} -> SL secured +15% @ ${new_sl:.2f} | TP ${p.tp:.2f}")
+                    print(f"\n[M1 QUICK BE +0.8R] #{p.ticket} gain +${gain:.2f} -> SL secured +15% @ ${new_sl:.2f} | TP 1:2 ${p.tp:.2f}")
 
 
 def execute_m1_order(broker_sym, sig, acc, state, sess_key):
@@ -865,8 +865,8 @@ def main():
 
     print("=" * 80)
     print("  INDECATOR XAUUSD QUICK M1 SCALPER (ONE-DIRECTION TREND + SIDEWAYS RANGE)")
-    print("  Speed      : 0.20s Live Intra-Bar + Close Trigger | 1.25R Quick TP")
-    print("  Fast BE    : +0.55R -> Lock +15% Profit | +0.85R -> Lock +45% Profit")
+    print("  Speed      : 0.20s Live Intra-Bar + Close Trigger | Exact 1:2 (2.0R) TP")
+    print("  Fast BE    : +0.80R -> Lock +15% Profit | +1.30R -> Lock +60% Profit")
     print("  Mode 1/2   : 1-DIR Trend Sweep + SIDEWAYS 20-Bar Range Sweep-Reclaim")
     print("  Risk Rules : 0.25% Risk/Trade | 1% Daily Loss Cap | 10/Session | 1 Pos | NO Web")
     print(f"  Mode       : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
