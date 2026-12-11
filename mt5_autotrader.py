@@ -44,13 +44,14 @@ LOCAL_API_BASE = os.environ.get("INDECATOR_LOCAL_BASE", "http://127.0.0.1:3000")
 CLOUD_API_BASE = os.environ.get("INDECATOR_CLOUD_BASE", "https://indecator-lke5.vercel.app")
 SYMBOL = "XAUUSD"
 
-SWING_LOT_SIZE = 0.10
-SCALP_5M_LOT_SIZE = 0.10
+SWING_LOT_SIZE = 0.05
+SCALP_5M_LOT_SIZE = 0.05
 MAGIC_SWING = 992605
 MAGIC_SCALP_5M = 992606
 
 MAX_SPREAD_POINTS = 3.50            # $3.50 (35 pips) max spread guard for Gold
 MARKET_TAP_TOLERANCE = 0.35         # Enter Market if live price is within $0.35 of locked POI
+MIN_HIGH_CONF_PCT = 85.0            # Strictly 85%+ High-Confidence Entries (Grade A+ ONLY)
 TP1_BE_PROFIT_PCT = 0.10            # When TP1 is hit -> set SL to BE + 10% of TP1 profit
 NEAR_TP2_PROGRESS = 0.70            # When price reaches 70% from TP1 -> TP2 -> move SL to TP1
 FAST_TICK_SEC = 0.25                # Check TP1 / Near-TP2 SL locks every 0.25s (4x per second)
@@ -78,7 +79,7 @@ if "--scalp-lot" in sys.argv:
         pass
 
 LANES = [
-    {"name": "SWING", "tfs": ["1h", "15m"], "lot": SWING_LOT_SIZE, "magic": MAGIC_SWING},
+    {"name": "SWING", "tfs": ["15m", "1h", "4h", "1d"], "lot": SWING_LOT_SIZE, "magic": MAGIC_SWING},
 ]
 # Keep MAGIC_SCALP_5M in ALL_MAGICS only so any already-open 5M ticket stays managed by BE until closed
 ALL_MAGICS = {MAGIC_SWING, MAGIC_SCALP_5M}
@@ -598,8 +599,13 @@ def update_closed_trade_breaker(broker_sym, state):
 
 
 def pick_qualified_setup_for_tfs(mtf_data, tf_list, state):
+    """
+    Picks the best 85%+ High-Confidence Grade A+ entry across 15m -> 1D
+    (matching the Web Indecator's 'All 85%+ High-Confidence Entries' panel).
+    """
     tfs = (mtf_data or {}).get("timeframes") or {}
     executed = set(state.get("executed_setup_ids", []))
+    candidates = []
 
     for tf in tf_list:
         row = tfs.get(tf)
@@ -607,9 +613,12 @@ def pick_qualified_setup_for_tfs(mtf_data, tf_list, state):
             continue
         sa = row.get("standAside") or {}
         c5 = row.get("confirmation5") or {}
-        grade = row.get("grade") or "C"
-        direction = row.get("direction") or "NONE"
-        rsi14 = float(row.get("rsi14") or 50.0)
+        grade = str(row.get("grade") or "C")
+        direction = str(row.get("direction") or "NONE")
+        prob = float(row.get("probability") or 0.0)
+        score = float(row.get("score") or 0.0)
+        qm_score = float((row.get("scoringMatrix") or {}).get("totalScore") or 0.0)
+        best_conf = max(prob, abs(score), qm_score)
         et = row.get("entryTiming") or {}
         lc = et.get("lifecycle") or {}
 
@@ -621,9 +630,8 @@ def pick_qualified_setup_for_tfs(mtf_data, tf_list, state):
             continue
         if grade != "A+":
             continue
-
-        # Note: Do NOT block Web Indecator Grade A+ pullback/FVG setups on oversold/overbought RSI,
-        # so MT5 stays 1:1 synced with Web Indecator ACTIVE & PENDING Grade A+ setups!
+        if best_conf < MIN_HIGH_CONF_PCT:
+            continue
 
         entry = float(row.get("entry") or lc.get("entryPrice") or 0)
         sl = float(row.get("stopLoss") or lc.get("stopLoss") or 0)
@@ -636,17 +644,29 @@ def pick_qualified_setup_for_tfs(mtf_data, tf_list, state):
         if setup_id in executed:
             continue
 
-        return tf, {
-            "id": setup_id,
-            "direction": direction,
-            "entry": entry,
-            "stopLoss": sl,
-            "tp1": tp1,
-            "tp2": tp2,
-            "zoneType": lc.get("statusBadge", "POI"),
-            "grade": grade,
-            "conf5": int(c5.get("passedCount", 0)),
-        }, sa
+        is_active = 1 if lc.get("isActivated") else 0
+        candidates.append((
+            (is_active, best_conf, int(c5.get("passedCount", 0))),
+            tf,
+            {
+                "id": setup_id,
+                "direction": direction,
+                "entry": entry,
+                "stopLoss": sl,
+                "tp1": tp1,
+                "tp2": tp2,
+                "zoneType": lc.get("statusBadge", "POI"),
+                "grade": grade,
+                "confidence": round(best_conf, 1),
+                "conf5": int(c5.get("passedCount", 0)),
+            },
+            sa,
+        ))
+
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        _, best_tf, best_setup, best_sa = candidates[0]
+        return best_tf, best_setup, best_sa
 
     return None, None, None
 
@@ -789,8 +809,8 @@ def main():
     acquire_single_instance_lock()
 
     print("=" * 80)
-    print("  INDECATOR MT5 AUTO-TRADER — 0.10L GRADE A+ ONLY (1H & 15M)")
-    print(f"  Lane        : SWING (1H & 15M: {SWING_LOT_SIZE:.2f}L | GRADE A+ ONLY) | GLOBAL MAX 1 OPEN POS")
+    print(f"  INDECATOR MT5 AUTO-TRADER — {SWING_LOT_SIZE:.2f}L GRADE A+ 85%+ (15M / 1H / 4H / 1D)")
+    print(f"  Lane        : 15M -> 1D ({SWING_LOT_SIZE:.2f}L | GRADE A+ & >= {MIN_HIGH_CONF_PCT:.0f}% CONF) | MAX 1 OPEN POS")
     print(f"  BE Ladder   : +0.8R->BE+10% | +1.5R->+0.5R | Hit TP1->+1.0R | Near TP2->SL=TP1")
     print(f"  Protections : Anti-Falling-Knife | 15m Post-SL Cooldown | {MAX_CONSECUTIVE_LOSSES}-Loss Daily Breaker")
     print(f"  Mode        : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
@@ -920,9 +940,10 @@ def main():
                         "algoEnabled": algo_ok,
                         "swingLotSize": SWING_LOT_SIZE,
                         "minGrade": "A+",
+                        "minConfidencePct": MIN_HIGH_CONF_PCT,
                         "tp1BeProfitPct": TP1_BE_PROFIT_PCT,
                         "nearTp2Progress": NEAR_TP2_PROGRESS,
-                        "timeframes": ["1h", "15m"],
+                        "timeframes": ["15m", "1h", "4h", "1d"],
                         "openPositions": len(all_open_pos),
                         "pendingOrders": total_pending_ord,
                         "statusText": status_line,
