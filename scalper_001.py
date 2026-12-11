@@ -993,7 +993,7 @@ def fetch_web_indecator_setup():
     live_p = float((data.get("spotQuote") or {}).get("bid") or 0)
     decs = []
     candidates = []
-    for tf in ("5m", "1m"):
+    for tf in ("5m",):
         row = tfs.get(tf) or {}
         sa = row.get("standAside") or {}
         c5 = row.get("confirmation5") or {}
@@ -1128,7 +1128,7 @@ def main():
     fl_pct_int = int(round(cfg["flip_lock_pct"] * 100))
     print("\n" + "=" * 80)
     print(f"  INDECATOR WEB-ENTRY SCALPER (0.01L) — {cfg['name']}")
-    print(f"  Signal   : STRICTLY FROM OUR WEB INDECATOR (5M & 1M Grade A/A+ Locked Entries)")
+    print(f"  Signal   : STRICTLY FROM OUR WEB INDECATOR (5M ONLY — Grade A/A+ Locked Entries)")
     print(f"  Sizing   : {cfg['lot']:.2f} Lots | Max Pos: {cfg['max_trades']} ({'Add ONLY after BE' if cfg['require_be_for_add'] else 'Scale up to 5 Pos'})")
     print(f"  SL / TP  : Exact Web Indecator SL & TP2 | Post-SL Pause ({POST_SL_COOLDOWN_SEC}s/{STREAK_PAUSE_SEC}s)")
     print(f"  BE/Trail : At +${cfg['be_trigger']:.2f}+ locks {be_pct_int}% (+${cfg['be_trigger']*cfg['be_lock_pct']:.2f}+) | Flow-Flip {fl_pct_int}%")
