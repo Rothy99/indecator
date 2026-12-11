@@ -1208,25 +1208,27 @@ def main():
                         one_dir_dn = (e9[-1] < e20[-1] < e50[-1]) and (c_close < e9[-1]) and (e9[-1] <= e9[-2])
 
                         if one_dir_up:
-                            if c_close >= c_open and rsi >= 52.0 and rsi <= 76.0 and d5_live >= 10.0:
+                            bouncing_up = (c_close >= c_open and d5_live >= 5.0) or (c_close > c_low + 0.25 and d5_live >= 10.0)
+                            if bouncing_up and rsi >= 50.0 and rsi <= 82.0:
                                 last_m1_eval = {"decision": "BUY", "regime": "1DIR_UP", "reason": "QUICK_1DIR_BUY", "sl_dist": cfg["sl_dist"]}
                             else:
                                 last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_UP", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% RSI:{rsi:.0f})"}
                         elif one_dir_dn:
-                            if c_close <= c_open and rsi <= 48.0 and rsi >= 24.0 and d5_live <= -10.0:
+                            bouncing_dn = (c_close <= c_open and d5_live <= -5.0) or (c_close < c_high - 0.25 and d5_live <= -10.0)
+                            if bouncing_dn and rsi <= 50.0 and rsi >= 18.0:
                                 last_m1_eval = {"decision": "SELL", "regime": "1DIR_DN", "reason": "QUICK_1DIR_SELL", "sl_dist": cfg["sl_dist"]}
                             else:
                                 last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_DN", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% RSI:{rsi:.0f})"}
                         else:
-                            # 2. Sideways Range Bounce (15-bar high/low + clean ±10% tick turn)
+                            # 2. Sideways Range Bounce (15-bar high/low + clean tick turn)
                             rng_hi = max(highs[-16:-1])
                             rng_lo = min(lows[-16:-1])
                             rng_sp = max(0.50, rng_hi - rng_lo)
-                            near_sup = min(c_low, lows[-2]) <= (rng_lo + rng_sp * 0.22)
-                            near_res = max(c_high, highs[-2]) >= (rng_hi - rng_sp * 0.22)
-                            if near_sup and c_close >= c_open and d5_live >= 10.0:
+                            near_sup = min(c_low, lows[-2]) <= (rng_lo + rng_sp * 0.25)
+                            near_res = max(c_high, highs[-2]) >= (rng_hi - rng_sp * 0.25)
+                            if near_sup and ((c_close >= c_open and d5_live >= 5.0) or d5_live >= 12.0):
                                 last_m1_eval = {"decision": "BUY", "regime": "SIDEWAYS", "reason": "QUICK_SIDE_BUY", "sl_dist": cfg["sl_dist"]}
-                            elif near_res and c_close <= c_open and d5_live <= -10.0:
+                            elif near_res and ((c_close <= c_open and d5_live <= -5.0) or d5_live <= -12.0):
                                 last_m1_eval = {"decision": "SELL", "regime": "SIDEWAYS", "reason": "QUICK_SIDE_SELL", "sl_dist": cfg["sl_dist"]}
                             else:
                                 last_m1_eval = {"decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"MID_RNG(${rng_lo:.1f}-${rng_hi:.1f})"}
