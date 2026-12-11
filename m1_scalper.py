@@ -62,7 +62,7 @@ _web_fail_streak = 0
 
 # Risk & Limits
 RISK_PER_TRADE_PCT = 0.0025     # 0.25% equity risk per trade
-DAILY_MAX_LOSS_PCT = 0.0100     # 1.00% daily max loss limit
+DAILY_MAX_LOSS_PCT = 0.0500     # 5.00% daily max loss limit (allows ~10-12 0.01L trades before breaker)
 MAX_TRADES_PER_SESSION = 10     # Quick M1 cap: up to 10 trades/session (protected by 1% daily cap)
 MAX_OPEN_POSITIONS = 1          # Strictly 1 open position (Grid OFF, Martingale OFF)
 TP_RR_MULTIPLE = 1.25           # Quick 1.25R scalping Take Profit
@@ -70,7 +70,7 @@ BE_AT_R = 0.55                  # Step 1 BE: at +0.55R -> lock +0.15R secured pr
 TRAIL_AT_R = 0.85               # Step 2 BE: at +0.85R -> lock +0.45R secured profit
 ATR_SL_BUFFER_MULT = 0.40       # SL placed beyond sweep extreme + 0.40 * ATR14
 MIN_SL_ATR_MULT = 1.25          # Floor SL distance >= 1.25 * ATR14 (survive Gold M1 wicks)
-MAX_LOT_RISK_CAP_MULT = 2.50    # If broker min lot (0.01) risks > 2.5x target (0.625%), stand aside
+MAX_LOT_RISK_CAP_MULT = 3.50    # Allow 0.01L min lot up to 0.875% risk during active NY volatility
 POLL_SEC = 0.20                 # Ultra-fast 0.20s watcher for quick entries & instant 2-step BE
 INTRABAR_MIN_ELAPSED_SEC = 18   # Allow live intra-bar quick entry once >= 18s into forming M1 bar
 
@@ -443,7 +443,7 @@ def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_
         sweep_extreme = min(c_low, lows[idx - 1])
         raw_sl = sweep_extreme - atr * 0.35
         sl_dist = max(c_close - raw_sl, atr * MIN_SL_ATR_MULT)
-        if sl_dist > 4.50:
+        if sl_dist > max(4.50, atr * 1.85):
             return {**info, "decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"SPIKE_SL(${sl_dist:.2f})"}
         sl_price = c_close - sl_dist
         tp_price = c_close + sl_dist * TP_RR_MULTIPLE
@@ -464,7 +464,7 @@ def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_
         sweep_extreme = max(c_high, highs[idx - 1])
         raw_sl = sweep_extreme + atr * 0.35
         sl_dist = max(raw_sl - c_close, atr * MIN_SL_ATR_MULT)
-        if sl_dist > 4.50:
+        if sl_dist > max(4.50, atr * 1.85):
             return {**info, "decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"SPIKE_SL(${sl_dist:.2f})"}
         sl_price = c_close + sl_dist
         tp_price = c_close - sl_dist * TP_RR_MULTIPLE
