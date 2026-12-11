@@ -324,11 +324,6 @@ def place_lane_order(broker_sym, lane, tf, setup, state):
 
     is_buy = setup["direction"] == "LONG"
 
-    # Anti-Falling-Knife / Momentum Guard
-    knife_blocked, knife_reason = is_falling_knife_or_spike(broker_sym, is_buy)
-    if knife_blocked:
-        return False
-
     entry = round(float(setup["entry"]), digits)
     sl = round(float(setup["stopLoss"]), digits)
     tp1 = round(float(setup["tp1"]), digits)
@@ -346,15 +341,20 @@ def place_lane_order(broker_sym, lane, tf, setup, state):
     live_price = tick.ask if is_buy else tick.bid
     dist_to_entry = abs(live_price - entry)
 
-    use_market = dist_to_entry <= MARKET_TAP_TOLERANCE
+    # Real-time 1:1 Web Indecator mirror: if Web already ACTIVATED and price is within $2.00 of entry (and safe before TP1), enter Market immediately!
+    web_active = bool(setup.get("is_activated"))
+    before_tp1 = (live_price < tp1 - 1.50) if is_buy else (live_price > tp1 + 1.50)
+    safe_from_sl = (live_price > sl + risk_dist * 0.45) if is_buy else (live_price < sl - risk_dist * 0.45)
+
+    use_market = (dist_to_entry <= MARKET_TAP_TOLERANCE) or (web_active and dist_to_entry <= 2.50 and before_tp1 and safe_from_sl)
     if not use_market:
         if is_buy and entry >= tick.ask:
-            if tick.ask > sl + risk_dist * 0.5:
+            if safe_from_sl:
                 use_market = True
             else:
                 return False
         elif (not is_buy) and entry <= tick.bid:
-            if tick.bid < sl - risk_dist * 0.5:
+            if safe_from_sl:
                 use_market = True
             else:
                 return False
@@ -659,6 +659,7 @@ def pick_qualified_setup_for_tfs(mtf_data, tf_list, state):
                 "grade": grade,
                 "confidence": round(best_conf, 1),
                 "conf5": int(c5.get("passedCount", 0)),
+                "is_activated": bool(is_active),
             },
             sa,
         ))
@@ -703,15 +704,9 @@ def check_and_clear_failed_pending_orders(broker_sym, lane, pend_ord, mtf_data, 
 
         cancel_reason = None
 
-        # 0. Global 1-Position Cap: if another lane ALREADY has an open position, cancel sibling pending limit so we NEVER double-stack!
+        # 0. Global 1-Position Cap: if another bot lane ALREADY has an open position, cancel sibling pending limit so we NEVER double-stack!
         if has_any_open_pos:
-            cancel_reason = "Global 1-position cap active (another lane already in trade)"
-
-        # 1. Falling-Knife Protection: if price is dumping aggressively straight toward our BUY limit (within $4), pull the passive limit!
-        if not cancel_reason and live_price > 0 and abs(live_price - entry_price) <= 4.0:
-            knife_blocked, knife_reason = is_falling_knife_or_spike(broker_sym, is_buy)
-            if knife_blocked:
-                cancel_reason = f"Anti-Falling-Knife pull ({knife_reason})"
+            cancel_reason = "Global 1-position cap active (bot already in trade)"
 
         # 2. SL Invalidated before fill
         if not cancel_reason and sl_price > 0 and live_price > 0:
@@ -812,7 +807,7 @@ def main():
     print(f"  INDECATOR MT5 AUTO-TRADER — {SWING_LOT_SIZE:.2f}L GRADE A+ 85%+ (15M / 1H / 4H / 1D)")
     print(f"  Lane        : 15M -> 1D ({SWING_LOT_SIZE:.2f}L | GRADE A+ & >= {MIN_HIGH_CONF_PCT:.0f}% CONF) | MAX 1 OPEN POS")
     print(f"  BE Ladder   : +0.8R->BE+10% | +1.5R->+0.5R | Hit TP1->+1.0R | Near TP2->SL=TP1")
-    print(f"  Protections : Anti-Falling-Knife | 15m Post-SL Cooldown | {MAX_CONSECUTIVE_LOSSES}-Loss Daily Breaker")
+    print(f"  Protections : 1:1 Real-Time Web Sync | 15m Post-SL Cooldown | {MAX_CONSECUTIVE_LOSSES}-Loss Daily Breaker")
     print(f"  Mode        : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
 
@@ -866,10 +861,7 @@ def main():
                 mtf_data, _ = fetch_mtf_signals()
 
                 all_open_pos = get_all_bot_positions(broker_sym)
-                # Also respect any open manual swing position (>= 0.05L) so we never double-stack on top of a manual entry!
-                all_sym_pos = mt5.positions_get(symbol=broker_sym) or []
-                has_manual_swing = any(p.magic == 0 and float(p.volume) >= 0.05 for p in all_sym_pos)
-                has_any_open_pos = (len(all_open_pos) > 0) or has_manual_swing
+                has_any_open_pos = len(all_open_pos) > 0
                 breaker_tripped = state.get("consecutive_losses_today", 0) >= MAX_CONSECUTIVE_LOSSES
                 sl_cooldown_rem = max(0, int(POST_SL_COOLDOWN_SEC - (now - int(state.get("last_sl_time", 0)))))
 
@@ -905,18 +897,13 @@ def main():
                     elif mtf_data:
                         tf_pick, setup_pick, _ = pick_qualified_setup_for_tfs(mtf_data, lane["tfs"], state)
                         if setup_pick:
-                            is_buy = setup_pick["direction"] == "LONG"
-                            knife_blk, _ = is_falling_knife_or_spike(broker_sym, is_buy)
-                            if knife_blk:
-                                lane_summaries.append(f"{lane['name']}:KNIFE_GUARD({tf_pick.upper()})")
+                            placed = place_lane_order(broker_sym, lane, tf_pick, setup_pick, state)
+                            if placed:
+                                all_open_pos = get_all_bot_positions(broker_sym)
+                                has_any_open_pos = len(all_open_pos) > 0
+                                lane_summaries.append(f"{lane['name']}:PLACED {tf_pick.upper()}@{setup_pick['entry']:.2f}")
                             else:
-                                placed = place_lane_order(broker_sym, lane, tf_pick, setup_pick, state)
-                                if placed:
-                                    all_open_pos = get_all_bot_positions(broker_sym)
-                                    has_any_open_pos = len(all_open_pos) > 0
-                                    lane_summaries.append(f"{lane['name']}:PLACED {tf_pick.upper()}@{setup_pick['entry']:.2f}")
-                                else:
-                                    lane_summaries.append(f"{lane['name']}:WAIT({tf_pick.upper()})")
+                                lane_summaries.append(f"{lane['name']}:WAIT({tf_pick.upper()})")
                         else:
                             tfs_map = mtf_data.get("timeframes") or {}
                             decs = [f"{t.upper()}:{(tfs_map.get(t,{}).get('standAside') or {}).get('decision','WAIT')}" for t in lane["tfs"]]
