@@ -274,6 +274,7 @@ export interface LockedChartSetup {
   zoneBottom: number;
   zoneType: string;
   anchorTime: number;
+  lockedAt?: number;
   rrRatio: number;
   status: 'PENDING' | 'ACTIVE' | 'TP1_HIT' | 'TP2_HIT' | 'BE_EXIT' | 'SL_HIT';
   activatedTime?: number;
@@ -2567,20 +2568,22 @@ export function resolveLockedChartSetup(params: {
         existing.beTrigger = roundSym(isLong ? existing.entry + riskDist : existing.entry - riskDist);
       }
 
-      // 1. PENDING: Hold until price taps entry; auto-clear if SL invalidated, missed (price ran to TP1 without fill), or expired
+      // 1. PENDING: Hold STRICTLY locked until price taps entry; auto-clear ONLY if SL broken, missed TP1 after lock, or truly expired since lockedAt
       if (existing.status === 'PENDING') {
-        const tapped = isLong
-          ? (cur.low <= existing.entry || currentPrice <= existing.entry)
-          : (cur.high >= existing.entry || currentPrice >= existing.entry);
-        const slInvalidatedBeforeFill = isLong
-          ? (lastClosed.close < existing.stopLoss || currentPrice < existing.stopLoss)
-          : (lastClosed.close > existing.stopLoss || currentPrice > existing.stopLoss);
-        const missedRanToTp1 = isLong
-          ? (cur.high >= existing.tp1 || currentPrice >= existing.tp1)
-          : (cur.low <= existing.tp1 || currentPrice <= existing.tp1);
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (!existing.lockedAt || existing.lockedAt <= 0) {
+          existing.lockedAt = nowSec;
+          persistLockedSetups();
+        }
+        const isLaterPendingBar = cur.time > existing.lockedAt;
+        const pHi = isLaterPendingBar ? Math.max(cur.high, currentPrice) : currentPrice;
+        const pLo = isLaterPendingBar ? Math.min(cur.low, currentPrice) : currentPrice;
+        const tapped = isLong ? (pLo <= existing.entry) : (pHi >= existing.entry);
+        const slInvalidatedBeforeFill = isLong ? (pLo <= existing.stopLoss) : (pHi >= existing.stopLoss);
+        const missedRanToTp1 = isLong ? (pHi >= existing.tp1) : (pLo <= existing.tp1);
         const tfStepSec = timeframe === '1m' ? 60 : timeframe === '5m' ? 300 : timeframe === '15m' ? 900 : timeframe === '1h' ? 3600 : timeframe === '4h' ? 14400 : 86400;
         const maxPendingBars = timeframe === '1m' ? 20 : timeframe === '5m' ? 24 : timeframe === '15m' ? 24 : timeframe === '1h' ? 18 : timeframe === '4h' ? 12 : 7;
-        const barsWaiting = existing.anchorTime > 0 ? Math.floor((cur.time - existing.anchorTime) / tfStepSec) : 0;
+        const barsWaiting = Math.floor(Math.max(0, nowSec - existing.lockedAt) / tfStepSec);
         const expiredBeforeFill = barsWaiting > maxPendingBars;
         const failedBeforeFill = slInvalidatedBeforeFill || missedRanToTp1 || expiredBeforeFill;
 
@@ -2902,6 +2905,7 @@ export function resolveLockedChartSetup(params: {
     zoneBottom,
     zoneType,
     anchorTime,
+    lockedAt: Math.floor(Date.now() / 1000),
     rrRatio,
     status: isAlreadyAtEntry ? 'ACTIVE' : 'PENDING',
     activatedTime: isAlreadyAtEntry ? cur.time : undefined,
