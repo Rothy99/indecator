@@ -438,6 +438,15 @@ export interface VolumeHeatmapSummary {
   volumeVerdict: string;
   dominantSide: 'BUYERS' | 'SELLERS' | 'BALANCED';
   buyerSellerAnalysis: string;
+  prediction: {
+    bias: 'BULLISH' | 'BEARISH' | 'RANGE_CHOP';
+    confidencePct: number; // 0-99
+    targetPrice: number;
+    targetLabel: string;
+    invalidationPrice: number;
+    headline: string;
+    detail: string;
+  };
   valueAreaPosition: 'ABOVE_VAH' | 'IN_VALUE_AREA' | 'BELOW_VAL';
   nearestBuyWall: HeatmapWall | null;
   nearestSellWall: HeatmapWall | null;
@@ -4273,6 +4282,82 @@ export function analyzeGoldCandles(
       ? `Sellers in Control (${sellerPressurePct}% • Vol ${recentSellVolume} vs ${recentBuyVolume}) • Profile ${profileSellerPct}% Sell`
       : `Balanced Fight (${buyerPressurePct}%B/${sellerPressurePct}%S • Vol ${recentBuyVolume} vs ${recentSellVolume})`;
 
+  // --- Live Next-Move Prediction Engine (Combines Structure + Buyer/Seller Volume + Heatmap Magnets) ---
+  let predScore = 0; // positive = BULLISH, negative = BEARISH
+  if (isLongBias) predScore += 22;
+  else predScore -= 22;
+  predScore += Math.round((buyerPressurePct - 50) * 1.15); // +/- up to ~50
+  predScore += Math.round((profileBuyerPct - 50) * 0.45);
+  if (valueAreaPosition === 'ABOVE_VAH') predScore += 10;
+  else if (valueAreaPosition === 'BELOW_VAL') predScore -= 10;
+  if (magnetDirection === 'UP_TO_BSL') predScore += 12;
+  else if (magnetDirection === 'DOWN_TO_SSL') predScore -= 12;
+  if (relativeVolume >= 1.2) {
+    predScore += dominantSide === 'BUYERS' ? 12 : dominantSide === 'SELLERS' ? -12 : 0;
+  }
+
+  const predBias: 'BULLISH' | 'BEARISH' | 'RANGE_CHOP' =
+    predScore >= 14 ? 'BULLISH' : predScore <= -14 ? 'BEARISH' : 'RANGE_CHOP';
+  const predConf = Math.max(50, Math.min(95, Math.round(52 + Math.abs(predScore) * 0.62)));
+
+  let predTargetPrice = pocPrice;
+  let predTargetLabel = 'POC';
+  let predInvalidation = currentPrice;
+
+  if (predBias === 'BULLISH') {
+    if (nearestSellWall) {
+      predTargetPrice = nearestSellWall.price;
+      predTargetLabel = nearestSellWall.label;
+    } else if (vahPrice > currentPrice) {
+      predTargetPrice = vahPrice;
+      predTargetLabel = 'VAH';
+    } else {
+      predTargetPrice = roundPrice(currentPrice + atr * 1.8);
+      predTargetLabel = 'BSL TARGET';
+    }
+    predInvalidation = nearestBuyWall ? nearestBuyWall.price : roundPrice(Math.min(valPrice, currentPrice - atr * 1.2));
+  } else if (predBias === 'BEARISH') {
+    if (nearestBuyWall) {
+      predTargetPrice = nearestBuyWall.price;
+      predTargetLabel = nearestBuyWall.label;
+    } else if (valPrice < currentPrice) {
+      predTargetPrice = valPrice;
+      predTargetLabel = 'VAL';
+    } else {
+      predTargetPrice = roundPrice(currentPrice - atr * 1.8);
+      predTargetLabel = 'SSL TARGET';
+    }
+    predInvalidation = nearestSellWall ? nearestSellWall.price : roundPrice(Math.max(vahPrice, currentPrice + atr * 1.2));
+  } else {
+    predTargetPrice = pocPrice;
+    predTargetLabel = 'POC MAGNET';
+    predInvalidation = currentPrice >= pocPrice ? valPrice : vahPrice;
+  }
+
+  const predHeadline =
+    predBias === 'BULLISH'
+      ? `BULLISH PUSH → ${predTargetPrice.toFixed(2)} (${predTargetLabel})`
+      : predBias === 'BEARISH'
+      ? `BEARISH DROP → ${predTargetPrice.toFixed(2)} (${predTargetLabel})`
+      : `RANGE / CHOP AROUND POC ${pocPrice.toFixed(2)}`;
+
+  const predDetail =
+    predBias === 'BULLISH'
+      ? `Buyers ${buyerPressurePct}% (${recentBuyVolume.toLocaleString()} vs ${recentSellVolume.toLocaleString()} vol) pulling toward ${predTargetLabel} ${predTargetPrice.toFixed(2)} • Invalidation below ${predInvalidation.toFixed(2)}`
+      : predBias === 'BEARISH'
+      ? `Sellers ${sellerPressurePct}% (${recentSellVolume.toLocaleString()} vs ${recentBuyVolume.toLocaleString()} vol) pressing toward ${predTargetLabel} ${predTargetPrice.toFixed(2)} • Invalidation above ${predInvalidation.toFixed(2)}`
+      : `Mixed flow (${buyerPressurePct}%B/${sellerPressurePct}%S) — wait for breakout above ${vahPrice.toFixed(2)} or below ${valPrice.toFixed(2)}`;
+
+  const prediction = {
+    bias: predBias,
+    confidencePct: predConf,
+    targetPrice: roundPrice(predTargetPrice),
+    targetLabel: predTargetLabel,
+    invalidationPrice: roundPrice(predInvalidation),
+    headline: predHeadline,
+    detail: predDetail,
+  };
+
   const volumeHeatmap: VolumeHeatmapSummary = {
     pocPrice,
     vahPrice,
@@ -4297,6 +4382,7 @@ export function analyzeGoldCandles(
     volumeVerdict,
     dominantSide,
     buyerSellerAnalysis,
+    prediction,
     valueAreaPosition,
     nearestBuyWall,
     nearestSellWall,

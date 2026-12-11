@@ -610,6 +610,13 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <span id="hmPocVolSplit" class="text-slate-400 font-semibold shrink-0 hidden md:inline">POC Vol: --</span>
               <span id="hmVolumeVerdict" class="ml-auto text-amber-300 font-bold truncate">Analyzing volume flow...</span>
             </div>
+            <!-- Live Next-Move Prediction Row -->
+            <div id="hmPredictionRow" class="flex items-center gap-2 flex-wrap text-[10px] pt-1 border-t border-slate-800/80">
+              <span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/40 font-black shrink-0">🔮 PREDICTION</span>
+              <span id="hmPredHeadline" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 font-black shrink-0">Calculating...</span>
+              <span id="hmPredConf" class="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 border border-slate-700 font-bold shrink-0">--%</span>
+              <span id="hmPredDetail" class="text-slate-300 truncate flex-1 min-w-[160px]">Combining structure, heatmap walls & buyer/seller volume...</span>
+            </div>
           </div>
 
           <!-- Big Pro Chart Canvas -->
@@ -5659,6 +5666,28 @@ TELEGRAM_MIN_SCORE=90</pre>
             : hm.dominantSide === 'SELLERS'
             ? 'ml-auto text-rose-300 font-bold truncate'
             : 'ml-auto text-amber-300 font-bold truncate';
+        }
+
+        // Update Live Next-Move Prediction Row
+        const pred = hm.prediction || null;
+        const pHead = document.getElementById('hmPredHeadline');
+        const pConf = document.getElementById('hmPredConf');
+        const pDet = document.getElementById('hmPredDetail');
+        if (pred) {
+          if (pHead) {
+            pHead.textContent = (pred.bias === 'BULLISH' ? '🟢 ' : pred.bias === 'BEARISH' ? '🔴 ' : '⚖️ ') + pred.headline;
+            pHead.className = pred.bias === 'BULLISH'
+              ? 'px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black shrink-0'
+              : pred.bias === 'BEARISH'
+              ? 'px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-black shrink-0'
+              : 'px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-black shrink-0';
+          }
+          if (pConf) {
+            pConf.textContent = pred.confidencePct + '% CONF';
+          }
+          if (pDet) {
+            pDet.textContent = pred.detail || '';
+          }
         }
       }
     }
