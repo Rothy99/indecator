@@ -873,6 +873,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <button id="btnViewTable" onclick="setMtfView('table')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-black bg-amber-400 text-slate-950 transition shadow-sm">
               📊 Multi-TF Table
             </button>
+            <button id="btnViewHeatmap" onclick="setMtfView('heatmap')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-amber-300 hover:text-white transition">
+              🔥 Heatmap
+            </button>
             <button id="btnViewGrid" onclick="setMtfView('grid')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-slate-400 hover:text-white transition">
               🔲 5-TF Cards
             </button>
@@ -956,6 +959,55 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         </div>
         <div id="matrixConfidentCardsContainer" class="space-y-2.5 hidden">
           <!-- Backup container populated dynamically -->
+        </div>
+      </div>
+
+      <!-- Tab Pane: 🔥 Institutional Liquidity Heatmap, Buyer/Seller Volume & Prediction Hub -->
+      <div id="tabHeatmapContainer" class="space-y-3.5 hidden">
+        <!-- Header & TF Selector -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[10px] mono uppercase">🔥 LIQUIDITY HEATMAP HUB</span>
+            <span id="hmTabActiveTfLabel" class="text-xs font-bold text-slate-300">Active Timeframe: --</span>
+          </div>
+          <div id="hmTabTfPills" class="flex items-center gap-1 flex-wrap mono text-[11px]">
+            <button onclick="switchTimeframe('1m')" data-hm-tf="1m" class="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold">1M</button>
+            <button onclick="switchTimeframe('5m')" data-hm-tf="5m" class="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold">5M</button>
+            <button onclick="switchTimeframe('15m')" data-hm-tf="15m" class="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold">15M</button>
+            <button onclick="switchTimeframe('1h')" data-hm-tf="1h" class="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold">1H</button>
+            <button onclick="switchTimeframe('4h')" data-hm-tf="4h" class="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold">4H</button>
+            <button onclick="switchTimeframe('1d')" data-hm-tf="1d" class="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold">1D</button>
+          </div>
+        </div>
+
+        <!-- 3-Column Summary Cards: Prediction | Buyer vs Seller Volume | Key Liquidity Walls -->
+        <div id="hmTabSummaryCards" class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+          <div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs text-slate-400 mono">Loading heatmap summary...</div>
+        </div>
+
+        <!-- 30-Level Thermal Liquidity Depth Ladder -->
+        <div class="rounded-xl border border-slate-800 bg-slate-950/90 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-black text-amber-300 uppercase mono">🌡️ 30-Level Thermal Liquidity &amp; Buy/Sell Volume Ladder</span>
+              <span class="text-[10px] text-slate-400 mono hidden sm:inline">(Sorted High → Low Price · Emerald = Buy Vol · Rose = Sell Vol · Gold = POC)</span>
+            </div>
+            <span id="hmTabLadderMeta" class="text-[10px] mono text-slate-400">--</span>
+          </div>
+          <div id="hmTabDepthLadder" class="space-y-1 max-h-[460px] overflow-y-auto pr-1 mono text-[11px]">
+            <div class="text-slate-400 py-2">Loading 30-level depth ladder...</div>
+          </div>
+        </div>
+
+        <!-- All 6 Timeframes Heatmap & Prediction Matrix -->
+        <div class="space-y-2">
+          <div class="text-xs font-black text-white uppercase mono flex items-center gap-2">
+            <span>🌐 Multi-Timeframe Heatmap &amp; Prediction Matrix (1M – 1D)</span>
+            <span class="text-[10px] text-slate-400 font-normal">Click any card to inspect its 30-level ladder &amp; chart</span>
+          </div>
+          <div id="hmTabMtfMatrix" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            <div class="col-span-full text-xs text-slate-400 mono">Loading 6-TF heatmap matrix...</div>
+          </div>
         </div>
       </div>
 
@@ -1952,7 +2004,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     try {
       const savedMode = localStorage.getItem('indecator_view_mode');
-      if (savedMode && ['table', 'grid', 'confident', 'signals', 'journal', 'feed'].includes(savedMode)) {
+      if (savedMode && ['table', 'heatmap', 'grid', 'confident', 'signals', 'journal', 'feed'].includes(savedMode)) {
         mtfViewMode = savedMode;
       }
     } catch {}
@@ -1964,6 +2016,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       const tabPanes = {
         grid: document.getElementById('mtfGridContainer'),
         table: document.getElementById('mtfTableContainer'),
+        heatmap: document.getElementById('tabHeatmapContainer'),
         confident: document.getElementById('mtfConfidentContainer'),
         signals: document.getElementById('tabSignalsContainer'),
         journal: document.getElementById('tabJournalContainer'),
@@ -1972,6 +2025,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       const tabBtns = {
         grid: document.getElementById('btnViewGrid'),
         table: document.getElementById('btnViewTable'),
+        heatmap: document.getElementById('btnViewHeatmap'),
         confident: document.getElementById('btnViewConfident'),
         signals: document.getElementById('btnViewSignals'),
         journal: document.getElementById('btnViewJournal'),
@@ -1991,6 +2045,219 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       if (mode === 'journal') {
         fetchD1History();
+      }
+      if (mode === 'heatmap' && window.__lastMtfPayload) {
+        renderHeatmapTab(window.__lastMtfPayload);
+      }
+    }
+
+    function renderHeatmapTab(mtf) {
+      if (!mtf || !mtf.timeframes) return;
+      window.__lastMtfPayload = mtf;
+      const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
+      const activeTf = mtf.timeframes[currentTf] ? currentTf : '15m';
+      const activeData = mtf.timeframes[activeTf];
+      const hm = activeData && activeData.volumeHeatmap ? activeData.volumeHeatmap : (currentAnalysis && currentAnalysis.volumeHeatmap);
+
+      // Update TF pills highlight
+      const tfLabel = document.getElementById('hmTabActiveTfLabel');
+      if (tfLabel) tfLabel.textContent = 'Active Timeframe: ' + activeTf.toUpperCase() + (activeData && activeData.price ? (' • Live $' + Number(activeData.price).toFixed(2)) : '');
+      document.querySelectorAll('#hmTabTfPills [data-hm-tf]').forEach((btn) => {
+        const isAct = btn.getAttribute('data-hm-tf') === activeTf;
+        btn.className = isAct
+          ? 'px-2.5 py-1 rounded bg-amber-400 text-slate-950 font-black shadow-sm'
+          : 'px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold';
+      });
+
+      // 1. Render 3 Summary Cards
+      const cardsEl = document.getElementById('hmTabSummaryCards');
+      if (cardsEl && hm) {
+        const pred = hm.prediction || { bias: 'RANGE_CHOP', confidencePct: 50, targetPrice: hm.pocPrice || 0, targetLabel: 'POC', invalidationPrice: hm.valPrice || 0, headline: 'Calculating...', detail: '' };
+        const isBull = pred.bias === 'BULLISH';
+        const isBear = pred.bias === 'BEARISH';
+        const predBorder = isBull ? 'border-emerald-500/45 bg-emerald-950/20' : isBear ? 'border-rose-500/45 bg-rose-950/20' : 'border-amber-500/35 bg-amber-950/15';
+        const predBadgeCls = isBull ? 'bg-emerald-400 text-slate-950' : isBear ? 'bg-rose-500 text-white' : 'bg-amber-400 text-slate-950';
+        const bPct = typeof hm.buyerPressurePct === 'number' ? hm.buyerPressurePct : 50;
+        const sPct = typeof hm.sellerPressurePct === 'number' ? hm.sellerPressurePct : (100 - bPct);
+        const rBuy = Number(hm.recentBuyVolume || 0);
+        const rSell = Number(hm.recentSellVolume || 0);
+        const rNet = Number(hm.recentNetDeltaVolume || (rBuy - rSell));
+        const sw = hm.nearestSellWall;
+        const bw = hm.nearestBuyWall;
+
+        cardsEl.innerHTML = \`
+          <!-- Card 1: Prediction -->
+          <div class="rounded-xl border p-3 space-y-2 mono \${predBorder}">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-black uppercase text-violet-300">🔮 NEXT-MOVE PREDICTION (\${activeTf.toUpperCase()})</span>
+              <span class="px-2 py-0.5 rounded text-[10px] font-black \${predBadgeCls}">\${pred.confidencePct}% CONF</span>
+            </div>
+            <div class="text-sm font-black text-white">\${isBull ? '🟢 ' : isBear ? '🔴 ' : '⚖️ '}\${pred.headline}</div>
+            <div class="text-[11px] text-slate-300 leading-relaxed">\${pred.detail}</div>
+            <div class="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-800/70 text-[10px]">
+              <div><span class="text-slate-400 block">TARGET MAGNET</span><span class="text-amber-300 font-black">$\${Number(pred.targetPrice || 0).toFixed(2)} (\${pred.targetLabel})</span></div>
+              <div><span class="text-slate-400 block">INVALIDATION</span><span class="text-rose-300 font-bold">$\${Number(pred.invalidationPrice || 0).toFixed(2)}</span></div>
+            </div>
+          </div>
+
+          <!-- Card 2: Buyer vs Seller Volume -->
+          <div class="rounded-xl border border-slate-800 bg-slate-950/85 p-3 space-y-2 mono">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-black uppercase text-sky-300">⚖️ BUYER vs SELLER VOLUME</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-black \${hm.dominantSide === 'BUYERS' ? 'bg-emerald-500/20 text-emerald-300' : hm.dominantSide === 'SELLERS' ? 'bg-rose-500/20 text-rose-300' : 'bg-slate-800 text-slate-300'}">\${hm.dominantSide || 'BALANCED'}</span>
+            </div>
+            <div class="flex items-center gap-2 text-[11px]">
+              <span class="text-emerald-400 font-black">🟢 \${bPct}%</span>
+              <div class="flex-1 h-2.5 rounded-full overflow-hidden bg-slate-800 flex">
+                <div class="h-full bg-emerald-400" style="width: \${bPct}%"></div>
+                <div class="h-full bg-rose-500" style="width: \${sPct}%"></div>
+              </div>
+              <span class="text-rose-400 font-black">🔴 \${sPct}%</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5 text-[10px]">
+              <div class="p-1.5 rounded bg-emerald-500/10 border border-emerald-500/25"><span class="text-slate-400 block">BUY VOL</span><span class="text-emerald-300 font-black">\${rBuy.toLocaleString()}</span></div>
+              <div class="p-1.5 rounded bg-rose-500/10 border border-rose-500/25"><span class="text-slate-400 block">SELL VOL</span><span class="text-rose-300 font-black">\${rSell.toLocaleString()}</span></div>
+              <div class="p-1.5 rounded bg-slate-900 border border-slate-700"><span class="text-slate-400 block">NET Δ</span><span class="\${rNet >= 0 ? 'text-emerald-300' : 'text-rose-300'} font-black">\${rNet >= 0 ? '+' : ''}\${rNet.toLocaleString()}</span></div>
+            </div>
+            <div class="text-[10px] text-amber-300 font-bold truncate">\${hm.volumeVerdict || ''}</div>
+          </div>
+
+          <!-- Card 3: Key Liquidity Walls -->
+          <div class="rounded-xl border border-slate-800 bg-slate-950/85 p-3 space-y-2 mono">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-black uppercase text-amber-300">🔥 KEY LIQUIDITY WALLS</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-500/20 text-indigo-300">\${(hm.valueAreaPosition || 'IN_VALUE_AREA').replace(/_/g, ' ')}</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1.5 text-[10px]">
+              <div class="p-1.5 rounded bg-amber-500/10 border border-amber-500/30"><span class="text-slate-400 block">POC</span><span class="text-amber-300 font-black">$\${Number(hm.pocPrice || 0).toFixed(2)}</span></div>
+              <div class="p-1.5 rounded bg-slate-900 border border-slate-800"><span class="text-slate-400 block">VAH</span><span class="text-slate-200 font-bold">$\${Number(hm.vahPrice || 0).toFixed(2)}</span></div>
+              <div class="p-1.5 rounded bg-slate-900 border border-slate-800"><span class="text-slate-400 block">VAL</span><span class="text-slate-200 font-bold">$\${Number(hm.valPrice || 0).toFixed(2)}</span></div>
+            </div>
+            <div class="space-y-1 text-[10px]">
+              <div class="flex items-center justify-between"><span class="text-rose-300 font-bold">🔴 Top Sell Wall (BSL)</span><span class="text-white font-black">\${sw ? ('$' + Number(sw.price).toFixed(2) + ' (' + sw.intensity + '% · +$' + Number(sw.distanceDollars).toFixed(1) + ')') : 'Clear Above'}</span></div>
+              <div class="flex items-center justify-between"><span class="text-emerald-300 font-bold">🟢 Top Buy Wall (SSL)</span><span class="text-white font-black">\${bw ? ('$' + Number(bw.price).toFixed(2) + ' (' + bw.intensity + '% · -$' + Number(bw.distanceDollars).toFixed(1) + ')') : 'Clear Below'}</span></div>
+            </div>
+            <div class="text-[10px] \${hm.entryHeatConfluence ? 'text-amber-300 font-bold' : 'text-slate-400'} truncate">\${hm.entryHeatConfluence ? '✓ ' : '○ '}\${hm.entryHeatNote || ''}</div>
+          </div>
+        \`;
+      }
+
+      // 2. Render 30-Level Thermal Depth Ladder (High -> Low)
+      const ladderEl = document.getElementById('hmTabDepthLadder');
+      const ladderMeta = document.getElementById('hmTabLadderMeta');
+      if (ladderEl && hm && Array.isArray(hm.levels) && hm.levels.length > 0) {
+        const livePx = Number((activeData && activeData.price) || (currentAnalysis && currentAnalysis.currentPrice) || 0);
+        const lockEntry = Number((activeData && activeData.lockedZone && activeData.lockedZone.entry) || 0);
+        const sortedLevels = [...hm.levels].sort((a, b) => b.midPrice - a.midPrice);
+        if (ladderMeta) {
+          ladderMeta.textContent = sortedLevels.length + ' Levels · Profile ' + (hm.profileBuyerPct || 50) + '% Buy / ' + (hm.profileSellerPct || 50) + '% Sell · RelVol ' + Number(hm.relativeVolume || 1).toFixed(2) + 'x';
+        }
+        ladderEl.innerHTML = sortedLevels.map((lv) => {
+          const isLiveRow = livePx >= lv.priceLow && livePx <= lv.priceHigh;
+          const isEntryRow = lockEntry > 0 && lockEntry >= lv.priceLow && lockEntry <= lv.priceHigh;
+          const isSellWall = hm.nearestSellWall && Math.abs(lv.midPrice - hm.nearestSellWall.price) <= Math.max(0.5, (lv.priceHigh - lv.priceLow) * 0.6);
+          const isBuyWall = hm.nearestBuyWall && Math.abs(lv.midPrice - hm.nearestBuyWall.price) <= Math.max(0.5, (lv.priceHigh - lv.priceLow) * 0.6);
+          const totalV = Math.max(1, Number(lv.totalVolume || 1));
+          const bShare = Math.round((Number(lv.buyVolume || 0) / totalV) * 100);
+          const sShare = 100 - bShare;
+          const heat = Math.max(4, Math.min(100, Number(lv.heatIntensity || 0)));
+          const isAbove = livePx > 0 && lv.midPrice > livePx;
+
+          const rowBg = isLiveRow
+            ? 'bg-sky-500/20 border-sky-400/70'
+            : lv.isPoc
+            ? 'bg-amber-500/15 border-amber-400/50'
+            : isSellWall
+            ? 'bg-rose-500/15 border-rose-500/45'
+            : isBuyWall
+            ? 'bg-emerald-500/15 border-emerald-500/45'
+            : 'bg-slate-900/60 border-slate-800/70';
+
+          const badges = [];
+          if (isLiveRow) badges.push('<span class="px-1.5 py-0.2 rounded bg-sky-400 text-slate-950 font-black text-[9px]">⚡ LIVE</span>');
+          if (isEntryRow) badges.push('<span class="px-1.5 py-0.2 rounded bg-amber-300 text-slate-950 font-black text-[9px]">📍 ENTRY</span>');
+          if (lv.isPoc) badges.push('<span class="px-1.5 py-0.2 rounded bg-amber-500/30 text-amber-200 border border-amber-400/50 font-black text-[9px]">🔥 POC</span>');
+          if (isSellWall) badges.push('<span class="px-1.5 py-0.2 rounded bg-rose-500/30 text-rose-200 font-black text-[9px]">🔴 BSL WALL</span>');
+          if (isBuyWall) badges.push('<span class="px-1.5 py-0.2 rounded bg-emerald-500/30 text-emerald-200 font-black text-[9px]">🟢 SSL WALL</span>');
+          if (!lv.isPoc && !isSellWall && !isBuyWall && lv.tag) badges.push('<span class="px-1 py-0.2 rounded bg-slate-800 text-slate-300 text-[9px]">' + lv.tag + '</span>');
+
+          const heatBarColor = lv.isPoc
+            ? 'bg-amber-400'
+            : isAbove
+            ? (heat >= 65 ? 'bg-rose-500' : 'bg-rose-500/50')
+            : (heat >= 65 ? 'bg-emerald-400' : 'bg-teal-500/50');
+
+          return \`
+            <div class="grid grid-cols-12 items-center gap-2 px-2 py-1 rounded border \${rowBg}">
+              <div class="col-span-3 sm:col-span-2 font-bold \${isLiveRow ? 'text-sky-300' : lv.isPoc ? 'text-amber-300' : 'text-slate-200'}">$\${Number(lv.midPrice).toFixed(2)}</div>
+              <div class="col-span-4 sm:col-span-4 flex items-center gap-1.5">
+                <div class="flex-1 h-2.5 rounded bg-slate-950 overflow-hidden flex border border-slate-800">
+                  <div class="h-full \${heatBarColor}" style="width: \${heat}%"></div>
+                </div>
+                <span class="w-8 text-right text-[10px] font-bold \${heat >= 70 ? 'text-amber-300' : 'text-slate-400'}">\${heat}%</span>
+              </div>
+              <div class="col-span-3 sm:col-span-3 flex items-center gap-1">
+                <div class="flex-1 h-2 rounded bg-slate-950 overflow-hidden flex">
+                  <div class="h-full bg-emerald-400" style="width: \${bShare}%"></div>
+                  <div class="h-full bg-rose-500" style="width: \${sShare}%"></div>
+                </div>
+                <span class="text-[9px] text-slate-300 w-14 text-right">B\${bShare}/S\${sShare}</span>
+              </div>
+              <div class="col-span-2 sm:col-span-3 flex items-center justify-end gap-1 flex-wrap">
+                \${badges.join('')}
+                <span class="text-[9px] hidden md:inline \${lv.delta >= 0 ? 'text-emerald-400' : 'text-rose-400'}">\${lv.delta >= 0 ? '+' : ''}\${Math.round(lv.delta).toLocaleString()}</span>
+              </div>
+            </div>
+          \`;
+        }).join('');
+      }
+
+      // 3. Render 6-Timeframe Heatmap & Prediction Comparison Matrix
+      const matrixEl = document.getElementById('hmTabMtfMatrix');
+      if (matrixEl) {
+        matrixEl.innerHTML = order.map((tf) => {
+          const r = mtf.timeframes[tf];
+          const h = r && r.volumeHeatmap;
+          if (!h) return '';
+          const pred = h.prediction || { bias: 'RANGE_CHOP', confidencePct: 50, targetPrice: h.pocPrice || 0, headline: 'Range' };
+          const bPct = typeof h.buyerPressurePct === 'number' ? h.buyerPressurePct : 50;
+          const sPct = typeof h.sellerPressurePct === 'number' ? h.sellerPressurePct : (100 - bPct);
+          const isSel = tf === activeTf;
+          const pCls = pred.bias === 'BULLISH'
+            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+            : pred.bias === 'BEARISH'
+            ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+            : 'bg-amber-500/15 text-amber-300 border-amber-500/35';
+
+          return \`
+            <div onclick="switchTimeframe('\${tf}')" class="cursor-pointer rounded-xl border p-2.5 transition-all mono text-[10px] space-y-1.5 bg-slate-950/85 hover:bg-slate-900 \${isSel ? 'border-amber-400 ring-1 ring-amber-400/50' : 'border-slate-800'}">
+              <div class="flex items-center justify-between gap-1.5">
+                <div class="flex items-center gap-1.5">
+                  <span class="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-black">\${tf.toUpperCase()}</span>
+                  <span class="text-slate-400 font-bold">\${(h.valueAreaPosition || '').replace(/_/g, ' ')}</span>
+                </div>
+                <span class="px-1.5 py-0.5 rounded border font-black \${pCls}">\${pred.bias === 'BULLISH' ? '🟢 BULL' : pred.bias === 'BEARISH' ? '🔴 BEAR' : '⚖️ CHOP'} \${pred.confidencePct}%</span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-emerald-400 font-bold">B \${bPct}%</span>
+                <div class="flex-1 h-1.5 rounded-full overflow-hidden bg-slate-800 flex">
+                  <div class="h-full bg-emerald-400" style="width: \${bPct}%"></div>
+                  <div class="h-full bg-rose-500" style="width: \${sPct}%"></div>
+                </div>
+                <span class="text-rose-400 font-bold">S \${sPct}%</span>
+                <span class="text-slate-400">(\${Number(h.relativeVolume || 1).toFixed(2)}x)</span>
+              </div>
+              <div class="flex items-center justify-between text-slate-300">
+                <span>POC <b class="text-amber-300">$\${Number(h.pocPrice || 0).toFixed(2)}</b></span>
+                <span class="truncate ml-2 text-right">Target <b class="text-white">$\${Number(pred.targetPrice || 0).toFixed(2)}</b></span>
+              </div>
+              <div class="flex items-center justify-between text-[9px] text-slate-400 pt-1 border-t border-slate-800/70">
+                <span class="text-rose-300 truncate">🔴 \${h.nearestSellWall ? ('$' + Number(h.nearestSellWall.price).toFixed(1) + ' (' + h.nearestSellWall.intensity + '%)') : 'Clear'}</span>
+                <span class="text-emerald-300 truncate">🟢 \${h.nearestBuyWall ? ('$' + Number(h.nearestBuyWall.price).toFixed(1) + ' (' + h.nearestBuyWall.intensity + '%)') : 'Clear'}</span>
+              </div>
+            </div>
+          \`;
+        }).join('');
       }
     }
 
@@ -4964,6 +5231,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         }
 
         // 0. Render Live Locked & Activated Entries List (All Timeframes 1M–1D)
+        renderHeatmapTab(mtf);
         const lockedItemsEl = document.getElementById('lockedActivatedItems');
         const lockedCountsEl = document.getElementById('lockedActivatedCounts');
         if (lockedItemsEl) {
