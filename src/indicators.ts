@@ -2688,18 +2688,39 @@ export function resolveLockedChartSetup(params: {
     if (recentClosed[i].low < swingLowBar.low) swingLowBar = recentClosed[i];
   }
 
-  const pickBestZone = (list: SmartMoneyMarker[], maxAtrDist: number) => {
+  const pickBestZone = (list: SmartMoneyMarker[], maxAtrDist: number, isObZone = false) => {
     const dirKey = isLongBias ? 'BULL' : 'BEAR';
+    const maxRiskCapEst = cleanSymbol === 'XAUUSD' ? maxSlDollars : maxSlDollars * 2.0;
+    const slBufEst = Math.max(minSlDollars * 0.2, atr * 0.25);
     const candidates = list
       .filter((z) => {
         if (!String(z.direction || '').toUpperCase().includes(dirKey)) return false;
         if (z.time >= cur.time) return false; // closed candles only
-        const ce = z.cePrice || (z.high + z.low) / 2;
-        const dist = isLongBias ? (refPrice - ce) : (ce - refPrice);
-        return dist >= -atr * 0.25 && dist <= atr * maxAtrDist;
+        const zTop = Math.max(z.high, z.low);
+        const zBot = Math.min(z.high, z.low);
+        const estEntry = isObZone
+          ? (isLongBias ? (zBot + (zTop - zBot) * 0.65) : (zTop - (zTop - zBot) * 0.65))
+          : (z.cePrice || (zTop + zBot) / 2);
+        const dist = isLongBias ? (refPrice - estEntry) : (estEntry - refPrice);
+        if (dist < -atr * 0.35 || dist > atr * maxAtrDist) return false;
+        // Skip expired POIs whose TP1 was already passed or whose SL was already broken by currentPrice
+        const rawRiskEst = Math.abs(estEntry - (isLongBias ? (zBot - slBufEst) : (zTop + slBufEst)));
+        const riskEst = Math.max(minSlDollars, Math.min(maxRiskCapEst, rawRiskEst));
+        const slEst = isLongBias ? estEntry - riskEst : estEntry + riskEst;
+        const tp1Est = isLongBias ? estEntry + riskEst * 2.0 : estEntry - riskEst * 2.0;
+        if (isLongBias ? (currentPrice >= tp1Est || currentPrice <= slEst) : (currentPrice <= tp1Est || currentPrice >= slEst)) {
+          return false;
+        }
+        return true;
       })
       .sort((a, b) => {
         if (a.isMitigated !== b.isMitigated) return a.isMitigated ? 1 : -1;
+        const ceA = a.cePrice || (a.high + a.low) / 2;
+        const ceB = b.cePrice || (b.high + b.low) / 2;
+        // Prefer most recent valid POI closest to live price
+        const distA = Math.abs(currentPrice - ceA);
+        const distB = Math.abs(currentPrice - ceB);
+        if (Math.abs(distA - distB) > atr * 0.5) return distA - distB;
         return b.time - a.time;
       });
     return candidates[0] || null;
@@ -2707,7 +2728,7 @@ export function resolveLockedChartSetup(params: {
 
   const bestFvg = pickBestZone(smartMoney.fvgs || [], 5.5);
   const bestIfvg = pickBestZone(smartMoney.ifvgs || [], 5.5);
-  const bestOb = pickBestZone(smartMoney.orderBlocks || [], 6.5);
+  const bestOb = pickBestZone(smartMoney.orderBlocks || [], 6.5, true);
 
   if (!bestFvg && !bestIfvg && !bestOb) {
     return {
