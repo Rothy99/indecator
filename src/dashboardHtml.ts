@@ -3493,24 +3493,31 @@ TELEGRAM_MIN_SCORE=90</pre>
                 const totalVol = Math.max(1, Number(lv.totalVolume || 1));
                 const buyFrac = Math.max(0.1, Math.min(0.9, Number(lv.buyVolume || 0) / totalVol));
 
-                // Full-width subtle thermal liquidity glow for major heat walls (>= 72% heat or POC)
+                // Full-width thermal liquidity glow for major heat walls (>= 65% heat or POC)
                 if (lv.isPoc) {
-                  ctx.fillStyle = 'rgba(245, 158, 11, 0.09)';
+                  ctx.fillStyle = 'rgba(245, 158, 11, 0.13)';
                   ctx.fillRect(6, yTop, plotWidth - 8, barH);
-                } else if (lv.heatIntensity >= 72) {
-                  const glowAlpha = (0.04 + (intensity - 0.7) * 0.18).toFixed(3);
+                } else if (lv.heatIntensity >= 65) {
+                  const glowAlpha = (0.05 + (intensity - 0.62) * 0.22).toFixed(3);
                   ctx.fillStyle = isAbovePrice
                     ? 'rgba(225, 29, 72, ' + glowAlpha + ')'
                     : 'rgba(13, 148, 136, ' + glowAlpha + ')';
                   ctx.fillRect(6, yTop, plotWidth - 8, barH);
                 }
 
-                // Right-side profile bar (color-coded by Buy/Sell liquidity side + heat)
+                // Right-side split Buy / Sell Volume Profile bar
+                const buyW = Math.max(1, Math.round(barW * buyFrac));
+                const sellW = Math.max(1, barW - buyW);
                 if (lv.isPoc) {
-                  ctx.fillStyle = 'rgba(245, 158, 11, 0.42)';
+                  ctx.fillStyle = 'rgba(245, 158, 11, 0.48)';
                   ctx.fillRect(barX, yTop, barW, barH);
+                  // Thin Buy/Sell split indicator inside POC
+                  ctx.fillStyle = 'rgba(16, 185, 129, 0.55)';
+                  ctx.fillRect(barX + sellW, yTop + barH - 2, buyW, 2);
+                  ctx.fillStyle = 'rgba(244, 63, 94, 0.55)';
+                  ctx.fillRect(barX, yTop + barH - 2, sellW, 2);
                   const yPoc = Math.round(yTop + barH / 2) + 0.5;
-                  ctx.strokeStyle = 'rgba(217, 119, 6, 0.62)';
+                  ctx.strokeStyle = 'rgba(217, 119, 6, 0.65)';
                   ctx.lineWidth = 1.25;
                   ctx.setLineDash([5, 4]);
                   ctx.beginPath();
@@ -3519,20 +3526,29 @@ TELEGRAM_MIN_SCORE=90</pre>
                   ctx.stroke();
                   ctx.setLineDash([]);
                   if (!isMobCanvas) {
-                    drawCleanTag('🔥 POC ' + Number(hm.pocPrice || 0).toFixed(2), 14, yPoc - 3, '#b45309', 'left', false, true, 'rgba(255,251,235,0.92)');
+                    const pocBuyPct = Math.round(buyFrac * 100);
+                    drawCleanTag(
+                      '🔥 POC ' + Number(hm.pocPrice || 0).toFixed(2) + ' (B' + pocBuyPct + '%/S' + (100 - pocBuyPct) + '%)',
+                      14,
+                      yPoc - 3,
+                      '#b45309',
+                      'left',
+                      false,
+                      true,
+                      'rgba(255,251,235,0.94)'
+                    );
                   }
                 } else if (lv.isHvn || lv.heatIntensity >= 65) {
-                  // High-Volume Node / Liquidity Wall bar with buy/sell delta split
-                  const buyW = Math.round(barW * buyFrac);
-                  const sellW = Math.max(1, barW - buyW);
-                  ctx.fillStyle = isAbovePrice ? 'rgba(225, 29, 72, 0.28)' : 'rgba(13, 148, 136, 0.28)';
-                  ctx.fillRect(barX, yTop, barW, barH);
-                  // Highlight dominant delta tip on inner left edge
-                  ctx.fillStyle = lv.delta >= 0 ? 'rgba(16, 185, 129, 0.55)' : 'rgba(244, 63, 94, 0.55)';
-                  ctx.fillRect(barX, yTop, Math.min(4, lv.delta >= 0 ? buyW : sellW), barH);
+                  // Split Sell Volume (left, rose) + Buy Volume (right, emerald)
+                  ctx.fillStyle = 'rgba(225, 29, 72, 0.34)';
+                  ctx.fillRect(barX, yTop, sellW, barH);
+                  ctx.fillStyle = 'rgba(16, 185, 129, 0.36)';
+                  ctx.fillRect(barX + sellW, yTop, buyW, barH);
                 } else {
-                  ctx.fillStyle = lv.delta >= 0 ? 'rgba(13, 148, 136, 0.12)' : 'rgba(148, 163, 184, 0.14)';
-                  ctx.fillRect(barX, yTop, barW, barH);
+                  ctx.fillStyle = 'rgba(225, 29, 72, 0.14)';
+                  ctx.fillRect(barX, yTop, sellW, barH);
+                  ctx.fillStyle = 'rgba(16, 185, 129, 0.15)';
+                  ctx.fillRect(barX + sellW, yTop, buyW, barH);
                 }
               }
 
@@ -3541,7 +3557,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                 const ySw = resolveY(hm.nearestSellWall.price);
                 if (ySw !== null && ySw >= topSafeY + 6 && ySw <= plotHeight - 10) {
                   const yLine = Math.round(ySw) + 0.5;
-                  ctx.strokeStyle = 'rgba(225, 29, 72, 0.48)';
+                  ctx.strokeStyle = 'rgba(225, 29, 72, 0.52)';
                   ctx.lineWidth = 1;
                   ctx.setLineDash([3, 3]);
                   ctx.beginPath();
@@ -3550,14 +3566,14 @@ TELEGRAM_MIN_SCORE=90</pre>
                   ctx.stroke();
                   ctx.setLineDash([]);
                   drawCleanTag(
-                    '🔴 ' + hm.nearestSellWall.label + ' ' + Number(hm.nearestSellWall.price).toFixed(2) + ' (' + hm.nearestSellWall.intensity + '%)',
+                    '🔴 ' + hm.nearestSellWall.label + ' ' + Number(hm.nearestSellWall.price).toFixed(2) + ' (' + hm.nearestSellWall.intensity + '% Heat)',
                     14,
                     yLine - 3,
                     '#be123c',
                     'left',
                     false,
                     true,
-                    'rgba(255,241,242,0.92)'
+                    'rgba(255,241,242,0.94)'
                   );
                 }
               }
@@ -3565,7 +3581,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                 const yBw = resolveY(hm.nearestBuyWall.price);
                 if (yBw !== null && yBw >= topSafeY + 6 && yBw <= plotHeight - 10) {
                   const yLine = Math.round(yBw) + 0.5;
-                  ctx.strokeStyle = 'rgba(13, 148, 136, 0.50)';
+                  ctx.strokeStyle = 'rgba(13, 148, 136, 0.54)';
                   ctx.lineWidth = 1;
                   ctx.setLineDash([3, 3]);
                   ctx.beginPath();
@@ -3574,16 +3590,83 @@ TELEGRAM_MIN_SCORE=90</pre>
                   ctx.stroke();
                   ctx.setLineDash([]);
                   drawCleanTag(
-                    '🟢 ' + hm.nearestBuyWall.label + ' ' + Number(hm.nearestBuyWall.price).toFixed(2) + ' (' + hm.nearestBuyWall.intensity + '%)',
+                    '🟢 ' + hm.nearestBuyWall.label + ' ' + Number(hm.nearestBuyWall.price).toFixed(2) + ' (' + hm.nearestBuyWall.intensity + '% Heat)',
                     14,
                     yLine - 3,
                     '#0f766e',
                     'left',
                     false,
                     true,
-                    'rgba(240,253,250,0.92)'
+                    'rgba(240,253,250,0.94)'
                   );
                 }
+              }
+
+              // 0D. Visual On-Chart Prediction Magnet Arrow & Target Line
+              const pred = hm.prediction;
+              if (pred && pred.targetPrice && pred.bias !== 'RANGE_CHOP') {
+                const yPred = resolveY(pred.targetPrice);
+                const yLive = livePx > 0 ? resolveY(livePx) : null;
+                if (yPred !== null && yPred >= topSafeY + 8 && yPred <= plotHeight - 10) {
+                  const isBullPred = pred.bias === 'BULLISH';
+                  const pStroke = isBullPred ? 'rgba(16, 185, 129, 0.78)' : 'rgba(225, 29, 72, 0.78)';
+                  const pTextColor = isBullPred ? '#047857' : '#be123c';
+                  const pBg = isBullPred ? 'rgba(236, 253, 245, 0.95)' : 'rgba(255, 241, 242, 0.95)';
+                  const yPredLine = Math.round(yPred) + 0.5;
+
+                  // Dashed prediction target line
+                  ctx.strokeStyle = pStroke;
+                  ctx.lineWidth = 1.4;
+                  ctx.setLineDash([6, 3]);
+                  ctx.beginPath();
+                  ctx.moveTo(Math.max(12, lastV.x - 10), yPredLine);
+                  ctx.lineTo(plotWidth - 4, yPredLine);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+
+                  // Directional arrow from live price to prediction target
+                  if (yLive !== null && Math.abs(yPred - yLive) >= 14) {
+                    const arrowX = Math.min(plotWidth - maxBarW - 14, lastV.x + Math.max(14, barStep * 2.2));
+                    if (arrowX > lastV.x + 4 && arrowX < plotWidth - 20) {
+                      ctx.strokeStyle = pStroke;
+                      ctx.lineWidth = 1.8;
+                      ctx.beginPath();
+                      ctx.moveTo(arrowX, yLive);
+                      ctx.lineTo(arrowX, yPred);
+                      ctx.stroke();
+                      const dirSign = yPred < yLive ? 1 : -1;
+                      ctx.fillStyle = pStroke;
+                      ctx.beginPath();
+                      ctx.moveTo(arrowX, yPred);
+                      ctx.lineTo(arrowX - 4.5, yPred + dirSign * 7);
+                      ctx.lineTo(arrowX + 4.5, yPred + dirSign * 7);
+                      ctx.closePath();
+                      ctx.fill();
+                    }
+                  }
+
+                  drawCleanTag(
+                    '🔮 ' + (isBullPred ? 'BULL PRED' : 'BEAR PRED') + ' → $' + Number(pred.targetPrice).toFixed(2) + ' (' + pred.confidencePct + '%)',
+                    Math.min(plotWidth - 10, Math.max(14, lastV.x + 8)),
+                    yPredLine - 4,
+                    pTextColor,
+                    'left',
+                    false,
+                    true,
+                    pBg
+                  );
+                }
+              }
+
+              // 0E. On-Chart Compact Heatmap Buy/Sell Volume + Prediction HUD Pill (bottom-left)
+              if (!isMobCanvas) {
+                const bPct = typeof hm.buyerPressurePct === 'number' ? hm.buyerPressurePct : 50;
+                const sPct = typeof hm.sellerPressurePct === 'number' ? hm.sellerPressurePct : (100 - bPct);
+                const predShort = pred
+                  ? (pred.bias === 'BULLISH' ? '🔮 BULL → $' + Number(pred.targetPrice).toFixed(1) : pred.bias === 'BEARISH' ? '🔮 BEAR → $' + Number(pred.targetPrice).toFixed(1) : '🔮 RANGE')
+                  : '';
+                const hudText = '🔥 HEATMAP  🟢 Buy ' + bPct + '% (' + Number(hm.recentBuyVolume || 0).toLocaleString() + ')  |  🔴 Sell ' + sPct + '% (' + Number(hm.recentSellVolume || 0).toLocaleString() + ')' + (predShort ? '  |  ' + predShort : '');
+                drawCleanTag(hudText, 12, plotHeight - 10, '#1e293b', 'left', false, true, 'rgba(248,250,252,0.92)');
               }
             }
 
