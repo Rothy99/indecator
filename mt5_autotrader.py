@@ -56,7 +56,7 @@ NEAR_TP2_PROGRESS = 0.70            # When price reaches 70% from TP1 -> TP2 -> 
 FAST_TICK_SEC = 0.25                # Check TP1 / Near-TP2 SL locks every 0.25s (4x per second)
 SIGNAL_POLL_SEC = 1.50              # Poll Indecator MTF signals every 1.5s
 POST_SL_COOLDOWN_SEC = 15 * 60      # 15-minute cooldown after any SL hit
-MAX_CONSECUTIVE_LOSSES = 2
+MAX_CONSECUTIVE_LOSSES = 10
 RSI_OVERBOUGHT_MAX = 72.0           # Block chasing BUY tops above RSI 72
 RSI_OVERSOLD_MIN = 28.0             # Block chasing SELL bottoms below RSI 28
 
@@ -792,7 +792,7 @@ def main():
     print("  INDECATOR MT5 AUTO-TRADER — 0.10L GRADE A+ ONLY (1H & 15M)")
     print(f"  Lane        : SWING (1H & 15M: {SWING_LOT_SIZE:.2f}L | GRADE A+ ONLY) | GLOBAL MAX 1 OPEN POS")
     print(f"  BE Ladder   : +0.8R->BE+10% | +1.5R->+0.5R | Hit TP1->+1.0R | Near TP2->SL=TP1")
-    print(f"  Protections : Anti-Falling-Knife | 15m Post-SL Cooldown | RSI {RSI_OVERSOLD_MIN:.0f}-{RSI_OVERBOUGHT_MAX:.0f} | 2-Loss Breaker")
+    print(f"  Protections : Anti-Falling-Knife | 15m Post-SL Cooldown | {MAX_CONSECUTIVE_LOSSES}-Loss Daily Breaker")
     print(f"  Mode        : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
 
