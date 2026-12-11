@@ -63,13 +63,18 @@ _web_fail_streak = 0
 # Risk & Limits
 RISK_PER_TRADE_PCT = 0.0025     # 0.25% equity risk per trade
 DAILY_MAX_LOSS_PCT = 0.0100     # 1.00% daily max loss limit
-MAX_TRADES_PER_SESSION = 3      # Max 3 trades per session
+MAX_TRADES_PER_SESSION = 6      # Max 6 trades per session (Trend + Sideways)
 MAX_OPEN_POSITIONS = 1          # Strictly 1 open position (Grid OFF, Martingale OFF)
 TP_RR_MULTIPLE = 1.50           # Exact 1.5R Take Profit
-BE_AT_R = 1.00                  # Move SL to BE at +1.0R to protect profit near 1.5R
-ATR_SL_BUFFER_MULT = 0.30       # SL placed beyond sweep extreme + 0.30 * ATR14
-MIN_SL_ATR_MULT = 0.75          # Floor SL distance >= 0.75 * ATR14
+BE_AT_R = 0.80                  # Move SL to BE at +0.80R to protect profit quickly on M1
+ATR_SL_BUFFER_MULT = 0.40       # SL placed beyond sweep extreme + 0.40 * ATR14
+MIN_SL_ATR_MULT = 1.25          # Floor SL distance >= 1.25 * ATR14 (survive Gold M1 wicks)
 MAX_LOT_RISK_CAP_MULT = 2.50    # If broker min lot (0.01) risks > 2.5x target (0.625%), stand aside
+
+# Sideways Range Parameters
+SIDEWAYS_LOOKBACK = 20          # 20-bar M1 range high/low for Sideways support/resistance
+SIDEWAYS_EDGE_PCT = 0.22        # Bottom/Top 22% of range = valid bounce/sweep zone
+SIDEWAYS_MIN_RANGE_ATR = 1.80   # Minimum range width >= 1.8x ATR14 (skip dead micro-chop)
 
 # Stand-Aside Thresholds
 MIN_ATR_14 = 0.55               # Stand aside if M1 ATR(14) < $0.55 (dead market)
@@ -269,17 +274,20 @@ def calc_rsi_series(closes, period=14):
     return out
 
 
-# --- Core M1-Only Signal Evaluation ---
+# --- Core M1-Only Dual-Regime Signal Evaluation (One-Direction Trend + Sideways Range) ---
 def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_s, atr14_s, rsi14_s, idx, spread=0.20, news_blocked=False, news_title=""):
     """
-    Evaluates the exact XAUUSD M1-Only Scalping Bot rules at closed candle index `idx`:
-      1. Stand-Aside checks: Spread, US News, ATR too low, EMA 200 flat, EMA 20/50 repeated crossing
-      2. EMA 200 Trend Filter + EMA 20/50 Alignment + EMA 50 Slope
-      3. Pullback toward EMA 20 / EMA 50 + Liquidity Sweep of last 5-10 candles
-      4. Confirmation candle close above/below EMA 20 + RSI(14) > 50 / < 50
+    Dual-Regime XAUUSD M1-Only Scalping Logic at closed candle `idx`:
+      1. Hard Guards: Spread, US High-Impact News, Dead Low ATR
+      2. Detect Regime:
+         - ONE_DIRECTION (TREND): EMA200 sloped + EMA20/50 aligned cleanly (no chop)
+             -> Joins ONLY in the one trend direction (Pullback + Sweep OR EMA20 Rejection + RSI confirm)
+         - SIDEWAYS (RANGE): EMA200 flat OR EMA20/50 choppy/transition with tradable 20-bar range
+             -> Joins Range Support BUY (bottom 22% sweep/bounce + RSI turning up) or
+                Range Resistance SELL (top 22% sweep/bounce + RSI turning down)
     """
     if idx < 210:
-        return {"decision": "STAND_ASIDE", "reason": "WARMING_EMA200"}
+        return {"decision": "STAND_ASIDE", "regime": "WARMUP", "reason": "WARMING_EMA200"}
 
     c_open = opens[idx]
     c_high = highs[idx]
@@ -294,6 +302,7 @@ def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_
     e200_old = ema200_s[idx - EMA200_FLAT_LOOKBACK]
     atr = atr14_s[idx]
     rsi = rsi14_s[idx]
+    rsi_prev = rsi14_s[idx - 1]
 
     info = {
         "close": c_close,
@@ -304,54 +313,52 @@ def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_
         "rsi14": round(rsi, 1),
     }
 
-    # --- Stand-Aside Rules ---
+    # --- Hard Stand-Aside Guards ---
     if spread > MAX_SPREAD:
-        return {**info, "decision": "STAND_ASIDE", "reason": f"HIGH_SPREAD(${spread:.2f})"}
+        return {**info, "decision": "STAND_ASIDE", "regime": "GUARD", "reason": f"HIGH_SPREAD(${spread:.2f})"}
     if news_blocked:
-        return {**info, "decision": "STAND_ASIDE", "reason": f"US_NEWS({news_title})"}
+        return {**info, "decision": "STAND_ASIDE", "regime": "GUARD", "reason": f"US_NEWS({news_title})"}
     if atr < MIN_ATR_14:
-        return {**info, "decision": "STAND_ASIDE", "reason": f"LOW_ATR(${atr:.2f})"}
+        return {**info, "decision": "STAND_ASIDE", "regime": "GUARD", "reason": f"LOW_ATR(${atr:.2f})"}
 
     ema200_slope = abs(e200 - e200_old)
-    if ema200_slope < atr * EMA200_FLAT_ATR_MIN:
-        return {**info, "decision": "STAND_ASIDE", "reason": "EMA200_FLAT"}
+    ema200_is_flat = ema200_slope < atr * EMA200_FLAT_ATR_MIN
 
-    # Check EMA20 / EMA50 repeated crossings over last EMA_CHOP_LOOKBACK bars
     crosses = 0
     for k in range(idx - EMA_CHOP_LOOKBACK + 1, idx + 1):
         d_prev = ema20_s[k - 1] - ema50_s[k - 1]
         d_cur = ema20_s[k] - ema50_s[k]
         if (d_prev <= 0 < d_cur) or (d_prev >= 0 > d_cur):
             crosses += 1
-    if crosses >= EMA_CHOP_MAX_CROSSES:
-        return {**info, "decision": "STAND_ASIDE", "reason": f"EMA_CHOP({crosses}x)"}
+    ema_is_chop = crosses >= EMA_CHOP_MAX_CROSSES
 
-    # --- BUY Setup Evaluation ---
-    buy_trend = (c_close > e200) and (e20 > e50) and (e50 > e50_3) and (e50 >= e50_prev)
+    buy_trend = (not ema200_is_flat) and (not ema_is_chop) and (c_close > e200) and (e20 > e50) and (e50 > e50_3) and (e50 >= e50_prev)
+    sell_trend = (not ema200_is_flat) and (not ema_is_chop) and (c_close < e200) and (e20 < e50) and (e50 < e50_3) and (e50 <= e50_prev)
+
+    # =========================================================================
+    # MODE 1: ONE-DIRECTION TREND SCALPING (BUY ONLY in Uptrend / SELL ONLY in Downtrend)
+    # =========================================================================
     if buy_trend:
-        # Pullback toward EMA20 or EMA50 within last 3 closed candles
         recent_3_low = min(lows[idx - 2 : idx + 1])
         pulled_back = recent_3_low <= (e20 + atr * PULLBACK_ATR_PAD)
 
-        # Liquidity sweep of recent low (last 5-10 candles prior to sweep)
-        # Allow sweep on either confirmation candle `idx` or previous bar `idx - 1`
         prior_low_cur = min(lows[idx - SWEEP_MAX_LOOKBACK : idx - 1])
         prior_low_prev = min(lows[idx - SWEEP_MAX_LOOKBACK - 1 : idx - 2])
         swept_on_cur = (c_low < prior_low_cur) and (c_close > prior_low_cur)
         swept_on_prev = (lows[idx - 1] < prior_low_prev) and (c_close > prior_low_prev)
-        valid_sweep = swept_on_cur or swept_on_prev
+        valid_trigger = swept_on_cur or swept_on_prev
 
         bull_candle = (c_close > c_open) and (c_close > e20)
         rsi_ok = rsi > 50.0
 
         if not pulled_back:
-            return {**info, "decision": "STAND_ASIDE", "reason": "WAIT_PULLBACK_BUY"}
-        if not valid_sweep:
-            return {**info, "decision": "STAND_ASIDE", "reason": "NO_SSL_SWEEP"}
+            return {**info, "decision": "STAND_ASIDE", "regime": "1DIR_UP", "reason": "WAIT_PULLBACK_BUY"}
+        if not valid_trigger:
+            return {**info, "decision": "STAND_ASIDE", "regime": "1DIR_UP", "reason": "WAIT_SWEEP_OR_BOUNCE"}
         if not bull_candle:
-            return {**info, "decision": "STAND_ASIDE", "reason": "WAIT_BULL_CLOSE"}
+            return {**info, "decision": "STAND_ASIDE", "regime": "1DIR_UP", "reason": "WAIT_BULL_CLOSE"}
         if not rsi_ok:
-            return {**info, "decision": "STAND_ASIDE", "reason": f"RSI<=50({rsi:.1f})"}
+            return {**info, "decision": "STAND_ASIDE", "regime": "1DIR_UP", "reason": f"RSI<=50({rsi:.1f})"}
 
         sweep_extreme = min(c_low, lows[idx - 1])
         raw_sl = sweep_extreme - atr * ATR_SL_BUFFER_MULT
@@ -361,15 +368,14 @@ def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_
         return {
             **info,
             "decision": "BUY",
-            "reason": "M1_SWEEP_BUY",
+            "regime": "1DIR_UP",
+            "reason": "M1_1DIR_BUY" if (swept_on_cur or swept_on_prev) else "M1_EMA_BUY",
             "sweep_extreme": round(sweep_extreme, 3),
             "sl_price": round(sl_price, 3),
             "tp_price": round(tp_price, 3),
             "sl_dist": round(sl_dist, 3),
         }
 
-    # --- SELL Setup Evaluation ---
-    sell_trend = (c_close < e200) and (e20 < e50) and (e50 < e50_3) and (e50 <= e50_prev)
     if sell_trend:
         recent_3_high = max(highs[idx - 2 : idx + 1])
         pulled_back = recent_3_high >= (e20 - atr * PULLBACK_ATR_PAD)
@@ -378,19 +384,19 @@ def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_
         prior_high_prev = max(highs[idx - SWEEP_MAX_LOOKBACK - 1 : idx - 2])
         swept_on_cur = (c_high > prior_high_cur) and (c_close < prior_high_cur)
         swept_on_prev = (highs[idx - 1] > prior_high_prev) and (c_close < prior_high_prev)
-        valid_sweep = swept_on_cur or swept_on_prev
+        valid_trigger = swept_on_cur or swept_on_prev
 
         bear_candle = (c_close < c_open) and (c_close < e20)
         rsi_ok = rsi < 50.0
 
         if not pulled_back:
-            return {**info, "decision": "STAND_ASIDE", "reason": "WAIT_PULLBACK_SELL"}
-        if not valid_sweep:
-            return {**info, "decision": "STAND_ASIDE", "reason": "NO_BSL_SWEEP"}
+            return {**info, "decision": "STAND_ASIDE", "regime": "1DIR_DN", "reason": "WAIT_PULLBACK_SELL"}
+        if not valid_trigger:
+            return {**info, "decision": "STAND_ASIDE", "regime": "1DIR_DN", "reason": "WAIT_SWEEP_OR_BOUNCE"}
         if not bear_candle:
-            return {**info, "decision": "STAND_ASIDE", "reason": "WAIT_BEAR_CLOSE"}
+            return {**info, "decision": "STAND_ASIDE", "regime": "1DIR_DN", "reason": "WAIT_BEAR_CLOSE"}
         if not rsi_ok:
-            return {**info, "decision": "STAND_ASIDE", "reason": f"RSI>=50({rsi:.1f})"}
+            return {**info, "decision": "STAND_ASIDE", "regime": "1DIR_DN", "reason": f"RSI>=50({rsi:.1f})"}
 
         sweep_extreme = max(c_high, highs[idx - 1])
         raw_sl = sweep_extreme + atr * ATR_SL_BUFFER_MULT
@@ -400,14 +406,77 @@ def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_
         return {
             **info,
             "decision": "SELL",
-            "reason": "M1_SWEEP_SELL",
+            "regime": "1DIR_DN",
+            "reason": "M1_1DIR_SELL" if (swept_on_cur or swept_on_prev) else "M1_EMA_SELL",
             "sweep_extreme": round(sweep_extreme, 3),
             "sl_price": round(sl_price, 3),
             "tp_price": round(tp_price, 3),
             "sl_dist": round(sl_dist, 3),
         }
 
-    return {**info, "decision": "STAND_ASIDE", "reason": "TREND_MISALIGNED"}
+    # =========================================================================
+    # MODE 2: STRICT SIDEWAYS / RANGE SCALPING (Only when EMA50 is genuinely flat!)
+    # =========================================================================
+    ema50_flat = abs(e50 - ema50_s[idx - 10]) <= atr * 0.65
+    if not ema50_flat:
+        return {**info, "decision": "STAND_ASIDE", "regime": "TRANSITION", "reason": "EMA50_MOVING_WAIT"}
+
+    rng_high = max(highs[idx - SIDEWAYS_LOOKBACK : idx])
+    rng_low = min(lows[idx - SIDEWAYS_LOOKBACK : idx])
+    rng_span = rng_high - rng_low
+
+    if rng_span < atr * SIDEWAYS_MIN_RANGE_ATR:
+        return {**info, "decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"TIGHT_RANGE(${rng_span:.2f})"}
+
+    sup_zone = rng_low + rng_span * 0.14
+    res_zone = rng_high - rng_span * 0.14
+    body = max(0.05, abs(c_close - c_open))
+    lower_wick = min(c_open, c_close) - c_low
+    upper_wick = c_high - max(c_open, c_close)
+
+    # Sideways BUY at Support: true liquidity sweep BELOW 20-bar range low + reclaim back inside
+    swept_sup = (min(c_low, lows[idx - 1]) < rng_low) and (c_close > rng_low)
+    if swept_sup and (c_close > c_open) and (rsi <= 46.0) and (rsi >= rsi_prev):
+        sweep_extreme = min(c_low, lows[idx - 1])
+        raw_sl = sweep_extreme - atr * 0.35
+        sl_dist = max(c_close - raw_sl, atr * MIN_SL_ATR_MULT)
+        if sl_dist > 4.50:
+            return {**info, "decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"SPIKE_SL(${sl_dist:.2f})"}
+        sl_price = c_close - sl_dist
+        tp_price = c_close + sl_dist * TP_RR_MULTIPLE
+        return {
+            **info,
+            "decision": "BUY",
+            "regime": "SIDEWAYS",
+            "reason": "M1_SIDE_BUY",
+            "sweep_extreme": round(sweep_extreme, 3),
+            "sl_price": round(sl_price, 3),
+            "tp_price": round(tp_price, 3),
+            "sl_dist": round(sl_dist, 3),
+        }
+
+    # Sideways SELL at Resistance: true liquidity sweep ABOVE 20-bar range high + reclaim back inside
+    swept_res = (max(c_high, highs[idx - 1]) > rng_high) and (c_close < rng_high)
+    if swept_res and (c_close < c_open) and (rsi >= 54.0) and (rsi <= rsi_prev):
+        sweep_extreme = max(c_high, highs[idx - 1])
+        raw_sl = sweep_extreme + atr * 0.35
+        sl_dist = max(raw_sl - c_close, atr * MIN_SL_ATR_MULT)
+        if sl_dist > 4.50:
+            return {**info, "decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"SPIKE_SL(${sl_dist:.2f})"}
+        sl_price = c_close + sl_dist
+        tp_price = c_close - sl_dist * TP_RR_MULTIPLE
+        return {
+            **info,
+            "decision": "SELL",
+            "regime": "SIDEWAYS",
+            "reason": "M1_SIDE_SELL",
+            "sweep_extreme": round(sweep_extreme, 3),
+            "sl_price": round(sl_price, 3),
+            "tp_price": round(tp_price, 3),
+            "sl_dist": round(sl_dist, 3),
+        }
+
+    return {**info, "decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"MID_RANGE(${rng_low:.1f}-${rng_high:.1f})"}
 
 
 # --- MT5 Helpers ---
@@ -767,11 +836,12 @@ def main():
     state.setdefault("executed_web_ids", [])
 
     print("=" * 80)
-    print("  INDECATOR XAUUSD M1-ONLY SCALPING BOT (PURE M1 — NO WEB DEPENDENCY)")
-    print("  Strategy   : M1 Closed Candle | EMA 20/50/200 + Pullback + Sweep (5-10) + RSI 14")
-    print("  Risk Rules : 0.25% Risk/Trade | 1.5R TP (+1R BE) | 1% Daily Loss Cap | 3/Session | 1 Pos")
-    print("  Guards     : Martingale OFF | Grid OFF | Spread | Low ATR | EMA200 Flat | EMA Chop | US News")
-    print(f"  Mode       : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
+    print("  INDECATOR XAUUSD M1 DUAL-REGIME SCALPER (ONE-DIRECTION TREND + SIDEWAYS RANGE)")
+    print("  Mode 1 (1-DIR)   : EMA 20/50/200 aligned -> Join ONLY trend direction (Sweep / EMA Bounce)")
+    print("  Mode 2 (SIDEWAYS): Flat/Range -> Buy 20-bar Support / Sell 20-bar Resistance + RSI Turn")
+    print("  Risk Rules       : 0.25% Risk/Trade | 1.5R TP (+1R BE) | 1% Daily Loss Cap | 6/Session | 1 Pos")
+    print("  Guards           : Martingale OFF | Grid OFF | Spread | Low ATR | US News (+/-30m)")
+    print(f"  Mode             : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
     print(f"[OK] MT5 Connected : {acc.company} | Account #{acc.login} ({acc.server}) | Balance: {acc.balance:.2f} {acc.currency}")
     print(f"[OK] Symbol        : {SYMBOL} -> {broker_sym} | Magic: {MAGIC_NUMBER} | Timeframe: M1 ONLY (Direct MT5)\n")
@@ -850,7 +920,7 @@ def main():
                 algo_tag = "ALGO ON" if term.trade_allowed else "ALGO OFF"
                 pos_str = f"OPEN #{open_pos[0].ticket}({open_pos[0].profit:+.2f})" if open_pos else "FLAT(0/1)"
                 st = (
-                    f"M1:{last_eval['decision']}({last_eval['reason']}) | EMA20:{last_eval.get('ema20',0):.1f} E50:{last_eval.get('ema50',0):.1f} E200:{last_eval.get('ema200',0):.1f} | ATR:{last_eval.get('atr14',0):.2f} RSI:{last_eval.get('rsi14',0):.0f}"
+                    f"[{last_eval.get('regime','M1')}] {last_eval['decision']}({last_eval['reason']}) | E20:{last_eval.get('ema20',0):.1f} E50:{last_eval.get('ema50',0):.1f} | ATR:{last_eval.get('atr14',0):.2f} RSI:{last_eval.get('rsi14',0):.0f}"
                     if last_eval else "M1:WAIT_CLOSE"
                 )
                 print(
