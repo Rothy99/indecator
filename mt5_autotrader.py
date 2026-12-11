@@ -622,11 +622,8 @@ def pick_qualified_setup_for_tfs(mtf_data, tf_list, state):
         if grade != "A+":
             continue
 
-        # Exhaustion Guard: never buy stretched overbought tops or sell oversold bottoms
-        if direction == "LONG" and rsi14 > RSI_OVERBOUGHT_MAX:
-            continue
-        if direction == "SHORT" and rsi14 < RSI_OVERSOLD_MIN:
-            continue
+        # Note: Do NOT block Web Indecator Grade A+ pullback/FVG setups on oversold/overbought RSI,
+        # so MT5 stays 1:1 synced with Web Indecator ACTIVE & PENDING Grade A+ setups!
 
         entry = float(row.get("entry") or lc.get("entryPrice") or 0)
         sl = float(row.get("stopLoss") or lc.get("stopLoss") or 0)
@@ -849,7 +846,10 @@ def main():
                 mtf_data, _ = fetch_mtf_signals()
 
                 all_open_pos = get_all_bot_positions(broker_sym)
-                has_any_open_pos = len(all_open_pos) > 0
+                # Also respect any open manual swing position (>= 0.05L) so we never double-stack on top of a manual entry!
+                all_sym_pos = mt5.positions_get(symbol=broker_sym) or []
+                has_manual_swing = any(p.magic == 0 and float(p.volume) >= 0.05 for p in all_sym_pos)
+                has_any_open_pos = (len(all_open_pos) > 0) or has_manual_swing
                 breaker_tripped = state.get("consecutive_losses_today", 0) >= MAX_CONSECUTIVE_LOSSES
                 sl_cooldown_rem = max(0, int(POST_SL_COOLDOWN_SEC - (now - int(state.get("last_sl_time", 0)))))
 
