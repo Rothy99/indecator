@@ -63,13 +63,16 @@ _web_fail_streak = 0
 # Risk & Limits
 RISK_PER_TRADE_PCT = 0.0025     # 0.25% equity risk per trade
 DAILY_MAX_LOSS_PCT = 0.0100     # 1.00% daily max loss limit
-MAX_TRADES_PER_SESSION = 6      # Max 6 trades per session (Trend + Sideways)
+MAX_TRADES_PER_SESSION = 10     # Quick M1 cap: up to 10 trades/session (protected by 1% daily cap)
 MAX_OPEN_POSITIONS = 1          # Strictly 1 open position (Grid OFF, Martingale OFF)
-TP_RR_MULTIPLE = 1.50           # Exact 1.5R Take Profit
-BE_AT_R = 0.80                  # Move SL to BE at +0.80R to protect profit quickly on M1
+TP_RR_MULTIPLE = 1.25           # Quick 1.25R scalping Take Profit
+BE_AT_R = 0.55                  # Step 1 BE: at +0.55R -> lock +0.15R secured profit
+TRAIL_AT_R = 0.85               # Step 2 BE: at +0.85R -> lock +0.45R secured profit
 ATR_SL_BUFFER_MULT = 0.40       # SL placed beyond sweep extreme + 0.40 * ATR14
 MIN_SL_ATR_MULT = 1.25          # Floor SL distance >= 1.25 * ATR14 (survive Gold M1 wicks)
 MAX_LOT_RISK_CAP_MULT = 2.50    # If broker min lot (0.01) risks > 2.5x target (0.625%), stand aside
+POLL_SEC = 0.20                 # Ultra-fast 0.20s watcher for quick entries & instant 2-step BE
+INTRABAR_MIN_ELAPSED_SEC = 18   # Allow live intra-bar quick entry once >= 18s into forming M1 bar
 
 # Sideways Range Parameters
 SIDEWAYS_LOOKBACK = 20          # 20-bar M1 range high/low for Sideways support/resistance
@@ -555,7 +558,7 @@ def calculate_risk_lot(broker_sym, equity, sl_dist):
 
 
 def manage_open_m1_be(broker_sym, state):
-    """Moves SL to flat BE (Entry +/- $0.10) once trade hits +1.0R on its way to 1.5R TP."""
+    """Fast 2-Step Secured-Profit BE: +0.55R -> BE+15% | +0.85R -> +0.45R locked profit."""
     positions = get_open_m1_positions(broker_sym)
     if not positions:
         return
@@ -567,29 +570,52 @@ def manage_open_m1_be(broker_sym, state):
 
     for p in positions:
         t_key = str(p.ticket)
-        meta = state["managed"].get(t_key)
+        meta = state["managed"].setdefault(t_key, {"sl_dist": abs(float(p.price_open) - float(p.sl)), "be_step": 0})
         is_buy = p.type == mt5.POSITION_TYPE_BUY
         entry = float(p.price_open)
         cur = float(tick.bid if is_buy else tick.ask)
-        sl_dist = float(meta["sl_dist"]) if meta else abs(entry - p.sl)
+        sl_dist = float(meta.get("sl_dist", 0.0)) or abs(entry - float(p.sl))
         if sl_dist <= 0:
             continue
         gain = (cur - entry) if is_buy else (entry - cur)
-        if (not meta or not meta.get("be_done")) and gain >= sl_dist * BE_AT_R:
-            be_sl = round(entry + 0.10 if is_buy else entry - 0.10, digits)
-            needs_move = (is_buy and (p.sl == 0 or be_sl > p.sl + 0.01)) or ((not is_buy) and (p.sl == 0 or be_sl < p.sl - 0.01))
+        step = int(meta.get("be_step", 1 if meta.get("be_done") else 0))
+
+        # Step 2: +0.85R -> lock +0.45R profit
+        if step < 2 and gain >= sl_dist * TRAIL_AT_R:
+            lock_dist = max(0.50, sl_dist * 0.45)
+            new_sl = round(entry + lock_dist if is_buy else entry - lock_dist, digits)
+            needs_move = (is_buy and (p.sl == 0 or new_sl > p.sl + 0.01)) or ((not is_buy) and (p.sl == 0 or new_sl < p.sl - 0.01))
             if needs_move and not DRY_RUN:
                 res = mt5.order_send({
                     "action": mt5.TRADE_ACTION_SLTP,
                     "position": p.ticket,
                     "symbol": broker_sym,
-                    "sl": be_sl,
+                    "sl": new_sl,
                     "tp": p.tp,
                 })
                 if res and res.retcode == mt5.TRADE_RETCODE_DONE:
-                    state["managed"].setdefault(t_key, {"sl_dist": sl_dist})["be_done"] = True
+                    meta["be_step"] = 2
+                    meta["be_done"] = True
                     save_state(state)
-                    print(f"\n[M1 BE +1R] #{p.ticket} gain +${gain:.2f} -> SL moved to BE ${be_sl:.2f} | Target 1.5R ${p.tp:.2f}")
+                    print(f"\n[M1 TRAIL +0.85R] #{p.ticket} gain +${gain:.2f} -> SL locked +0.45R @ ${new_sl:.2f} | TP ${p.tp:.2f}")
+        # Step 1: +0.55R -> lock +0.15R secured profit (min $0.25)
+        elif step < 1 and gain >= sl_dist * BE_AT_R:
+            lock_dist = max(0.25, sl_dist * 0.15)
+            new_sl = round(entry + lock_dist if is_buy else entry - lock_dist, digits)
+            needs_move = (is_buy and (p.sl == 0 or new_sl > p.sl + 0.01)) or ((not is_buy) and (p.sl == 0 or new_sl < p.sl - 0.01))
+            if needs_move and not DRY_RUN:
+                res = mt5.order_send({
+                    "action": mt5.TRADE_ACTION_SLTP,
+                    "position": p.ticket,
+                    "symbol": broker_sym,
+                    "sl": new_sl,
+                    "tp": p.tp,
+                })
+                if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                    meta["be_step"] = 1
+                    meta["be_done"] = True
+                    save_state(state)
+                    print(f"\n[M1 QUICK BE +0.55R] #{p.ticket} gain +${gain:.2f} -> SL secured +15% @ ${new_sl:.2f} | TP ${p.tp:.2f}")
 
 
 def execute_m1_order(broker_sym, sig, acc, state, sess_key):
@@ -836,17 +862,19 @@ def main():
     state.setdefault("executed_web_ids", [])
 
     print("=" * 80)
-    print("  INDECATOR XAUUSD M1 DUAL-REGIME SCALPER (ONE-DIRECTION TREND + SIDEWAYS RANGE)")
-    print("  Mode 1 (1-DIR)   : EMA 20/50/200 aligned -> Join ONLY trend direction (Sweep / EMA Bounce)")
-    print("  Mode 2 (SIDEWAYS): Flat/Range -> Buy 20-bar Support / Sell 20-bar Resistance + RSI Turn")
-    print("  Risk Rules       : 0.25% Risk/Trade | 1.5R TP (+1R BE) | 1% Daily Loss Cap | 6/Session | 1 Pos")
-    print("  Guards           : Martingale OFF | Grid OFF | Spread | Low ATR | US News (+/-30m)")
-    print(f"  Mode             : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
+    print("  INDECATOR XAUUSD QUICK M1 SCALPER (ONE-DIRECTION TREND + SIDEWAYS RANGE)")
+    print("  Speed      : 0.20s Live Intra-Bar + Close Trigger | 1.25R Quick TP")
+    print("  Fast BE    : +0.55R -> Lock +15% Profit | +0.85R -> Lock +45% Profit")
+    print("  Mode 1/2   : 1-DIR Trend Sweep + SIDEWAYS 20-Bar Range Sweep-Reclaim")
+    print("  Risk Rules : 0.25% Risk/Trade | 1% Daily Loss Cap | 10/Session | 1 Pos | NO Web")
+    print(f"  Mode       : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
     print(f"[OK] MT5 Connected : {acc.company} | Account #{acc.login} ({acc.server}) | Balance: {acc.balance:.2f} {acc.currency}")
-    print(f"[OK] Symbol        : {SYMBOL} -> {broker_sym} | Magic: {MAGIC_NUMBER} | Timeframe: M1 ONLY (Direct MT5)\n")
+    print(f"[OK] Symbol        : {SYMBOL} -> {broker_sym} | Magic: {MAGIC_NUMBER} | Timeframe: M1 QUICK (Direct MT5)\n")
 
     last_evaluated_bar_time = 0
+    last_traded_bar_time = 0
+    last_intrab_eval = 0.0
     last_status_print = 0.0
     last_eval = None
 
@@ -867,7 +895,9 @@ def main():
             if state.get("day") != today or state.get("account") != acc.login:
                 state = load_state(acc.login, acc.balance)
 
+            forming_bar_time = int(rates[-1]["time"])
             closed_bar_time = int(rates[-2]["time"])
+            bar_elapsed = max(0, int(tick.time) - forming_bar_time)
             spread = float(tick.ask - tick.bid)
             sess_key = get_utc_session()
             sess_count = int(state["session_trades"].get(sess_key, 0))
@@ -875,16 +905,21 @@ def main():
             max_daily_loss = float(state.get("day_start_balance", acc.balance)) * DAILY_MAX_LOSS_PCT
             open_pos = get_open_m1_positions(broker_sym)
 
-            # Evaluate strictly on each new M1 CANDLE CLOSE (100% Pure M1 — NO Web Indecator)
-            if closed_bar_time != last_evaluated_bar_time:
-                last_evaluated_bar_time = closed_bar_time
+            # Quick Evaluation: run on every M1 candle close AND live every 1.0s intra-bar (>= 18s elapsed)
+            on_close = closed_bar_time != last_evaluated_bar_time
+            on_live_quick = (not on_close) and (bar_elapsed >= INTRABAR_MIN_ELAPSED_SEC) and (now - last_intrab_eval >= 1.0) and (forming_bar_time != last_traded_bar_time)
+
+            if on_close or on_live_quick:
+                if on_close:
+                    last_evaluated_bar_time = closed_bar_time
+                last_intrab_eval = now
                 news_blk, news_title = check_us_high_impact_news()
 
-                closed = rates[:-1]
-                opens = [float(r["open"]) for r in closed]
-                highs = [float(r["high"]) for r in closed]
-                lows = [float(r["low"]) for r in closed]
-                closes = [float(r["close"]) for r in closed]
+                src_bars = rates[:-1] if on_close else rates
+                opens = [float(r["open"]) for r in src_bars]
+                highs = [float(r["high"]) for r in src_bars]
+                lows = [float(r["low"]) for r in src_bars]
+                closes = [float(r["close"]) for r in src_bars]
 
                 ema20 = calc_ema_series(closes, 20)
                 ema50 = calc_ema_series(closes, 50)
@@ -895,12 +930,13 @@ def main():
                 last_eval = evaluate_m1_closed_bar(
                     opens, highs, lows, closes,
                     ema20, ema50, ema200, atr14, rsi14,
-                    idx=len(closed) - 1,
+                    idx=len(src_bars) - 1,
                     spread=spread,
                     news_blocked=news_blk,
                     news_title=news_title,
                 )
 
+                active_bar_key = closed_bar_time if on_close else forming_bar_time
                 if daily_pnl <= -max_daily_loss:
                     last_eval["decision"] = "STAND_ASIDE"
                     last_eval["reason"] = f"DAILY_LOSS_1%({daily_pnl:+.2f})"
@@ -910,8 +946,12 @@ def main():
                 elif len(open_pos) >= MAX_OPEN_POSITIONS:
                     last_eval["decision"] = "STAND_ASIDE"
                     last_eval["reason"] = "POS_OPEN(1/1)"
+                elif active_bar_key == last_traded_bar_time:
+                    last_eval["decision"] = "STAND_ASIDE"
+                    last_eval["reason"] = "BAR_ALREADY_TRADED"
                 elif last_eval["decision"] in ("BUY", "SELL"):
                     if execute_m1_order(broker_sym, last_eval, acc, state, sess_key):
+                        last_traded_bar_time = active_bar_key
                         open_pos = get_open_m1_positions(broker_sym)
                         sess_count = int(state["session_trades"].get(sess_key, 0))
 
