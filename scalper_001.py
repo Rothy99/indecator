@@ -1066,16 +1066,22 @@ def execute_orderflow_scalp(broker_sym, direction, flow, idx, cfg, web_setup=Non
     price = tick.ask if is_buy else tick.bid
     eff_be = cfg["be_trigger"]
 
-    # Always use our Web Indecator's exact SL and TP (TP2 runner / TP1) when available!
+    # Use Web Indecator direction/levels, while ALWAYS guaranteeing SL <= cfg["sl_dist"] and TP >= 2.0x SL (min 1:2 R:R)!
     if web_setup:
-        final_sl = round(float(web_setup["sl"]), digits)
-        final_tp = round(float(web_setup["tp2"] or web_setup["tp1"]), digits)
-        sl_dist = abs(price - final_sl)
-        tp_dist = abs(final_tp - price)
-        if (is_buy and (final_sl >= price - 0.50 or final_tp <= price + 1.00)) or (
-            (not is_buy) and (final_sl <= price + 0.50 or final_tp >= price - 1.00)
-        ):
+        raw_web_sl = float(web_setup["sl"])
+        raw_web_tp = float(web_setup["tp2"] or web_setup["tp1"])
+        raw_sl_dist = (price - raw_web_sl) if is_buy else (raw_web_sl - price)
+        raw_tp_dist = (raw_web_tp - price) if is_buy else (price - raw_web_tp)
+        if raw_sl_dist <= 0.50 or raw_tp_dist <= 1.00:
             return False
+
+        # Never let a scaled entry inherit a huge $12 SL from an earlier entry price!
+        sl_dist = round(min(cfg["sl_dist"], max(2.50, raw_sl_dist)), 2)
+        rr_min = max(2.0, cfg["tp_dist"] / max(0.1, cfg["sl_dist"]))
+        tp_dist = round(max(raw_tp_dist, sl_dist * rr_min), 2)
+
+        final_sl = round(price - sl_dist if is_buy else price + sl_dist, digits)
+        final_tp = round(price + tp_dist if is_buy else price - tp_dist, digits)
         comment = f"WEB|{web_setup['tf']}|{web_setup['grade']} #{idx}"
         src_tag = f"WEB {web_setup['tf'].upper()} {web_setup['grade']} ({web_setup['conf5']}/5)"
     else:
