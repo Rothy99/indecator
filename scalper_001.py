@@ -93,8 +93,8 @@ PROFILES = {
         "name": "AGGRESSIVE SCALING (MAX 5 POSITIONS — ORDER FLOW + ICT)",
         "lot": 0.01,
         "max_trades": 5,
-        "require_be_for_add": False, # Scales up to 5 positions on Order-Flow + ICT waves (blocks scaling into deep losers)
-        "min_spacing": 0.60,        # Fast $0.60 scaling spacing
+        "require_be_for_add": False, # Scales up to 5 positions on M1 waves (blocks scaling into deep losers)
+        "min_spacing": 0.35,        # Fast $0.35 scaling spacing so #2..#5 can fill cleanly on M1 waves
         "cooldown": 3,              # Fast 3s cooldown between scaled entries
         "sl_dist": 4.50,            # Gold-safe $4.50 SL (survives normal $3.67 M1 pullbacks!)
         "tp_dist": 9.00,            # Exact 1:2 R:R
@@ -1208,7 +1208,7 @@ def main():
                         )
 
                 all_at_be = all(is_position_at_be(p) for p in positions)
-                all_healthy = all(p.profit >= -0.25 for p in positions)
+                all_healthy = all(p.profit >= -1.50 for p in positions)
                 can_add = (open_cnt < cfg["max_trades"]) and (
                     open_cnt == 0
                     or (all_at_be if cfg["require_be_for_add"] else all_healthy)
