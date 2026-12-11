@@ -593,6 +593,16 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <span id="hmClearVerdict" class="truncate">Analyzing institutional volume profile & liquidity walls...</span>
               <span id="hmEntryConfluenceBadge" class="px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 font-bold shrink-0 whitespace-nowrap">Heat Check</span>
             </div>
+            <!-- Live Buyer vs. Seller Pressure Meter -->
+            <div class="flex items-center gap-2 pt-0.5 border-t border-slate-800/80 text-[10px]">
+              <span id="hmBuyerPctLabel" class="text-emerald-400 font-black shrink-0 whitespace-nowrap">🟢 BUYERS 50%</span>
+              <div class="flex-1 h-2 rounded-full overflow-hidden bg-rose-500/40 flex border border-slate-800 min-w-[90px]">
+                <div id="hmBuyerBarFill" class="h-full bg-emerald-400 transition-all duration-300" style="width: 50%"></div>
+                <div id="hmSellerBarFill" class="h-full bg-rose-500 transition-all duration-300" style="width: 50%"></div>
+              </div>
+              <span id="hmSellerPctLabel" class="text-rose-400 font-black shrink-0 whitespace-nowrap">🔴 SELLERS 50%</span>
+              <span id="hmDominantBadge" class="hidden sm:inline-block px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0 whitespace-nowrap">BALANCED</span>
+            </div>
           </div>
 
           <!-- Big Pro Chart Canvas -->
@@ -4919,6 +4929,11 @@ TELEGRAM_MIN_SCORE=90</pre>
                 : '<span class="text-rose-400 font-black">🔴 SELL</span>';
               const poiLabel = (lz && lz.zoneType) ? lz.zoneType : 'SMC POI';
               const c5Txt = r.confirmation5 ? (r.confirmation5.passedCount + '/5') : '';
+              const hmCard = r.volumeHeatmap || null;
+              const bPct = hmCard && typeof hmCard.buyerPressurePct === 'number' ? hmCard.buyerPressurePct : 50;
+              const sPct = hmCard && typeof hmCard.sellerPressurePct === 'number' ? hmCard.sellerPressurePct : (100 - bPct);
+              const domTxt = bPct >= 55 ? ('🟢 Buyers ' + bPct + '%') : sPct >= 55 ? ('🔴 Sellers ' + sPct + '%') : ('⚖️ ' + bPct + '%B/' + sPct + '%S');
+              const domCls = bPct >= 55 ? 'text-emerald-300' : sPct >= 55 ? 'text-rose-300' : 'text-slate-300';
               const liveStatusHtml = isAct
                 ? \`<span class="font-black \${lc.floatingPips >= 0 ? 'text-emerald-400' : 'text-rose-400'}">\${lc.floatingPips >= 0 ? '+' : ''}\${Number(lc.floatingPips || 0).toFixed(1)}p (\${lc.floatingDollarsPerOz >= 0 ? '+$' : '-$'}\${Math.abs(Number(lc.floatingDollarsPerOz || 0)).toFixed(2)})</span>\`
                 : \`<span class="text-amber-300 font-bold">⏳ \${Number(lc.distanceToEntryPips || 0).toFixed(1)}p to activate</span>\`;
@@ -4940,6 +4955,14 @@ TELEGRAM_MIN_SCORE=90</pre>
                   <div class="flex items-center justify-between gap-2 text-[10px] text-slate-300">
                     <span class="truncate text-slate-400">\${poiLabel}</span>
                     \${liveStatusHtml}
+                  </div>
+                  <div class="flex items-center gap-1.5 text-[10px]">
+                    <span class="font-bold shrink-0 \${domCls}">\${domTxt}</span>
+                    <div class="flex-1 h-1.5 rounded-full overflow-hidden bg-slate-800 flex">
+                      <div class="h-full bg-emerald-400" style="width: \${bPct}%"></div>
+                      <div class="h-full bg-rose-500" style="width: \${sPct}%"></div>
+                    </div>
+                    <span class="text-slate-400 shrink-0">B\${bPct}/S\${sPct}</span>
                   </div>
                   <div class="grid grid-cols-4 gap-1 pt-1 border-t border-slate-800/80 text-[10px]">
                     <div><span class="text-slate-500 block">ENTRY</span><span class="text-amber-300 font-black">$\${Number(lc.entryPrice || 0).toFixed(2)}</span></div>
@@ -5568,6 +5591,31 @@ TELEGRAM_MIN_SCORE=90</pre>
           } else {
             ecEl.textContent = '○ ' + (hm.entryHeatNote || 'Structure Entry');
             ecEl.className = 'px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 font-semibold shrink-0 whitespace-nowrap';
+          }
+        }
+
+        // Update Live Buyer vs. Seller Pressure Meter
+        const bPct = typeof hm.buyerPressurePct === 'number' ? hm.buyerPressurePct : 50;
+        const sPct = typeof hm.sellerPressurePct === 'number' ? hm.sellerPressurePct : (100 - bPct);
+        const bLbl = document.getElementById('hmBuyerPctLabel');
+        const sLbl = document.getElementById('hmSellerPctLabel');
+        const bFill = document.getElementById('hmBuyerBarFill');
+        const sFill = document.getElementById('hmSellerBarFill');
+        const domEl = document.getElementById('hmDominantBadge');
+        if (bLbl) bLbl.textContent = '🟢 BUYERS ' + bPct + '%';
+        if (sLbl) sLbl.textContent = '🔴 SELLERS ' + sPct + '%';
+        if (bFill) bFill.style.width = bPct + '%';
+        if (sFill) sFill.style.width = sPct + '%';
+        if (domEl) {
+          if (hm.dominantSide === 'BUYERS') {
+            domEl.textContent = '🟢 BUYERS IN CONTROL';
+            domEl.className = 'hidden sm:inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black shrink-0 whitespace-nowrap';
+          } else if (hm.dominantSide === 'SELLERS') {
+            domEl.textContent = '🔴 SELLERS IN CONTROL';
+            domEl.className = 'hidden sm:inline-block px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-black shrink-0 whitespace-nowrap';
+          } else {
+            domEl.textContent = '⚖️ BALANCED (' + (hm.profileBuyerPct || 50) + '%B/' + (hm.profileSellerPct || 50) + '%S)';
+            domEl.className = 'hidden sm:inline-block px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0 whitespace-nowrap';
           }
         }
       }

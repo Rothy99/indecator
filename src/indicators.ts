@@ -424,6 +424,12 @@ export interface VolumeHeatmapSummary {
   volumeSpikeConfirmed: boolean;
   deltaBias: 'BULLISH_ABSORPTION' | 'BEARISH_ABSORPTION' | 'NEUTRAL';
   netDeltaPct: number;
+  buyerPressurePct: number; // 0-100 (recent live order flow)
+  sellerPressurePct: number; // 0-100
+  profileBuyerPct: number; // 0-100 (120-bar heatmap profile)
+  profileSellerPct: number; // 0-100
+  dominantSide: 'BUYERS' | 'SELLERS' | 'BALANCED';
+  buyerSellerAnalysis: string;
   valueAreaPosition: 'ABOVE_VAH' | 'IN_VALUE_AREA' | 'BELOW_VAL';
   nearestBuyWall: HeatmapWall | null;
   nearestSellWall: HeatmapWall | null;
@@ -4113,7 +4119,17 @@ export function analyzeGoldCandles(
     recentBuyVol += v * bs;
     recentSellVol += v * (1 - bs);
   }
-  const netDeltaPct = Math.round(((recentBuyVol - recentSellVol) / Math.max(1, recentBuyVol + recentSellVol)) * 100);
+  const totalRecentVol = Math.max(1, recentBuyVol + recentSellVol);
+  const netDeltaPct = Math.round(((recentBuyVol - recentSellVol) / totalRecentVol) * 100);
+  const buyerPressurePct = Math.max(5, Math.min(95, Math.round((recentBuyVol / totalRecentVol) * 100)));
+  const sellerPressurePct = 100 - buyerPressurePct;
+  const totalProfBuy = bins.reduce((acc, b) => acc + b.buyVolume, 0);
+  const totalProfSell = bins.reduce((acc, b) => acc + b.sellVolume, 0);
+  const totalProfAll = Math.max(1, totalProfBuy + totalProfSell);
+  const profileBuyerPct = Math.max(5, Math.min(95, Math.round((totalProfBuy / totalProfAll) * 100)));
+  const profileSellerPct = 100 - profileBuyerPct;
+  const dominantSide: VolumeHeatmapSummary['dominantSide'] =
+    buyerPressurePct >= 55 ? 'BUYERS' : sellerPressurePct >= 55 ? 'SELLERS' : 'BALANCED';
   const deltaBias: VolumeHeatmapSummary['deltaBias'] =
     netDeltaPct >= 10 ? 'BULLISH_ABSORPTION' : netDeltaPct <= -10 ? 'BEARISH_ABSORPTION' : 'NEUTRAL';
 
@@ -4221,6 +4237,13 @@ export function analyzeGoldCandles(
       : `Balanced Flow (${netDeltaPct >= 0 ? '+' : ''}${netDeltaPct}% Δ)`;
   const clearAnalysis = `${posText} • ${magnetText} • ${flowText}`;
 
+  const buyerSellerAnalysis =
+    dominantSide === 'BUYERS'
+      ? `Buyers in Control (${buyerPressurePct}% Buy vs ${sellerPressurePct}% Sell) • Profile ${profileBuyerPct}% Buy`
+      : dominantSide === 'SELLERS'
+      ? `Sellers in Control (${sellerPressurePct}% Sell vs ${buyerPressurePct}% Buy) • Profile ${profileSellerPct}% Sell`
+      : `Balanced Fight (${buyerPressurePct}% Buy vs ${sellerPressurePct}% Sell) • Profile ${profileBuyerPct}%B/${profileSellerPct}%S`;
+
   const volumeHeatmap: VolumeHeatmapSummary = {
     pocPrice,
     vahPrice,
@@ -4231,6 +4254,12 @@ export function analyzeGoldCandles(
     volumeSpikeConfirmed,
     deltaBias,
     netDeltaPct,
+    buyerPressurePct,
+    sellerPressurePct,
+    profileBuyerPct,
+    profileSellerPct,
+    dominantSide,
+    buyerSellerAnalysis,
     valueAreaPosition,
     nearestBuyWall,
     nearestSellWall,
