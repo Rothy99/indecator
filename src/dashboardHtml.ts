@@ -593,8 +593,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <span id="hmClearVerdict" class="truncate">Analyzing institutional volume profile & liquidity walls...</span>
               <span id="hmEntryConfluenceBadge" class="px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 font-bold shrink-0 whitespace-nowrap">Heat Check</span>
             </div>
-            <!-- Live Buyer vs. Seller Pressure Meter -->
-            <div class="flex items-center gap-2 pt-0.5 border-t border-slate-800/80 text-[10px]">
+            <!-- Live Buyer vs. Seller Pressure Meter & Volume Breakdown -->
+            <div class="flex items-center gap-2 pt-0.5 border-t border-slate-800/80 text-[10px] flex-wrap">
               <span id="hmBuyerPctLabel" class="text-emerald-400 font-black shrink-0 whitespace-nowrap">🟢 BUYERS 50%</span>
               <div class="flex-1 h-2 rounded-full overflow-hidden bg-rose-500/40 flex border border-slate-800 min-w-[90px]">
                 <div id="hmBuyerBarFill" class="h-full bg-emerald-400 transition-all duration-300" style="width: 50%"></div>
@@ -602,6 +602,13 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </div>
               <span id="hmSellerPctLabel" class="text-rose-400 font-black shrink-0 whitespace-nowrap">🔴 SELLERS 50%</span>
               <span id="hmDominantBadge" class="hidden sm:inline-block px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0 whitespace-nowrap">BALANCED</span>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap text-[10px] pt-0.5 border-t border-slate-800/60">
+              <span id="hmBuyVolVal" class="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-bold shrink-0">Buy Vol: --</span>
+              <span id="hmSellVolVal" class="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/30 font-bold shrink-0">Sell Vol: --</span>
+              <span id="hmNetDeltaVol" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 font-black shrink-0">Net Δ: --</span>
+              <span id="hmPocVolSplit" class="text-slate-400 font-semibold shrink-0 hidden md:inline">POC Vol: --</span>
+              <span id="hmVolumeVerdict" class="ml-auto text-amber-300 font-bold truncate">Analyzing volume flow...</span>
             </div>
           </div>
 
@@ -4932,8 +4939,12 @@ TELEGRAM_MIN_SCORE=90</pre>
               const hmCard = r.volumeHeatmap || null;
               const bPct = hmCard && typeof hmCard.buyerPressurePct === 'number' ? hmCard.buyerPressurePct : 50;
               const sPct = hmCard && typeof hmCard.sellerPressurePct === 'number' ? hmCard.sellerPressurePct : (100 - bPct);
+              const bVol = hmCard && typeof hmCard.recentBuyVolume === 'number' ? hmCard.recentBuyVolume : 0;
+              const sVol = hmCard && typeof hmCard.recentSellVolume === 'number' ? hmCard.recentSellVolume : 0;
+              const nDelta = hmCard && typeof hmCard.recentNetDeltaVolume === 'number' ? hmCard.recentNetDeltaVolume : (bVol - sVol);
               const domTxt = bPct >= 55 ? ('🟢 Buyers ' + bPct + '%') : sPct >= 55 ? ('🔴 Sellers ' + sPct + '%') : ('⚖️ ' + bPct + '%B/' + sPct + '%S');
               const domCls = bPct >= 55 ? 'text-emerald-300' : sPct >= 55 ? 'text-rose-300' : 'text-slate-300';
+              const volSummaryTxt = 'Vol B:' + bVol.toLocaleString() + ' / S:' + sVol.toLocaleString() + ' (Δ ' + (nDelta >= 0 ? '+' : '') + nDelta.toLocaleString() + ')';
               const liveStatusHtml = isAct
                 ? \`<span class="font-black \${lc.floatingPips >= 0 ? 'text-emerald-400' : 'text-rose-400'}">\${lc.floatingPips >= 0 ? '+' : ''}\${Number(lc.floatingPips || 0).toFixed(1)}p (\${lc.floatingDollarsPerOz >= 0 ? '+$' : '-$'}\${Math.abs(Number(lc.floatingDollarsPerOz || 0)).toFixed(2)})</span>\`
                 : \`<span class="text-amber-300 font-bold">⏳ \${Number(lc.distanceToEntryPips || 0).toFixed(1)}p to activate</span>\`;
@@ -4962,7 +4973,7 @@ TELEGRAM_MIN_SCORE=90</pre>
                       <div class="h-full bg-emerald-400" style="width: \${bPct}%"></div>
                       <div class="h-full bg-rose-500" style="width: \${sPct}%"></div>
                     </div>
-                    <span class="text-slate-400 shrink-0">B\${bPct}/S\${sPct}</span>
+                    <span class="text-slate-400 shrink-0">\${volSummaryTxt}</span>
                   </div>
                   <div class="grid grid-cols-4 gap-1 pt-1 border-t border-slate-800/80 text-[10px]">
                     <div><span class="text-slate-500 block">ENTRY</span><span class="text-amber-300 font-black">$\${Number(lc.entryPrice || 0).toFixed(2)}</span></div>
@@ -5617,6 +5628,37 @@ TELEGRAM_MIN_SCORE=90</pre>
             domEl.textContent = '⚖️ BALANCED (' + (hm.profileBuyerPct || 50) + '%B/' + (hm.profileSellerPct || 50) + '%S)';
             domEl.className = 'hidden sm:inline-block px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0 whitespace-nowrap';
           }
+        }
+
+        // Update Exact Buy Volume / Sell Volume / Net Delta / Volume Verdict
+        const bvEl = document.getElementById('hmBuyVolVal');
+        const svEl = document.getElementById('hmSellVolVal');
+        const ndEl = document.getElementById('hmNetDeltaVol');
+        const pvEl = document.getElementById('hmPocVolSplit');
+        const vvEl = document.getElementById('hmVolumeVerdict');
+        const rBuy = Number(hm.recentBuyVolume || 0);
+        const rSell = Number(hm.recentSellVolume || 0);
+        const rNet = Number(hm.recentNetDeltaVolume || (rBuy - rSell));
+        if (bvEl) bvEl.textContent = '🟢 Buy Vol: ' + rBuy.toLocaleString();
+        if (svEl) svEl.textContent = '🔴 Sell Vol: ' + rSell.toLocaleString();
+        if (ndEl) {
+          ndEl.textContent = 'Net Δ: ' + (rNet >= 0 ? '+' : '') + rNet.toLocaleString();
+          ndEl.className = rNet > 0
+            ? 'px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black shrink-0'
+            : rNet < 0
+            ? 'px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-black shrink-0'
+            : 'px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 font-black shrink-0';
+        }
+        if (pvEl) {
+          pvEl.textContent = 'POC Vol: ' + Number(hm.pocBuyVolume || 0).toLocaleString() + 'B / ' + Number(hm.pocSellVolume || 0).toLocaleString() + 'S';
+        }
+        if (vvEl) {
+          vvEl.textContent = hm.volumeVerdict || hm.buyerSellerAnalysis || 'Volume synced';
+          vvEl.className = hm.dominantSide === 'BUYERS'
+            ? 'ml-auto text-emerald-300 font-bold truncate'
+            : hm.dominantSide === 'SELLERS'
+            ? 'ml-auto text-rose-300 font-bold truncate'
+            : 'ml-auto text-amber-300 font-bold truncate';
         }
       }
     }

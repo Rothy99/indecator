@@ -428,6 +428,14 @@ export interface VolumeHeatmapSummary {
   sellerPressurePct: number; // 0-100
   profileBuyerPct: number; // 0-100 (120-bar heatmap profile)
   profileSellerPct: number; // 0-100
+  recentBuyVolume: number;
+  recentSellVolume: number;
+  recentNetDeltaVolume: number;
+  profileBuyVolume: number;
+  profileSellVolume: number;
+  pocBuyVolume: number;
+  pocSellVolume: number;
+  volumeVerdict: string;
   dominantSide: 'BUYERS' | 'SELLERS' | 'BALANCED';
   buyerSellerAnalysis: string;
   valueAreaPosition: 'ABOVE_VAH' | 'IN_VALUE_AREA' | 'BELOW_VAL';
@@ -4237,12 +4245,33 @@ export function analyzeGoldCandles(
       : `Balanced Flow (${netDeltaPct >= 0 ? '+' : ''}${netDeltaPct}% Δ)`;
   const clearAnalysis = `${posText} • ${magnetText} • ${flowText}`;
 
+  const recentBuyVolume = Math.round(recentBuyVol);
+  const recentSellVolume = Math.round(recentSellVol);
+  const recentNetDeltaVolume = Math.round(recentBuyVol - recentSellVol);
+  const profileBuyVolume = Math.round(totalProfBuy);
+  const profileSellVolume = Math.round(totalProfSell);
+  const pocBuyVolume = Math.round(bins[pocIdx]?.buyVolume || 0);
+  const pocSellVolume = Math.round(bins[pocIdx]?.sellVolume || 0);
+
+  const volumeVerdict =
+    relativeVolume >= 1.25 && dominantSide === 'BUYERS'
+      ? `STRONG BUY VOLUME (${relativeVolume.toFixed(2)}x) • Buyers +${Math.abs(recentNetDeltaVolume)} vol`
+      : relativeVolume >= 1.25 && dominantSide === 'SELLERS'
+      ? `STRONG SELL VOLUME (${relativeVolume.toFixed(2)}x) • Sellers -${Math.abs(recentNetDeltaVolume)} vol`
+      : dominantSide === 'BUYERS'
+      ? `BUY VOLUME LEADING (${relativeVolume.toFixed(2)}x) • Net +${Math.abs(recentNetDeltaVolume)} vol`
+      : dominantSide === 'SELLERS'
+      ? `SELL VOLUME LEADING (${relativeVolume.toFixed(2)}x) • Net -${Math.abs(recentNetDeltaVolume)} vol`
+      : relativeVolume < 0.85
+      ? `LOW VOLUME CHOP (${relativeVolume.toFixed(2)}x) • Wait for expansion`
+      : `BALANCED VOLUME (${relativeVolume.toFixed(2)}x) • Buy ${recentBuyVolume} vs Sell ${recentSellVolume}`;
+
   const buyerSellerAnalysis =
     dominantSide === 'BUYERS'
-      ? `Buyers in Control (${buyerPressurePct}% Buy vs ${sellerPressurePct}% Sell) • Profile ${profileBuyerPct}% Buy`
+      ? `Buyers in Control (${buyerPressurePct}% • Vol ${recentBuyVolume} vs ${recentSellVolume}) • Profile ${profileBuyerPct}% Buy`
       : dominantSide === 'SELLERS'
-      ? `Sellers in Control (${sellerPressurePct}% Sell vs ${buyerPressurePct}% Buy) • Profile ${profileSellerPct}% Sell`
-      : `Balanced Fight (${buyerPressurePct}% Buy vs ${sellerPressurePct}% Sell) • Profile ${profileBuyerPct}%B/${profileSellerPct}%S`;
+      ? `Sellers in Control (${sellerPressurePct}% • Vol ${recentSellVolume} vs ${recentBuyVolume}) • Profile ${profileSellerPct}% Sell`
+      : `Balanced Fight (${buyerPressurePct}%B/${sellerPressurePct}%S • Vol ${recentBuyVolume} vs ${recentSellVolume})`;
 
   const volumeHeatmap: VolumeHeatmapSummary = {
     pocPrice,
@@ -4258,6 +4287,14 @@ export function analyzeGoldCandles(
     sellerPressurePct,
     profileBuyerPct,
     profileSellerPct,
+    recentBuyVolume,
+    recentSellVolume,
+    recentNetDeltaVolume,
+    profileBuyVolume,
+    profileSellVolume,
+    pocBuyVolume,
+    pocSellVolume,
+    volumeVerdict,
     dominantSide,
     buyerSellerAnalysis,
     valueAreaPosition,
