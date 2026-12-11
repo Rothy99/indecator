@@ -308,6 +308,7 @@ const handleMtf = async (c: any) => {
       direction: analysis.tradeSetup.direction,
       isActionable: analysis.tradeSetup.isActionable,
       entryTiming: analysis.tradeSetup.entryTiming,
+      lockedZone: analysis.tradeSetup.lockedZone,
       ictStructure: analysis.ictStructure,
       liquidityLevels: analysis.liquidityLevels,
       ema50: analysis.indicators.ema50,

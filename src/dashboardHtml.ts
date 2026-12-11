@@ -872,6 +872,23 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         </div>
       </div>
 
+      <!-- Live Locked & Activated Entries Monitor (All Timeframes 1M–1D) -->
+      <div id="lockedActivatedListPanel" class="mb-3 rounded-xl border border-amber-500/30 bg-slate-950/90 p-2.5 space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[10px] mono uppercase">🔒 LOCKED & ACTIVATED LIST</span>
+            <span class="text-xs font-bold text-slate-300">Live Entries Across 1M · 5M · 15M · 1H · 4H · 1D</span>
+          </div>
+          <div id="lockedActivatedCounts" class="flex items-center gap-1.5 text-[10px] mono">
+            <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 font-black">0 ACTIVE</span>
+            <span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/35 font-black">0 LOCKED</span>
+          </div>
+        </div>
+        <div id="lockedActivatedItems" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+          <div class="col-span-full text-xs text-slate-400 mono py-1">Scanning all timeframes for locked & activated entries...</div>
+        </div>
+      </div>
+
             <!-- Tab Pane 1: Multi-Timeframe Alignment Table (Default Primary Table View) -->
       <div id="mtfTableContainer" data-scroll-key="mtf-table-wrap" onscroll="onInnerScroll(this)" class="overflow-x-auto rounded-xl border border-slate-800/80">
         <table class="w-full text-left border-collapse text-xs">
@@ -4837,6 +4854,103 @@ TELEGRAM_MIN_SCORE=90</pre>
               </div>
             \`;
           }).join('');
+        }
+
+        // 0. Render Live Locked & Activated Entries List (All Timeframes 1M–1D)
+        const lockedItemsEl = document.getElementById('lockedActivatedItems');
+        const lockedCountsEl = document.getElementById('lockedActivatedCounts');
+        if (lockedItemsEl) {
+          const activeList = [];
+          const pendingList = [];
+          let standAsideCount = 0;
+
+          for (const tf of order) {
+            const r = mtf.timeframes[tf];
+            if (!r || !r.entryTiming || !r.entryTiming.lifecycle) {
+              standAsideCount++;
+              continue;
+            }
+            const lc = r.entryTiming.lifecycle;
+            const lz = r.lockedZone || null;
+            const isFlat = r.direction === 'NONE' || !lc.entryPrice || (r.standAside && !r.standAside.canTrade);
+            if (isFlat) {
+              standAsideCount++;
+              continue;
+            }
+            const item = { tf, r, lc, lz };
+            if (lc.isActivated || (lz && lz.status === 'ACTIVE')) {
+              activeList.push(item);
+            } else {
+              pendingList.push(item);
+            }
+          }
+
+          if (lockedCountsEl) {
+            lockedCountsEl.innerHTML = \`
+              <span class="px-2 py-0.5 rounded \${activeList.length > 0 ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400/50' : 'bg-slate-900 text-slate-400 border-slate-800'} border font-black">⚡ \${activeList.length} ACTIVATED</span>
+              <span class="px-2 py-0.5 rounded \${pendingList.length > 0 ? 'bg-amber-500/25 text-amber-300 border-amber-400/50' : 'bg-slate-900 text-slate-400 border-slate-800'} border font-black">🔒 \${pendingList.length} LOCKED</span>
+              <span class="px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 font-bold">⏳ \${standAsideCount} FLAT</span>
+            \`;
+          }
+
+          const combined = [...activeList, ...pendingList];
+          if (combined.length === 0) {
+            lockedItemsEl.innerHTML = \`
+              <div class="col-span-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/70 border border-slate-800 text-xs mono text-slate-400">
+                <span>⏳ All \${order.length} timeframes currently in Strict Stand-Aside (0 locked · 0 activated) — waiting for ≥ 4/5 + Grade A/A+ + valid FVG/iFVG/OB POI.</span>
+              </div>
+            \`;
+          } else {
+            lockedItemsEl.innerHTML = combined.map(({ tf, r, lc, lz }) => {
+              const isAct = Boolean(lc.isActivated || (lz && lz.status === 'ACTIVE'));
+              const isBe = Boolean(lz && lz.beLocked);
+              const isBuy = lc.direction === 'BUY' || r.direction === 'LONG';
+              const isSel = tf === currentTf;
+              const statusBadge = isAct
+                ? (lc.hitTp1
+                  ? '<span class="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 font-black text-[10px]">🎯 TP1 HIT • RUNNER</span>'
+                  : isBe
+                  ? '<span class="px-1.5 py-0.5 rounded bg-sky-400 text-slate-950 font-black text-[10px]">🛡️ BE PROTECTED</span>'
+                  : '<span class="px-1.5 py-0.5 rounded bg-emerald-500 text-slate-950 font-black text-[10px] animate-pulse">⚡ ACTIVATED • LIVE</span>')
+                : '<span class="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/40 font-black text-[10px]">🔒 LOCKED • PENDING</span>';
+
+              const dirBadge = isBuy
+                ? '<span class="text-emerald-400 font-black">🟢 BUY</span>'
+                : '<span class="text-rose-400 font-black">🔴 SELL</span>';
+              const poiLabel = (lz && lz.zoneType) ? lz.zoneType : 'SMC POI';
+              const c5Txt = r.confirmation5 ? (r.confirmation5.passedCount + '/5') : '';
+              const liveStatusHtml = isAct
+                ? \`<span class="font-black \${lc.floatingPips >= 0 ? 'text-emerald-400' : 'text-rose-400'}">\${lc.floatingPips >= 0 ? '+' : ''}\${Number(lc.floatingPips || 0).toFixed(1)}p (\${lc.floatingDollarsPerOz >= 0 ? '+$' : '-$'}\${Math.abs(Number(lc.floatingDollarsPerOz || 0)).toFixed(2)})</span>\`
+                : \`<span class="text-amber-300 font-bold">⏳ \${Number(lc.distanceToEntryPips || 0).toFixed(1)}p to activate</span>\`;
+
+              const borderCls = isAct
+                ? 'border-emerald-500/50 bg-emerald-950/20 hover:bg-emerald-950/35'
+                : 'border-amber-500/40 bg-amber-950/15 hover:bg-amber-950/30';
+
+              return \`
+                <div onclick="switchTimeframe('\${tf}')" class="cursor-pointer rounded-lg border p-2.5 transition-all mono text-[11px] space-y-1.5 \${borderCls} \${isSel ? 'ring-1 ring-amber-400' : ''}">
+                  <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                    <div class="flex items-center gap-1.5">
+                      <span class="px-1.5 py-0.5 rounded bg-slate-800 text-white font-black uppercase">\${tf.toUpperCase()}</span>
+                      \${dirBadge}
+                      <span class="px-1.5 py-0.5 rounded bg-slate-800/90 text-amber-300 font-bold text-[10px]">\${r.grade} \${r.probability}% \${c5Txt}</span>
+                    </div>
+                    \${statusBadge}
+                  </div>
+                  <div class="flex items-center justify-between gap-2 text-[10px] text-slate-300">
+                    <span class="truncate text-slate-400">\${poiLabel}</span>
+                    \${liveStatusHtml}
+                  </div>
+                  <div class="grid grid-cols-4 gap-1 pt-1 border-t border-slate-800/80 text-[10px]">
+                    <div><span class="text-slate-500 block">ENTRY</span><span class="text-amber-300 font-black">$\${Number(lc.entryPrice || 0).toFixed(2)}</span></div>
+                    <div><span class="text-slate-500 block">SL</span><span class="text-rose-400 font-bold">$\${Number(lc.stopLoss || 0).toFixed(2)}</span></div>
+                    <div><span class="text-slate-500 block">TP1</span><span class="text-emerald-400 font-bold">$\${Number(lc.tp1 || 0).toFixed(2)}</span></div>
+                    <div><span class="text-slate-500 block">TP2</span><span class="text-sky-400 font-bold">$\${Number(lc.tp2 || 0).toFixed(2)}</span></div>
+                  </div>
+                </div>
+              \`;
+            }).join('');
+          }
         }
 
         // 1. Render Responsive 6-Timeframe Card Grid (Default View with Scroll Retention)
