@@ -699,8 +699,10 @@ def fetch_web_indecator_setup():
         return None, "WAIT_WEB_API"
 
     tfs = data.get("timeframes") or {}
+    live_p = float((data.get("spotQuote") or {}).get("bid") or 0)
     decs = []
-    for tf in ("1m",):
+    candidates = []
+    for tf in ("5m", "1m"):
         row = tfs.get(tf) or {}
         sa = row.get("standAside") or {}
         c5 = row.get("confirmation5") or {}
@@ -719,7 +721,13 @@ def fetch_web_indecator_setup():
         if entry <= 0 or sl <= 0 or tp1 <= 0:
             continue
         side = "BUY" if raw_dir == "LONG" else "SELL"
-        return {
+        cur_p = live_p or float(row.get("price") or entry)
+        in_zone = (
+            (cur_p <= entry + WEB_ENTRY_ZONE_PAD and cur_p > sl + 1.00 and cur_p < tp1 - 1.50)
+            if side == "BUY"
+            else (cur_p >= entry - WEB_ENTRY_ZONE_PAD and cur_p < sl - 1.00 and cur_p > tp1 + 1.50)
+        )
+        setup = {
             "id": f"WEB_{tf}_{side}_{round(entry, 2)}_{round(sl, 2)}",
             "tf": tf,
             "direction": side,
@@ -729,7 +737,14 @@ def fetch_web_indecator_setup():
             "tp2": tp2 or tp1,
             "grade": grade,
             "conf5": conf_cnt,
-        }, f"{tf.upper()}:{side}@{entry:.2f}({grade})"
+        }
+        tf_prio = 1 if tf == "5m" else 0
+        candidates.append(((1 if in_zone else 0, tf_prio, -abs(cur_p - entry)), setup))
+
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        best = candidates[0][1]
+        return best, f"{best['tf'].upper()}:{best['direction']}@{best['entry']:.2f}({best['grade']})"
 
     return None, f"STAND_ASIDE({','.join(decs)})"
 
@@ -753,7 +768,7 @@ def main():
 
     print("=" * 80)
     print("  INDECATOR WEB-ENTRY M1 SCALPER (0.25% RISK | 1.5R TP | 3/SESSION)")
-    print("  Signal     : STRICTLY FROM OUR WEB INDECATOR (1M Grade A/A+) + M1 Close Confirm")
+    print("  Signal     : STRICTLY FROM OUR WEB INDECATOR (5M & 1M Grade A/A+) + M1 Close Confirm")
     print("  Risk Rules : 0.25% Risk/Trade | 1.5R TP (+1R BE) | 1% Daily Loss Cap | 3/Session | 1 Pos")
     print("  Guards     : Martingale OFF | Grid OFF | Spread | Low ATR | US News (+/-30m)")
     print(f"  Mode       : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")

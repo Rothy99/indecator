@@ -990,8 +990,10 @@ def fetch_web_indecator_setup():
         return None, _web_cache["status"]
 
     tfs = data.get("timeframes") or {}
+    live_p = float((data.get("spotQuote") or {}).get("bid") or 0)
     decs = []
-    for tf in ("1m",):
+    candidates = []
+    for tf in ("5m", "1m"):
         row = tfs.get(tf) or {}
         sa = row.get("standAside") or {}
         c5 = row.get("confirmation5") or {}
@@ -1015,6 +1017,12 @@ def fetch_web_indecator_setup():
             continue
 
         side = "BUY" if raw_dir == "LONG" else "SELL"
+        cur_p = live_p or float(row.get("price") or entry)
+        in_zone = (
+            (cur_p <= entry + WEB_ENTRY_ZONE_PAD and cur_p > sl + 1.20 and cur_p < tp1 - 2.00)
+            if side == "BUY"
+            else (cur_p >= entry - WEB_ENTRY_ZONE_PAD and cur_p < sl - 1.20 and cur_p > tp1 + 2.00)
+        )
         setup = {
             "id": f"WEB_{tf}_{side}_{round(entry, 2)}_{round(sl, 2)}",
             "tf": tf,
@@ -1027,9 +1035,16 @@ def fetch_web_indecator_setup():
             "conf5": conf_cnt,
             "zone": str((row.get("entryTiming") or {}).get("lifecycle", {}).get("statusBadge", "WEB_POI")),
         }
-        _web_cache["setup"] = setup
-        _web_cache["status"] = f"{tf.upper()}:{side}@{entry:.2f}({grade})"
-        return setup, _web_cache["status"]
+        # Prioritize: (1) currently in entry zone, (2) 5m over 1m when both in zone, (3) closest to live price
+        tf_prio = 1 if tf == "5m" else 0
+        candidates.append(((1 if in_zone else 0, tf_prio, -abs(cur_p - entry)), setup))
+
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        best = candidates[0][1]
+        _web_cache["setup"] = best
+        _web_cache["status"] = f"{best['tf'].upper()}:{best['direction']}@{best['entry']:.2f}({best['grade']})"
+        return best, _web_cache["status"]
 
     _web_cache["setup"] = None
     _web_cache["status"] = f"STAND_ASIDE({','.join(decs)})"
@@ -1107,7 +1122,7 @@ def main():
     fl_pct_int = int(round(cfg["flip_lock_pct"] * 100))
     print("\n" + "=" * 80)
     print(f"  INDECATOR WEB-ENTRY SCALPER (0.01L) — {cfg['name']}")
-    print(f"  Signal   : STRICTLY FROM OUR WEB INDECATOR (1M Grade A/A+ Locked Entries)")
+    print(f"  Signal   : STRICTLY FROM OUR WEB INDECATOR (5M & 1M Grade A/A+ Locked Entries)")
     print(f"  Sizing   : {cfg['lot']:.2f} Lots | Max Pos: {cfg['max_trades']} ({'Add ONLY after BE' if cfg['require_be_for_add'] else 'Scale up to 5 Pos'})")
     print(f"  SL / TP  : Exact Web Indecator SL & TP2 | Post-SL Pause ({POST_SL_COOLDOWN_SEC}s/{STREAK_PAUSE_SEC}s)")
     print(f"  BE/Trail : At +${cfg['be_trigger']:.2f}+ locks {be_pct_int}% (+${cfg['be_trigger']*cfg['be_lock_pct']:.2f}+) | Flow-Flip {fl_pct_int}%")
