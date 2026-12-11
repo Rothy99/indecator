@@ -349,7 +349,8 @@ def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_
         prior_low_prev = min(lows[idx - SWEEP_MAX_LOOKBACK - 1 : idx - 2])
         swept_on_cur = (c_low < prior_low_cur) and (c_close > prior_low_cur)
         swept_on_prev = (lows[idx - 1] < prior_low_prev) and (c_close > prior_low_prev)
-        valid_trigger = swept_on_cur or swept_on_prev
+        ema_pullback_reclaim = (min(c_low, lows[idx - 1], lows[idx - 2]) <= e20 + atr * 0.25) and (c_close > e20) and (c_close > c_open)
+        valid_trigger = swept_on_cur or swept_on_prev or ema_pullback_reclaim
 
         bull_candle = (c_close > c_open) and (c_close > e20)
         rsi_ok = rsi > 50.0
@@ -387,7 +388,8 @@ def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_
         prior_high_prev = max(highs[idx - SWEEP_MAX_LOOKBACK - 1 : idx - 2])
         swept_on_cur = (c_high > prior_high_cur) and (c_close < prior_high_cur)
         swept_on_prev = (highs[idx - 1] > prior_high_prev) and (c_close < prior_high_prev)
-        valid_trigger = swept_on_cur or swept_on_prev
+        ema_pullback_reclaim = (max(c_high, highs[idx - 1], highs[idx - 2]) >= e20 - atr * 0.25) and (c_close < e20) and (c_close < c_open)
+        valid_trigger = swept_on_cur or swept_on_prev or ema_pullback_reclaim
 
         bear_candle = (c_close < c_open) and (c_close < e20)
         rsi_ok = rsi < 50.0
@@ -437,9 +439,9 @@ def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_
     lower_wick = min(c_open, c_close) - c_low
     upper_wick = c_high - max(c_open, c_close)
 
-    # Sideways BUY at Support: true liquidity sweep BELOW 20-bar range low + reclaim back inside
-    swept_sup = (min(c_low, lows[idx - 1]) < rng_low) and (c_close > rng_low)
-    if swept_sup and (c_close > c_open) and (rsi <= 46.0) and (rsi >= rsi_prev):
+    # Sideways BUY at Support: sweep or touch bottom 15% of 20-bar range + bullish reversal
+    swept_sup = (min(c_low, lows[idx - 1]) <= sup_zone) and (c_close > rng_low)
+    if swept_sup and (c_close > c_open) and (rsi <= 48.0) and (rsi >= rsi_prev):
         sweep_extreme = min(c_low, lows[idx - 1])
         raw_sl = sweep_extreme - atr * 0.35
         sl_dist = max(c_close - raw_sl, atr * MIN_SL_ATR_MULT)
@@ -458,9 +460,9 @@ def evaluate_m1_closed_bar(opens, highs, lows, closes, ema20_s, ema50_s, ema200_
             "sl_dist": round(sl_dist, 3),
         }
 
-    # Sideways SELL at Resistance: true liquidity sweep ABOVE 20-bar range high + reclaim back inside
-    swept_res = (max(c_high, highs[idx - 1]) > rng_high) and (c_close < rng_high)
-    if swept_res and (c_close < c_open) and (rsi >= 54.0) and (rsi <= rsi_prev):
+    # Sideways SELL at Resistance: sweep or touch top 15% of 20-bar range + bearish reversal
+    swept_res = (max(c_high, highs[idx - 1]) >= res_zone) and (c_close < rng_high)
+    if swept_res and (c_close < c_open) and (rsi >= 52.0) and (rsi <= rsi_prev):
         sweep_extreme = max(c_high, highs[idx - 1])
         raw_sl = sweep_extreme + atr * 0.35
         sl_dist = max(raw_sl - c_close, atr * MIN_SL_ATR_MULT)
