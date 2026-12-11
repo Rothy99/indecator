@@ -29,6 +29,7 @@ import atexit
 import datetime
 import requests
 import MetaTrader5 as mt5
+from m1_scalper import calc_ema_series, calc_atr_series, calc_rsi_series, evaluate_m1_closed_bar
 
 if sys.platform == "win32":
     try:
@@ -1067,30 +1068,26 @@ def execute_orderflow_scalp(broker_sym, direction, flow, idx, cfg, web_setup=Non
     eff_be = cfg["be_trigger"]
 
     # Use Web Indecator direction/levels, while ALWAYS guaranteeing SL <= cfg["sl_dist"] and TP >= 2.0x SL (min 1:2 R:R)!
+    # Pure M1 Dual-Regime SL & Exact >= 1:2 R:R TP (NO Web Indecator dependency!)
     if web_setup:
-        raw_web_sl = float(web_setup["sl"])
-        raw_web_tp = float(web_setup["tp2"] or web_setup["tp1"])
-        raw_sl_dist = (price - raw_web_sl) if is_buy else (raw_web_sl - price)
-        raw_tp_dist = (raw_web_tp - price) if is_buy else (price - raw_web_tp)
-        if raw_sl_dist <= 0.50 or raw_tp_dist <= 1.00:
-            return False
-
-        # Never let a scaled entry inherit a huge $12 SL from an earlier entry price!
-        sl_dist = round(min(cfg["sl_dist"], max(2.50, raw_sl_dist)), 2)
+        raw_sl_dist = float(web_setup.get("sl_dist", cfg["sl_dist"]))
+        sl_dist = round(min(cfg["sl_dist"], max(2.20, raw_sl_dist)), 2)
         rr_min = max(2.0, cfg["tp_dist"] / max(0.1, cfg["sl_dist"]))
-        tp_dist = round(max(raw_tp_dist, sl_dist * rr_min), 2)
+        tp_dist = round(sl_dist * rr_min, 2)
 
         final_sl = round(price - sl_dist if is_buy else price + sl_dist, digits)
         final_tp = round(price + tp_dist if is_buy else price - tp_dist, digits)
-        comment = f"WEB|{web_setup['tf']}|{web_setup['grade']} #{idx}"
-        src_tag = f"WEB {web_setup['tf'].upper()} {web_setup['grade']} ({web_setup['conf5']}/5)"
+        reason_tag = str(web_setup.get("reason", "M1_SCALP"))
+        regime_tag = str(web_setup.get("regime", "M1"))
+        comment = f"M1|{reason_tag[:9]} #{idx}"
+        src_tag = f"M1 [{regime_tag}] {reason_tag}"
     else:
         return False
 
     if DRY_RUN:
         print(
-            f"\n[DRY-RUN WEB SCALP #{idx}/{cfg['max_trades']}] {direction} {cfg['lot']:.2f}L @ ${price:.2f} "
-            f"| SL ${final_sl:.2f} (-${sl_dist:.2f}) | BE +${eff_be:.2f} | TP ${final_tp:.2f} (+${tp_dist:.2f}) | {src_tag}"
+            f"\n[DRY-RUN M1 SCALP #{idx}/{cfg['max_trades']}] {direction} {cfg['lot']:.2f}L @ ${price:.2f} "
+            f"| SL ${final_sl:.2f} (-${sl_dist:.2f}) | BE +${eff_be:.2f} | TP ${final_tp:.2f} (+${tp_dist:.2f} / 1:{tp_dist/sl_dist:.1f}) | {src_tag}"
         )
         return True
 
@@ -1112,7 +1109,7 @@ def execute_orderflow_scalp(broker_sym, direction, flow, idx, cfg, web_setup=Non
     if res and res.retcode == mt5.TRADE_RETCODE_DONE:
         rr = tp_dist / max(0.1, sl_dist)
         print(
-            f"\n[WEB SCALP #{idx}/{cfg['max_trades']}] {direction} #{res.order} {cfg['lot']:.2f}L @ ${res.price:.2f} "
+            f"\n[M1 SCALP #{idx}/{cfg['max_trades']}] {direction} #{res.order} {cfg['lot']:.2f}L @ ${res.price:.2f} "
             f"| SL ${final_sl:.2f} (-${sl_dist:.2f}) | BE +${eff_be:.2f} | TP ${final_tp:.2f} (1:{rr:.1f}) | {src_tag}"
         )
         return True
@@ -1126,11 +1123,12 @@ def main():
 
     be_pct_int = int(round(cfg["be_lock_pct"] * 100))
     fl_pct_int = int(round(cfg["flip_lock_pct"] * 100))
+    rr_show = max(2.0, cfg["tp_dist"] / max(0.1, cfg["sl_dist"]))
     print("\n" + "=" * 80)
-    print(f"  INDECATOR WEB-ENTRY SCALPER (0.01L) — {cfg['name']}")
-    print(f"  Signal   : STRICTLY FROM OUR WEB INDECATOR (5M ONLY — Grade A/A+ Locked Entries)")
+    print(f"  INDECATOR M1 PURE SCALPER (0.01L) — {cfg['name']}")
+    print(f"  Signal   : PURE M1 DIRECT MT5 (NO WEB) — One-Direction Trend + Sideways Range")
     print(f"  Sizing   : {cfg['lot']:.2f} Lots | Max Pos: {cfg['max_trades']} ({'Add ONLY after BE' if cfg['require_be_for_add'] else 'Scale up to 5 Pos'})")
-    print(f"  SL / TP  : Exact Web Indecator SL & TP2 | Post-SL Pause ({POST_SL_COOLDOWN_SEC}s/{STREAK_PAUSE_SEC}s)")
+    print(f"  SL / TP  : Max SL ${cfg['sl_dist']:.2f} | Strict 1:{rr_show:.1f} TP (${cfg['tp_dist']:.2f}) | Post-SL Pause ({POST_SL_COOLDOWN_SEC}s/{STREAK_PAUSE_SEC}s)")
     print(f"  BE/Trail : At +${cfg['be_trigger']:.2f}+ locks {be_pct_int}% (+${cfg['be_trigger']*cfg['be_lock_pct']:.2f}+) | Flow-Flip {fl_pct_int}%")
     print(f"  Mode     : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
@@ -1143,12 +1141,13 @@ def main():
     acc = mt5.account_info()
     broker_sym = resolve_broker_symbol(SYMBOL)
     print(f"[OK] Connected: {acc.company} | Account #{acc.login} ({acc.server}) | Balance: {acc.balance:.2f} {acc.currency}")
-    print(f"[OK] Symbol   : {SYMBOL} -> {broker_sym} | Magic: {MAGIC_NUMBER}")
-    print(f"[OK] Web API  : {LOCAL_API_BASE}/api/mtf?symbol={SYMBOL}\n")
+    print(f"[OK] Symbol   : {SYMBOL} -> {broker_sym} | Magic: {MAGIC_NUMBER} | Timeframe: M1 DIRECT (NO WEB)\n")
 
     last_flow_poll = 0.0
     last_entry_time = 0.0
+    last_m1_eval_ts = 0.0
     latest_flow = None
+    last_m1_eval = None
     guard = {
         "last_check": 0.0,
         "last_ticket": get_latest_deal_ticket(),
@@ -1173,8 +1172,8 @@ def main():
                     continue
 
                 latest_flow = compute_order_flow(broker_sym)
-                web_setup, web_status = fetch_web_indecator_setup()
                 bid = tick.bid
+                spread = float(tick.ask - tick.bid)
                 positions = get_open_scalps(broker_sym)
                 open_cnt = len(positions)
                 total_pnl = sum(p.profit for p in positions)
@@ -1183,6 +1182,31 @@ def main():
                 shield_rem = max(0, int(guard["pause_until"] - now))
                 dir_lock_active = (guard["blocked_dir"] is not None) and (now < guard["blocked_until"])
 
+                # Evaluate Pure M1 Dual-Regime (One-Direction Trend + Sideways Range) every 0.75s
+                if now - last_m1_eval_ts >= 0.75:
+                    last_m1_eval_ts = now
+                    rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 260)
+                    if rates is not None and len(rates) >= 220:
+                        opens = [float(r["open"]) for r in rates]
+                        highs = [float(r["high"]) for r in rates]
+                        lows = [float(r["low"]) for r in rates]
+                        closes = [float(r["close"]) for r in rates]
+                        e20 = calc_ema_series(closes, 20)
+                        e50 = calc_ema_series(closes, 50)
+                        e200 = calc_ema_series(closes, 200)
+                        atr14 = calc_atr_series(highs, lows, closes, 14)
+                        rsi14 = calc_rsi_series(closes, 14)
+
+                        # Check live forming bar (>= 15s elapsed) first, else last closed bar
+                        bar_elapsed = max(0, int(tick.time) - int(rates[-1]["time"]))
+                        eval_idx = len(rates) - 1 if bar_elapsed >= 15 else len(rates) - 2
+                        last_m1_eval = evaluate_m1_closed_bar(
+                            opens, highs, lows, closes,
+                            e20, e50, e200, atr14, rsi14,
+                            idx=eval_idx,
+                            spread=spread,
+                        )
+
                 all_at_be = all(is_position_at_be(p) for p in positions)
                 all_healthy = all(p.profit >= -0.25 for p in positions)
                 can_add = (open_cnt < cfg["max_trades"]) and (
@@ -1190,47 +1214,22 @@ def main():
                     or (all_at_be if cfg["require_be_for_add"] else all_healthy)
                 )
 
-                zone_state = "FLAT"
-                if web_setup:
-                    sig = web_setup["direction"]
-                    is_buy = sig == "BUY"
+                m1_sig = last_m1_eval["decision"] if (last_m1_eval and last_m1_eval.get("decision") in ("BUY", "SELL")) else None
+                m1_regime = last_m1_eval.get("regime", "M1") if last_m1_eval else "M1"
+                m1_reason = last_m1_eval.get("reason", "SCAN") if last_m1_eval else "SCAN"
+
+                if m1_sig and can_add and (algo_ok or DRY_RUN) and cooldown_rem == 0 and shield_rem == 0:
+                    is_buy = m1_sig == "BUY"
                     ref_price = tick.ask if is_buy else tick.bid
-                    w_entry = web_setup["entry"]
-                    w_sl = web_setup["sl"]
-                    w_tp1 = web_setup["tp1"]
-
-                    # Validate price is inside valid Web Indecator entry zone (never past SL or TP1!)
-                    sl_safe = (ref_price > w_sl + 1.20) if is_buy else (ref_price < w_sl - 1.20)
-                    before_tp1 = (ref_price < w_tp1 - 2.00) if is_buy else (ref_price > w_tp1 + 2.00)
-                    near_entry = (
-                        (ref_price <= w_entry + WEB_ENTRY_ZONE_PAD) if is_buy
-                        else (ref_price >= w_entry - WEB_ENTRY_ZONE_PAD)
-                    )
-                    # Entry #1 requires tapping near the Web Indecator entry; scales #2..#5 follow while before TP1
-                    entry_zone_ok = sl_safe and before_tp1 and (near_entry if open_cnt == 0 else True)
-
                     d5 = float(latest_flow["delta_5s"]) if latest_flow else 0.0
                     flow_ok = (d5 >= -3.0) if is_buy else (d5 <= 3.0)
-
-                    if not sl_safe:
-                        zone_state = "SL_BROKEN"
-                    elif not before_tp1:
-                        zone_state = "PAST_TP1"
-                    elif not entry_zone_ok:
-                        zone_state = f"WAIT_TAP(${w_entry:.2f})"
-                    elif not flow_ok:
-                        zone_state = "WAIT_TICK"
-                    else:
-                        zone_state = "IN_ZONE"
-
-                    if entry_zone_ok and flow_ok and can_add and (algo_ok or DRY_RUN) and cooldown_rem == 0 and shield_rem == 0:
-                        if not (dir_lock_active and sig == guard["blocked_dir"]):
-                            same_dir_ok = all((p.type == mt5.POSITION_TYPE_BUY) == is_buy for p in positions)
-                            if same_dir_ok and is_far_enough(ref_price, positions, cfg["min_spacing"]):
-                                if execute_orderflow_scalp(broker_sym, sig, latest_flow, open_cnt + 1, cfg, web_setup=web_setup):
-                                    last_entry_time = now
-                                    positions = get_open_scalps(broker_sym)
-                                    open_cnt = len(positions)
+                    if flow_ok and not (dir_lock_active and m1_sig == guard["blocked_dir"]):
+                        same_dir_ok = all((p.type == mt5.POSITION_TYPE_BUY) == is_buy for p in positions)
+                        if same_dir_ok and is_far_enough(ref_price, positions, cfg["min_spacing"]):
+                            if execute_orderflow_scalp(broker_sym, m1_sig, latest_flow, open_cnt + 1, cfg, web_setup=last_m1_eval):
+                                last_entry_time = now
+                                positions = get_open_scalps(broker_sym)
+                                open_cnt = len(positions)
 
                 algo_tag = "ALGO ON" if algo_ok else "ALGO OFF"
                 if shield_rem > 0:
@@ -1239,7 +1238,7 @@ def main():
                 be_cnt = sum(1 for p in positions if is_position_at_be(p))
                 pos_str = f"{open_cnt}/{cfg['max_trades']}({total_pnl:+.2f}|BE:{be_cnt})" if open_cnt > 0 else f"0/{cfg['max_trades']}"
                 print(
-                    f"\r[{time.strftime('%H:%M:%S')}] {broker_sym} ${bid:.2f} | WEB:{web_status} [{zone_state}] | {d5_s} | {pos_str} | [{algo_tag}]      ",
+                    f"\r[{time.strftime('%H:%M:%S')}] {broker_sym} ${bid:.2f} | M1[{m1_regime}]:{m1_sig or 'WAIT'}({m1_reason}) | {d5_s} | {pos_str} | [{algo_tag}]      ",
                     end="",
                     flush=True,
                 )
