@@ -90,19 +90,19 @@ PROFILES = {
         "flip_lock_pct": 0.75,
     },
     "2": {
-        "name": "AGGRESSIVE SCALING (QUICK 1:2 | MAX 5 POSITIONS)",
+        "name": "AGGRESSIVE SCALING (QUICK 1:2 | MAX 10 POSITIONS)",
         "lot": 0.01,
-        "max_trades": 5,
-        "require_be_for_add": False, # Scales up to 5 positions on M1 waves (blocks scaling into deep losers)
-        "min_spacing": 0.30,        # Fast $0.30 scaling spacing so #1..#5 fill quickly
-        "cooldown": 2,              # Fast 2s cooldown between scaled entries
+        "max_trades": 10,
+        "require_be_for_add": False, # Scales up to 10 positions on M1 waves (blocks scaling into deep losers)
+        "min_spacing": 0.65,        # Clean $0.65 spacing between layered entries (no stacking on 1 tick)
+        "cooldown": 12,             # Deliberate 12s cooldown between entries (slower, cleaner joins)
         "sl_dist": 2.20,            # Quick M1 $2.20 SL
-        "tp_dist": 4.40,            # Quick M1 $4.40 TP (Exact 1:2 R:R — hits in 1-4 min!)
+        "tp_dist": 4.40,            # Quick M1 $4.40 TP (Exact 1:2 R:R)
         "be_trigger": 0.70,         # At +$0.70 profit -> locks 50% (+$0.35 guaranteed profit!)
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit
         "trail_trigger": 1.40,      # Above +$1.40, trail max(50% profit, price - $0.55)
         "trail_dist": 0.55,
-        "flip_min_gain": 0.90,      # Quick Leave: on strong opposite flow flip >= +$0.90, bank profit immediately
+        "flip_min_gain": 0.90,      # Quick Leave: on strong opposite flow flip >= +$0.90, lock 75% profit
         "flip_lock_pct": 0.75,
     },
 }
@@ -161,9 +161,9 @@ def select_profile():
         print("      * Lot: 0.01 | SL: $4.00 (5M Trend Aligned) | BE: +$1.00 locks 50% (+$0.50+) | TP: $8.00")
         print("      * Speed: 3s cooldown | $0.80 spacing")
         print("")
-        print("  [2] AGGRESSIVE SCALING (Max 5 Positions — Order-Flow + ICT)")
-        print("      * Up to 5 same-direction entries ($0.60 spacing, 3s cooldown, 5M Trend Aligned)")
-        print("      * Lot: 0.01 | SL: $4.50 (No early panic cut) | BE: +$0.80 locks 50% (+$0.40+) | TP: $9.00")
+        print("  [2] AGGRESSIVE SCALING (Max 10 Positions — M1 One-Direction + Sideways)")
+        print("      * Up to 10 same-direction entries ($0.65 spacing, 12s cooldown, 1:2 TP)")
+        print("      * Lot: 0.01 | SL: $2.20 | BE: +$0.70 locks 50% (+$0.35+) | TP: $4.40 (1:2)")
         print("")
         print("  [3] CUSTOM (Set Lot Size, Positions 1-10, SL, BE Trigger, BE Lock %, TP)")
         print("=" * 80)
@@ -1126,7 +1126,8 @@ def main():
     print("\n" + "=" * 80)
     print(f"  INDECATOR M1 PURE SCALPER (0.01L) — {cfg['name']}")
     print(f"  Signal   : PURE M1 DIRECT MT5 (NO WEB) — One-Direction Trend + Sideways Range")
-    print(f"  Sizing   : {cfg['lot']:.2f} Lots | Max Pos: {cfg['max_trades']} ({'Add ONLY after BE' if cfg['require_be_for_add'] else 'Scale up to 5 Pos'})")
+    scale_desc = "Add ONLY after BE" if cfg["require_be_for_add"] else f"Scale up to {cfg['max_trades']} Pos"
+    print(f"  Sizing   : {cfg['lot']:.2f} Lots | Max Pos: {cfg['max_trades']} ({scale_desc})")
     print(f"  SL / TP  : Max SL ${cfg['sl_dist']:.2f} | Strict 1:{rr_show:.1f} TP (${cfg['tp_dist']:.2f}) | Post-SL Pause ({POST_SL_COOLDOWN_SEC}s/{STREAK_PAUSE_SEC}s)")
     print(f"  BE/Trail : At +${cfg['be_trigger']:.2f}+ locks {be_pct_int}% (+${cfg['be_trigger']*cfg['be_lock_pct']:.2f}+) | Flow-Flip {fl_pct_int}%")
     print(f"  Mode     : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
@@ -1181,8 +1182,8 @@ def main():
                 shield_rem = max(0, int(guard["pause_until"] - now))
                 dir_lock_active = (guard["blocked_dir"] is not None) and (now < guard["blocked_until"])
 
-                # Evaluate Quick Pure M1 (One-Direction Fast Momentum + Sideways Range Bounce) every 0.40s
-                if now - last_m1_eval_ts >= 0.40:
+                # Evaluate Pure M1 (One-Direction + Sideways) every 1.20s for cleaner, less rushed entries
+                if now - last_m1_eval_ts >= 1.20:
                     last_m1_eval_ts = now
                     rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 120)
                     if rates is not None and len(rates) >= 60:
@@ -1202,30 +1203,30 @@ def main():
                         rsi = rsi14[-1]
                         d5_live = float(latest_flow["delta_5s"]) if latest_flow else 0.0
 
-                        # 1. One-Direction Fast Momentum (EMA 9 > EMA 20 > EMA 50 or reverse)
+                        # 1. One-Direction Momentum (EMA 9 > EMA 20 > EMA 50 or reverse + clean ±10% tick burst)
                         one_dir_up = (e9[-1] > e20[-1] > e50[-1]) and (c_close > e9[-1]) and (e9[-1] >= e9[-2])
                         one_dir_dn = (e9[-1] < e20[-1] < e50[-1]) and (c_close < e9[-1]) and (e9[-1] <= e9[-2])
 
                         if one_dir_up:
-                            if c_close >= c_open and rsi >= 52.0 and rsi <= 78.0 and d5_live >= 6.0:
+                            if c_close >= c_open and rsi >= 52.0 and rsi <= 76.0 and d5_live >= 10.0:
                                 last_m1_eval = {"decision": "BUY", "regime": "1DIR_UP", "reason": "QUICK_1DIR_BUY", "sl_dist": cfg["sl_dist"]}
                             else:
                                 last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_UP", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% RSI:{rsi:.0f})"}
                         elif one_dir_dn:
-                            if c_close <= c_open and rsi <= 48.0 and rsi >= 22.0 and d5_live <= -6.0:
+                            if c_close <= c_open and rsi <= 48.0 and rsi >= 24.0 and d5_live <= -10.0:
                                 last_m1_eval = {"decision": "SELL", "regime": "1DIR_DN", "reason": "QUICK_1DIR_SELL", "sl_dist": cfg["sl_dist"]}
                             else:
                                 last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_DN", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% RSI:{rsi:.0f})"}
                         else:
-                            # 2. Sideways Range Quick Bounce (15-bar high/low)
+                            # 2. Sideways Range Bounce (15-bar high/low + clean ±10% tick turn)
                             rng_hi = max(highs[-16:-1])
                             rng_lo = min(lows[-16:-1])
                             rng_sp = max(0.50, rng_hi - rng_lo)
-                            near_sup = min(c_low, lows[-2]) <= (rng_lo + rng_sp * 0.25)
-                            near_res = max(c_high, highs[-2]) >= (rng_hi - rng_sp * 0.25)
-                            if near_sup and c_close >= c_open and d5_live >= 6.0:
+                            near_sup = min(c_low, lows[-2]) <= (rng_lo + rng_sp * 0.22)
+                            near_res = max(c_high, highs[-2]) >= (rng_hi - rng_sp * 0.22)
+                            if near_sup and c_close >= c_open and d5_live >= 10.0:
                                 last_m1_eval = {"decision": "BUY", "regime": "SIDEWAYS", "reason": "QUICK_SIDE_BUY", "sl_dist": cfg["sl_dist"]}
-                            elif near_res and c_close <= c_open and d5_live <= -6.0:
+                            elif near_res and c_close <= c_open and d5_live <= -10.0:
                                 last_m1_eval = {"decision": "SELL", "regime": "SIDEWAYS", "reason": "QUICK_SIDE_SELL", "sl_dist": cfg["sl_dist"]}
                             else:
                                 last_m1_eval = {"decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"MID_RNG(${rng_lo:.1f}-${rng_hi:.1f})"}
