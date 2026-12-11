@@ -74,36 +74,36 @@ DELTA_20S_EARLY_CUT = 8.0
 
 PROFILES = {
     "1": {
-        "name": "SAFE SNIPER (UP TO 5 POS / ADD ONLY AFTER BE)",
+        "name": "SAFE SNIPER (QUICK 1:2 | UP TO 5 POS / ADD AFTER BE)",
         "lot": 0.01,
         "max_trades": 5,            # Up to 5 total, adding next entry ONLY after open positions are locked at BE!
         "require_be_for_add": True, # Strictly 1 position at risk at any moment
-        "min_spacing": 0.80,
-        "cooldown": 3,              # Instant 3s re-entry once flat or BE-locked
-        "sl_dist": 4.00,            # Gold-safe $4.00 SL (outside normal $3.50 M1 wick noise!)
-        "tp_dist": 8.00,            # Exact 1:2 R:R
-        "be_trigger": 1.00,         # At +$1.00 profit -> locks 50% (+$0.50 guaranteed profit!)
+        "min_spacing": 0.40,
+        "cooldown": 2,              # Fast 2s re-entry once flat or BE-locked
+        "sl_dist": 2.00,            # Quick M1 $2.00 SL
+        "tp_dist": 4.00,            # Quick M1 $4.00 TP (Exact 1:2 R:R — hits in 1-4 min!)
+        "be_trigger": 0.80,         # At +$0.80 profit -> locks 50% (+$0.40 guaranteed profit!)
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit once BE triggers
-        "trail_trigger": 3.00,      # Above +$3.00, trail max(50% profit, price - $1.20)
-        "trail_dist": 1.20,
-        "flip_min_gain": 1.50,      # On strong opposite flow flip, lock 70% of profit
-        "flip_lock_pct": 0.70,
+        "trail_trigger": 1.60,      # Above +$1.60, trail max(50% profit, price - $0.65)
+        "trail_dist": 0.65,
+        "flip_min_gain": 1.00,      # Quick Leave: on strong opposite flow flip >= +$1.00, bank profit immediately
+        "flip_lock_pct": 0.75,
     },
     "2": {
-        "name": "AGGRESSIVE SCALING (MAX 5 POSITIONS — ORDER FLOW + ICT)",
+        "name": "AGGRESSIVE SCALING (QUICK 1:2 | MAX 5 POSITIONS)",
         "lot": 0.01,
         "max_trades": 5,
         "require_be_for_add": False, # Scales up to 5 positions on M1 waves (blocks scaling into deep losers)
-        "min_spacing": 0.35,        # Fast $0.35 scaling spacing so #2..#5 can fill cleanly on M1 waves
-        "cooldown": 3,              # Fast 3s cooldown between scaled entries
-        "sl_dist": 4.50,            # Gold-safe $4.50 SL (survives normal $3.67 M1 pullbacks!)
-        "tp_dist": 9.00,            # Exact 1:2 R:R
-        "be_trigger": 0.80,         # At +$0.80 profit -> locks 50% (+$0.40 guaranteed profit!)
+        "min_spacing": 0.30,        # Fast $0.30 scaling spacing so #1..#5 fill quickly
+        "cooldown": 2,              # Fast 2s cooldown between scaled entries
+        "sl_dist": 2.20,            # Quick M1 $2.20 SL
+        "tp_dist": 4.40,            # Quick M1 $4.40 TP (Exact 1:2 R:R — hits in 1-4 min!)
+        "be_trigger": 0.70,         # At +$0.70 profit -> locks 50% (+$0.35 guaranteed profit!)
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit
-        "trail_trigger": 2.00,      # Above +$2.00, trail max(50% profit, price - $0.80)
-        "trail_dist": 0.80,
-        "flip_min_gain": 1.00,
-        "flip_lock_pct": 0.70,
+        "trail_trigger": 1.40,      # Above +$1.40, trail max(50% profit, price - $0.55)
+        "trail_dist": 0.55,
+        "flip_min_gain": 0.90,      # Quick Leave: on strong opposite flow flip >= +$0.90, bank profit immediately
+        "flip_lock_pct": 0.75,
     },
 }
 
@@ -1068,18 +1068,17 @@ def execute_orderflow_scalp(broker_sym, direction, flow, idx, cfg, web_setup=Non
     eff_be = cfg["be_trigger"]
 
     # Use Web Indecator direction/levels, while ALWAYS guaranteeing SL <= cfg["sl_dist"] and TP >= 2.0x SL (min 1:2 R:R)!
-    # Pure M1 Dual-Regime SL & Exact >= 1:2 R:R TP (NO Web Indecator dependency!)
+    # Pure M1 Quick-In/Quick-Out SL & Exact 1:2 R:R TP (NO Web Indecator dependency!)
     if web_setup:
-        raw_sl_dist = float(web_setup.get("sl_dist", cfg["sl_dist"]))
-        sl_dist = round(min(cfg["sl_dist"], max(2.20, raw_sl_dist)), 2)
+        sl_dist = round(float(cfg["sl_dist"]), 2)
         rr_min = max(2.0, cfg["tp_dist"] / max(0.1, cfg["sl_dist"]))
         tp_dist = round(sl_dist * rr_min, 2)
 
         final_sl = round(price - sl_dist if is_buy else price + sl_dist, digits)
         final_tp = round(price + tp_dist if is_buy else price - tp_dist, digits)
-        reason_tag = str(web_setup.get("reason", "M1_SCALP"))
+        reason_tag = str(web_setup.get("reason", "M1_QUICK"))
         regime_tag = str(web_setup.get("regime", "M1"))
-        comment = f"M1|{reason_tag[:9]} #{idx}"
+        comment = f"Q1M|{reason_tag[:8]} #{idx}"
         src_tag = f"M1 [{regime_tag}] {reason_tag}"
     else:
         return False
@@ -1182,30 +1181,54 @@ def main():
                 shield_rem = max(0, int(guard["pause_until"] - now))
                 dir_lock_active = (guard["blocked_dir"] is not None) and (now < guard["blocked_until"])
 
-                # Evaluate Pure M1 Dual-Regime (One-Direction Trend + Sideways Range) every 0.75s
-                if now - last_m1_eval_ts >= 0.75:
+                # Evaluate Quick Pure M1 (One-Direction Fast Momentum + Sideways Range Bounce) every 0.40s
+                if now - last_m1_eval_ts >= 0.40:
                     last_m1_eval_ts = now
-                    rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 260)
-                    if rates is not None and len(rates) >= 220:
+                    rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 120)
+                    if rates is not None and len(rates) >= 60:
                         opens = [float(r["open"]) for r in rates]
                         highs = [float(r["high"]) for r in rates]
                         lows = [float(r["low"]) for r in rates]
                         closes = [float(r["close"]) for r in rates]
+                        e9 = calc_ema_series(closes, 9)
                         e20 = calc_ema_series(closes, 20)
                         e50 = calc_ema_series(closes, 50)
-                        e200 = calc_ema_series(closes, 200)
                         atr14 = calc_atr_series(highs, lows, closes, 14)
                         rsi14 = calc_rsi_series(closes, 14)
 
-                        # Check live forming bar (>= 15s elapsed) first, else last closed bar
-                        bar_elapsed = max(0, int(tick.time) - int(rates[-1]["time"]))
-                        eval_idx = len(rates) - 1 if bar_elapsed >= 15 else len(rates) - 2
-                        last_m1_eval = evaluate_m1_closed_bar(
-                            opens, highs, lows, closes,
-                            e20, e50, e200, atr14, rsi14,
-                            idx=eval_idx,
-                            spread=spread,
-                        )
+                        c_open, c_close = opens[-1], closes[-1]
+                        c_high, c_low = highs[-1], lows[-1]
+                        atr = max(0.50, atr14[-1])
+                        rsi = rsi14[-1]
+                        d5_live = float(latest_flow["delta_5s"]) if latest_flow else 0.0
+
+                        # 1. One-Direction Fast Momentum (EMA 9 > EMA 20 > EMA 50 or reverse)
+                        one_dir_up = (e9[-1] > e20[-1] > e50[-1]) and (c_close > e9[-1]) and (e9[-1] >= e9[-2])
+                        one_dir_dn = (e9[-1] < e20[-1] < e50[-1]) and (c_close < e9[-1]) and (e9[-1] <= e9[-2])
+
+                        if one_dir_up:
+                            if c_close >= c_open and rsi >= 52.0 and rsi <= 78.0 and d5_live >= 6.0:
+                                last_m1_eval = {"decision": "BUY", "regime": "1DIR_UP", "reason": "QUICK_1DIR_BUY", "sl_dist": cfg["sl_dist"]}
+                            else:
+                                last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_UP", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% RSI:{rsi:.0f})"}
+                        elif one_dir_dn:
+                            if c_close <= c_open and rsi <= 48.0 and rsi >= 22.0 and d5_live <= -6.0:
+                                last_m1_eval = {"decision": "SELL", "regime": "1DIR_DN", "reason": "QUICK_1DIR_SELL", "sl_dist": cfg["sl_dist"]}
+                            else:
+                                last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_DN", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% RSI:{rsi:.0f})"}
+                        else:
+                            # 2. Sideways Range Quick Bounce (15-bar high/low)
+                            rng_hi = max(highs[-16:-1])
+                            rng_lo = min(lows[-16:-1])
+                            rng_sp = max(0.50, rng_hi - rng_lo)
+                            near_sup = min(c_low, lows[-2]) <= (rng_lo + rng_sp * 0.25)
+                            near_res = max(c_high, highs[-2]) >= (rng_hi - rng_sp * 0.25)
+                            if near_sup and c_close >= c_open and d5_live >= 6.0:
+                                last_m1_eval = {"decision": "BUY", "regime": "SIDEWAYS", "reason": "QUICK_SIDE_BUY", "sl_dist": cfg["sl_dist"]}
+                            elif near_res and c_close <= c_open and d5_live <= -6.0:
+                                last_m1_eval = {"decision": "SELL", "regime": "SIDEWAYS", "reason": "QUICK_SIDE_SELL", "sl_dist": cfg["sl_dist"]}
+                            else:
+                                last_m1_eval = {"decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"MID_RNG(${rng_lo:.1f}-${rng_hi:.1f})"}
 
                 all_at_be = all(is_position_at_be(p) for p in positions)
                 all_healthy = all(p.profit >= -1.50 for p in positions)
