@@ -406,6 +406,14 @@ export interface HeatmapLevel {
   tag?: string;
 }
 
+export interface HeatmapWall {
+  price: number;
+  intensity: number; // 0-100
+  label: string;
+  distanceDollars: number;
+  side: 'BUY_WALL' | 'SELL_WALL';
+}
+
 export interface VolumeHeatmapSummary {
   pocPrice: number;
   vahPrice: number;
@@ -416,6 +424,13 @@ export interface VolumeHeatmapSummary {
   volumeSpikeConfirmed: boolean;
   deltaBias: 'BULLISH_ABSORPTION' | 'BEARISH_ABSORPTION' | 'NEUTRAL';
   netDeltaPct: number;
+  valueAreaPosition: 'ABOVE_VAH' | 'IN_VALUE_AREA' | 'BELOW_VAL';
+  nearestBuyWall: HeatmapWall | null;
+  nearestSellWall: HeatmapWall | null;
+  magnetDirection: 'UP_TO_BSL' | 'DOWN_TO_SSL' | 'POC_PINNED';
+  entryHeatConfluence: boolean;
+  entryHeatNote: string;
+  clearAnalysis: string;
   levels: HeatmapLevel[];
   summaryText: string;
 }
@@ -3989,7 +4004,7 @@ export function analyzeGoldCandles(
     if (b.high > hmMax) hmMax = b.high;
   }
   const hmSpan = Math.max(atr * 0.5, hmMax - hmMin);
-  const binCount = 22;
+  const binCount = 30;
   const binSize = hmSpan / binCount;
   const bins = Array.from({ length: binCount }, (_, idx) => {
     const pLow = roundPrice(hmMin + idx * binSize);
@@ -4110,6 +4125,102 @@ export function analyzeGoldCandles(
   );
   const volumeSpikeConfirmed = relativeVolume >= 1.25 || nearHeatNode;
 
+  const valueAreaPosition: VolumeHeatmapSummary['valueAreaPosition'] =
+    currentPrice > vahPrice
+      ? 'ABOVE_VAH'
+      : currentPrice < valPrice
+      ? 'BELOW_VAL'
+      : 'IN_VALUE_AREA';
+
+  const wallMinGap = Math.max(atr * 0.12, binSize * 0.6);
+  const sellWallCandidates = bins
+    .filter((b) => b.midPrice > currentPrice + wallMinGap && b.heatIntensity >= 52)
+    .sort((a, b) => {
+      const scoreA = a.heatIntensity * 1.15 - ((a.midPrice - currentPrice) / Math.max(0.5, atr)) * 6;
+      const scoreB = b.heatIntensity * 1.15 - ((b.midPrice - currentPrice) / Math.max(0.5, atr)) * 6;
+      return scoreB - scoreA;
+    });
+  const buyWallCandidates = bins
+    .filter((b) => b.midPrice < currentPrice - wallMinGap && b.heatIntensity >= 52)
+    .sort((a, b) => {
+      const scoreA = a.heatIntensity * 1.15 - ((currentPrice - a.midPrice) / Math.max(0.5, atr)) * 6;
+      const scoreB = b.heatIntensity * 1.15 - ((currentPrice - b.midPrice) / Math.max(0.5, atr)) * 6;
+      return scoreB - scoreA;
+    });
+
+  const topSellBin = sellWallCandidates[0] || null;
+  const topBuyBin = buyWallCandidates[0] || null;
+
+  const nearestSellWall: HeatmapWall | null = topSellBin
+    ? {
+        price: topSellBin.midPrice,
+        intensity: topSellBin.heatIntensity,
+        label: topSellBin.tag && topSellBin.tag !== 'HVN' ? topSellBin.tag : 'BSL SELL WALL',
+        distanceDollars: roundPrice(topSellBin.midPrice - currentPrice),
+        side: 'SELL_WALL',
+      }
+    : null;
+
+  const nearestBuyWall: HeatmapWall | null = topBuyBin
+    ? {
+        price: topBuyBin.midPrice,
+        intensity: topBuyBin.heatIntensity,
+        label: topBuyBin.tag && topBuyBin.tag !== 'HVN' ? topBuyBin.tag : 'SSL BUY WALL',
+        distanceDollars: roundPrice(currentPrice - topBuyBin.midPrice),
+        side: 'BUY_WALL',
+      }
+    : null;
+
+  let magnetDirection: VolumeHeatmapSummary['magnetDirection'] = 'POC_PINNED';
+  if (Math.abs(currentPrice - pocPrice) <= atr * 0.3 && deltaBias === 'NEUTRAL') {
+    magnetDirection = 'POC_PINNED';
+  } else if (deltaBias === 'BULLISH_ABSORPTION' && nearestSellWall) {
+    magnetDirection = 'UP_TO_BSL';
+  } else if (deltaBias === 'BEARISH_ABSORPTION' && nearestBuyWall) {
+    magnetDirection = 'DOWN_TO_SSL';
+  } else if (nearestSellWall && nearestBuyWall) {
+    magnetDirection =
+      nearestSellWall.intensity - nearestSellWall.distanceDollars * 1.5 >=
+      nearestBuyWall.intensity - nearestBuyWall.distanceDollars * 1.5
+        ? 'UP_TO_BSL'
+        : 'DOWN_TO_SSL';
+  } else if (nearestSellWall) {
+    magnetDirection = 'UP_TO_BSL';
+  } else if (nearestBuyWall) {
+    magnetDirection = 'DOWN_TO_SSL';
+  }
+
+  const refEntryPrice = Number(waitPullbackEntry || currentPrice);
+  const matchingEntryBin = bins
+    .filter((b) => b.heatIntensity >= 62 && Math.abs(refEntryPrice - b.midPrice) <= Math.max(atr * 0.55, binSize * 1.2))
+    .sort((a, b) => b.heatIntensity - a.heatIntensity)[0];
+  const entryHeatConfluence = Boolean(matchingEntryBin) || Math.abs(refEntryPrice - pocPrice) <= atr * 0.45;
+  const entryHeatNote = matchingEntryBin
+    ? `Entry aligns with ${matchingEntryBin.isPoc ? 'POC' : matchingEntryBin.tag || 'HVN'} ${matchingEntryBin.midPrice.toFixed(2)} (${matchingEntryBin.heatIntensity}% heat)`
+    : Math.abs(refEntryPrice - pocPrice) <= atr * 0.45
+    ? `Entry sits near POC ${pocPrice.toFixed(2)}`
+    : 'Entry outside major HVN — rely on FVG/OB structure';
+
+  const posText =
+    valueAreaPosition === 'ABOVE_VAH'
+      ? `Above VAH (${vahPrice.toFixed(2)}) Premium`
+      : valueAreaPosition === 'BELOW_VAL'
+      ? `Below VAL (${valPrice.toFixed(2)}) Discount`
+      : `Inside Value Area (${valPrice.toFixed(2)}–${vahPrice.toFixed(2)})`;
+  const magnetText =
+    magnetDirection === 'UP_TO_BSL' && nearestSellWall
+      ? `Magnet pulling UP → ${nearestSellWall.label} ${nearestSellWall.price.toFixed(2)} (${nearestSellWall.intensity}% heat)`
+      : magnetDirection === 'DOWN_TO_SSL' && nearestBuyWall
+      ? `Magnet pulling DOWN → ${nearestBuyWall.label} ${nearestBuyWall.price.toFixed(2)} (${nearestBuyWall.intensity}% heat)`
+      : `Price pinned near POC ${pocPrice.toFixed(2)} equilibrium`;
+  const flowText =
+    deltaBias === 'BULLISH_ABSORPTION'
+      ? `Bullish Absorption (+${netDeltaPct}% Δ)`
+      : deltaBias === 'BEARISH_ABSORPTION'
+      ? `Bearish Absorption (${netDeltaPct}% Δ)`
+      : `Balanced Flow (${netDeltaPct >= 0 ? '+' : ''}${netDeltaPct}% Δ)`;
+  const clearAnalysis = `${posText} • ${magnetText} • ${flowText}`;
+
   const volumeHeatmap: VolumeHeatmapSummary = {
     pocPrice,
     vahPrice,
@@ -4120,8 +4231,15 @@ export function analyzeGoldCandles(
     volumeSpikeConfirmed,
     deltaBias,
     netDeltaPct,
+    valueAreaPosition,
+    nearestBuyWall,
+    nearestSellWall,
+    magnetDirection,
+    entryHeatConfluence,
+    entryHeatNote,
+    clearAnalysis,
     levels: bins,
-    summaryText: `POC $${pocPrice.toFixed(2)} • RelVol ${relativeVolume.toFixed(2)}x • Delta ${netDeltaPct >= 0 ? '+' : ''}${netDeltaPct}% (${deltaBias.replace('_', ' ')})`,
+    summaryText: `POC ${pocPrice.toFixed(2)} • RelVol ${relativeVolume.toFixed(2)}x • Delta ${netDeltaPct >= 0 ? '+' : ''}${netDeltaPct}% (${deltaBias.replace('_', ' ')})`,
   };
 
   const smcSuiteRef = evalRes.ict.sweepBosFvgPro?.smcSuite;

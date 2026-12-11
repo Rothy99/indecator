@@ -579,6 +579,22 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <span id="conf5HeatmapMeta" class="ml-auto text-slate-400 font-bold shrink-0 whitespace-nowrap pl-2">POC -- • Vol --</span>
           </div>
 
+          <!-- Clear Institutional Liquidity Heatmap Analysis Panel -->
+          <div id="heatmapAnalysisBar" class="flex flex-col gap-1 py-1.5 px-2.5 rounded-lg bg-slate-950/90 border border-amber-500/25 text-[10px] mono shrink-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-black shrink-0">🔥 HEATMAP</span>
+              <span id="hmPosBadge" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0">VALUE AREA</span>
+              <span id="hmPocVahVal" class="text-slate-300 font-bold shrink-0">POC -- · VAH -- · VAL --</span>
+              <span id="hmSellWallBadge" class="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/35 font-bold shrink-0">🔴 BSL Wall --</span>
+              <span id="hmBuyWallBadge" class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 font-bold shrink-0">🟢 SSL Wall --</span>
+              <span id="hmFlowBadge" class="ml-auto px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0">Δ 0%</span>
+            </div>
+            <div class="flex items-center justify-between gap-2 text-[10px] text-slate-300">
+              <span id="hmClearVerdict" class="truncate">Analyzing institutional volume profile & liquidity walls...</span>
+              <span id="hmEntryConfluenceBadge" class="px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 font-bold shrink-0 whitespace-nowrap">Heat Check</span>
+            </div>
+          </div>
+
           <!-- Big Pro Chart Canvas -->
           <div id="priceChart" style="touch-action: pan-y;" class="w-full h-[430px] sm:h-[580px] lg:h-[650px] rounded-lg overflow-hidden bg-white border border-slate-200 transition-all relative"></div>
         </div>
@@ -3382,10 +3398,45 @@ TELEGRAM_MIN_SCORE=90</pre>
 
             const activeCounts = { fvg: 0, ifvg: 0, ob: 0, bos: 0, mss: 0, sweep: 0, cisd: 0 };
 
-            // --- LAYER 0: Liquidity Heatmap & Volume Profile (POC / HVN / Liquidity Clusters) ---
+            // --- LAYER 0: Institutional Liquidity Heatmap & Volume Profile (POC / VAH-VAL / Thermal BSL-SSL Walls) ---
             const hm = currentAnalysis && currentAnalysis.volumeHeatmap;
             if (showHeatmap && hm && Array.isArray(hm.levels) && hm.levels.length > 0) {
-              const maxBarW = Math.min(isMobCanvas ? 58 : 118, Math.round(plotWidth * 0.16));
+              const maxBarW = Math.min(isMobCanvas ? 62 : 132, Math.round(plotWidth * 0.18));
+              const livePx = Number(lastV && lastV.close ? lastV.close : (currentAnalysis && currentAnalysis.currentPrice) || 0);
+
+              // 0A. Subtle Value Area (VAH - VAL) ribbon on right profile margin
+              const yVah = hm.vahPrice ? resolveY(hm.vahPrice) : null;
+              const yVal = hm.valPrice ? resolveY(hm.valPrice) : null;
+              if (yVah !== null && yVal !== null) {
+                const vaTop = Math.max(topSafeY, Math.min(yVah, yVal));
+                const vaBot = Math.min(plotHeight - 4, Math.max(yVah, yVal));
+                if (vaBot > vaTop + 4) {
+                  ctx.fillStyle = 'rgba(99, 102, 241, 0.045)';
+                  ctx.fillRect(plotWidth - maxBarW - 6, vaTop, maxBarW + 4, vaBot - vaTop);
+                }
+                if (!isMobCanvas) {
+                  ctx.strokeStyle = 'rgba(100, 116, 139, 0.32)';
+                  ctx.lineWidth = 1;
+                  ctx.setLineDash([2, 4]);
+                  if (yVah >= topSafeY && yVah <= plotHeight - 6) {
+                    ctx.beginPath();
+                    ctx.moveTo(plotWidth - maxBarW - 28, Math.round(yVah) + 0.5);
+                    ctx.lineTo(plotWidth - 2, Math.round(yVah) + 0.5);
+                    ctx.stroke();
+                    drawCleanTag('VAH ' + Number(hm.vahPrice).toFixed(2), plotWidth - maxBarW - 32, yVah + 3, '#64748b', 'right', false, false, 'rgba(255,255,255,0.82)');
+                  }
+                  if (yVal >= topSafeY && yVal <= plotHeight - 6) {
+                    ctx.beginPath();
+                    ctx.moveTo(plotWidth - maxBarW - 28, Math.round(yVal) + 0.5);
+                    ctx.lineTo(plotWidth - 2, Math.round(yVal) + 0.5);
+                    ctx.stroke();
+                    drawCleanTag('VAL ' + Number(hm.valPrice).toFixed(2), plotWidth - maxBarW - 32, yVal + 3, '#64748b', 'right', false, false, 'rgba(255,255,255,0.82)');
+                  }
+                  ctx.setLineDash([]);
+                }
+              }
+
+              // 0B. Thermal Liquidity Bands + Volume Profile Histogram with Buy/Sell Delta Split
               for (const lv of hm.levels) {
                 const yHi = resolveY(lv.priceHigh);
                 const yLo = resolveY(lv.priceLow);
@@ -3397,29 +3448,100 @@ TELEGRAM_MIN_SCORE=90</pre>
                 const intensity = Math.max(0.08, Math.min(1, (lv.heatIntensity || 10) / 100));
                 const barW = Math.max(6, Math.round(maxBarW * intensity));
                 const barX = plotWidth - barW - 2;
+                const isAbovePrice = livePx > 0 && lv.midPrice > livePx;
+                const totalVol = Math.max(1, Number(lv.totalVolume || 1));
+                const buyFrac = Math.max(0.1, Math.min(0.9, Number(lv.buyVolume || 0) / totalVol));
 
+                // Full-width subtle thermal liquidity glow for major heat walls (>= 72% heat or POC)
                 if (lv.isPoc) {
-                  // POC gold heat bar + subtle full-width POC line
-                  ctx.fillStyle = 'rgba(245, 158, 11, 0.32)';
+                  ctx.fillStyle = 'rgba(245, 158, 11, 0.09)';
+                  ctx.fillRect(6, yTop, plotWidth - 8, barH);
+                } else if (lv.heatIntensity >= 72) {
+                  const glowAlpha = (0.04 + (intensity - 0.7) * 0.18).toFixed(3);
+                  ctx.fillStyle = isAbovePrice
+                    ? 'rgba(225, 29, 72, ' + glowAlpha + ')'
+                    : 'rgba(13, 148, 136, ' + glowAlpha + ')';
+                  ctx.fillRect(6, yTop, plotWidth - 8, barH);
+                }
+
+                // Right-side profile bar (color-coded by Buy/Sell liquidity side + heat)
+                if (lv.isPoc) {
+                  ctx.fillStyle = 'rgba(245, 158, 11, 0.42)';
                   ctx.fillRect(barX, yTop, barW, barH);
                   const yPoc = Math.round(yTop + barH / 2) + 0.5;
-                  ctx.strokeStyle = 'rgba(217, 119, 6, 0.45)';
-                  ctx.lineWidth = 1;
-                  ctx.setLineDash([4, 4]);
+                  ctx.strokeStyle = 'rgba(217, 119, 6, 0.62)';
+                  ctx.lineWidth = 1.25;
+                  ctx.setLineDash([5, 4]);
                   ctx.beginPath();
                   ctx.moveTo(8, yPoc);
                   ctx.lineTo(plotWidth - 2, yPoc);
                   ctx.stroke();
                   ctx.setLineDash([]);
                   if (!isMobCanvas) {
-                    drawCleanTag('POC ' + Number(hm.pocPrice || 0).toFixed(2), 16, yPoc - 3, '#b45309', 'left', false, true, 'rgba(255,255,255,0.88)');
+                    drawCleanTag('🔥 POC ' + Number(hm.pocPrice || 0).toFixed(2), 14, yPoc - 3, '#b45309', 'left', false, true, 'rgba(255,251,235,0.92)');
                   }
                 } else if (lv.isHvn || lv.heatIntensity >= 65) {
-                  ctx.fillStyle = lv.delta >= 0 ? 'rgba(245, 158, 11, 0.22)' : 'rgba(225, 29, 72, 0.18)';
+                  // High-Volume Node / Liquidity Wall bar with buy/sell delta split
+                  const buyW = Math.round(barW * buyFrac);
+                  const sellW = Math.max(1, barW - buyW);
+                  ctx.fillStyle = isAbovePrice ? 'rgba(225, 29, 72, 0.28)' : 'rgba(13, 148, 136, 0.28)';
                   ctx.fillRect(barX, yTop, barW, barH);
+                  // Highlight dominant delta tip on inner left edge
+                  ctx.fillStyle = lv.delta >= 0 ? 'rgba(16, 185, 129, 0.55)' : 'rgba(244, 63, 94, 0.55)';
+                  ctx.fillRect(barX, yTop, Math.min(4, lv.delta >= 0 ? buyW : sellW), barH);
                 } else {
-                  ctx.fillStyle = lv.delta >= 0 ? 'rgba(13, 148, 136, 0.10)' : 'rgba(100, 116, 139, 0.10)';
+                  ctx.fillStyle = lv.delta >= 0 ? 'rgba(13, 148, 136, 0.12)' : 'rgba(148, 163, 184, 0.14)';
                   ctx.fillRect(barX, yTop, barW, barH);
+                }
+              }
+
+              // 0C. Crisp Dashed Callouts for Top BSL Sell Wall (Above) & Top SSL Buy Wall (Below)
+              if (!isMobCanvas && hm.nearestSellWall && hm.nearestSellWall.price) {
+                const ySw = resolveY(hm.nearestSellWall.price);
+                if (ySw !== null && ySw >= topSafeY + 6 && ySw <= plotHeight - 10) {
+                  const yLine = Math.round(ySw) + 0.5;
+                  ctx.strokeStyle = 'rgba(225, 29, 72, 0.48)';
+                  ctx.lineWidth = 1;
+                  ctx.setLineDash([3, 3]);
+                  ctx.beginPath();
+                  ctx.moveTo(8, yLine);
+                  ctx.lineTo(plotWidth - 2, yLine);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                  drawCleanTag(
+                    '🔴 ' + hm.nearestSellWall.label + ' ' + Number(hm.nearestSellWall.price).toFixed(2) + ' (' + hm.nearestSellWall.intensity + '%)',
+                    14,
+                    yLine - 3,
+                    '#be123c',
+                    'left',
+                    false,
+                    true,
+                    'rgba(255,241,242,0.92)'
+                  );
+                }
+              }
+              if (!isMobCanvas && hm.nearestBuyWall && hm.nearestBuyWall.price) {
+                const yBw = resolveY(hm.nearestBuyWall.price);
+                if (yBw !== null && yBw >= topSafeY + 6 && yBw <= plotHeight - 10) {
+                  const yLine = Math.round(yBw) + 0.5;
+                  ctx.strokeStyle = 'rgba(13, 148, 136, 0.50)';
+                  ctx.lineWidth = 1;
+                  ctx.setLineDash([3, 3]);
+                  ctx.beginPath();
+                  ctx.moveTo(8, yLine);
+                  ctx.lineTo(plotWidth - 2, yLine);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                  drawCleanTag(
+                    '🟢 ' + hm.nearestBuyWall.label + ' ' + Number(hm.nearestBuyWall.price).toFixed(2) + ' (' + hm.nearestBuyWall.intensity + '%)',
+                    14,
+                    yLine - 3,
+                    '#0f766e',
+                    'left',
+                    false,
+                    true,
+                    'rgba(240,253,250,0.92)'
+                  );
                 }
               }
             }
@@ -5263,6 +5385,77 @@ TELEGRAM_MIN_SCORE=90</pre>
         const dSign = hm.netDeltaPct >= 0 ? '+' : '';
         metaEl.textContent = 'POC $' + Number(hm.pocPrice || 0).toFixed(2) + ' • Vol ' + Number(hm.relativeVolume || 1).toFixed(2) + 'x • Δ ' + dSign + hm.netDeltaPct + '%';
         metaEl.className = 'ml-auto font-bold shrink-0 whitespace-nowrap pl-2 ' + (hm.volumeSpikeConfirmed ? 'text-amber-300' : 'text-slate-400');
+      }
+
+      // Update Clear Institutional Liquidity Heatmap Analysis Panel
+      if (hm) {
+        const posEl = document.getElementById('hmPosBadge');
+        const pvvEl = document.getElementById('hmPocVahVal');
+        const swEl = document.getElementById('hmSellWallBadge');
+        const bwEl = document.getElementById('hmBuyWallBadge');
+        const flEl = document.getElementById('hmFlowBadge');
+        const vEl = document.getElementById('hmClearVerdict');
+        const ecEl = document.getElementById('hmEntryConfluenceBadge');
+
+        if (posEl) {
+          const vp = hm.valueAreaPosition || 'IN_VALUE_AREA';
+          if (vp === 'ABOVE_VAH') {
+            posEl.textContent = 'ABOVE VAH (PREMIUM)';
+            posEl.className = 'px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-black shrink-0';
+          } else if (vp === 'BELOW_VAL') {
+            posEl.textContent = 'BELOW VAL (DISCOUNT)';
+            posEl.className = 'px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black shrink-0';
+          } else {
+            posEl.textContent = 'IN VALUE AREA';
+            posEl.className = 'px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-bold shrink-0';
+          }
+        }
+        if (pvvEl) {
+          pvvEl.textContent =
+            'POC $' + Number(hm.pocPrice || 0).toFixed(2) +
+            ' · VAH $' + Number(hm.vahPrice || 0).toFixed(2) +
+            ' · VAL $' + Number(hm.valPrice || 0).toFixed(2);
+        }
+        if (swEl) {
+          const sw = hm.nearestSellWall;
+          swEl.textContent = sw
+            ? '🔴 ' + sw.label + ' $' + Number(sw.price).toFixed(2) + ' (' + sw.intensity + '% · +$' + Number(sw.distanceDollars).toFixed(1) + ')'
+            : '🔴 Sell Wall: Clear Above';
+        }
+        if (bwEl) {
+          const bw = hm.nearestBuyWall;
+          bwEl.textContent = bw
+            ? '🟢 ' + bw.label + ' $' + Number(bw.price).toFixed(2) + ' (' + bw.intensity + '% · -$' + Number(bw.distanceDollars).toFixed(1) + ')'
+            : '🟢 Buy Wall: Clear Below';
+        }
+        if (flEl) {
+          const dSign = hm.netDeltaPct >= 0 ? '+' : '';
+          const flowLabel =
+            hm.deltaBias === 'BULLISH_ABSORPTION'
+              ? 'BULL ABSORB'
+              : hm.deltaBias === 'BEARISH_ABSORPTION'
+              ? 'BEAR ABSORB'
+              : 'BALANCED';
+          flEl.textContent = flowLabel + ' ' + dSign + hm.netDeltaPct + '% Δ · ' + Number(hm.relativeVolume || 1).toFixed(2) + 'x Vol';
+          flEl.className =
+            hm.deltaBias === 'BULLISH_ABSORPTION'
+              ? 'ml-auto px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black shrink-0'
+              : hm.deltaBias === 'BEARISH_ABSORPTION'
+              ? 'ml-auto px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-black shrink-0'
+              : 'ml-auto px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0';
+        }
+        if (vEl) {
+          vEl.textContent = hm.clearAnalysis || hm.summaryText || 'Heatmap synced';
+        }
+        if (ecEl) {
+          if (hm.entryHeatConfluence) {
+            ecEl.textContent = '✓ ' + (hm.entryHeatNote || 'Entry on Heat Node');
+            ecEl.className = 'px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-black shrink-0 whitespace-nowrap';
+          } else {
+            ecEl.textContent = '○ ' + (hm.entryHeatNote || 'Structure Entry');
+            ecEl.className = 'px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 font-semibold shrink-0 whitespace-nowrap';
+          }
+        }
       }
     }
 
