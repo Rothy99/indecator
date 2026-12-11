@@ -2782,14 +2782,15 @@ export function resolveLockedChartSetup(params: {
   if (bestFvg) {
     zoneTop = roundSym(Math.max(bestFvg.high, bestFvg.low));
     zoneBottom = roundSym(Math.min(bestFvg.high, bestFvg.low));
-    entry = roundSym(bestFvg.cePrice || (zoneTop + zoneBottom) / 2);
-    zoneType = isLongBias ? '+FVG CE 50%' : '-FVG CE 50%';
+    // Institutional Proximal 25% FVG Entry (triggers earlier right at FVG reaction instead of missing deep 50% CE)
+    entry = roundSym(isLongBias ? (zoneTop - (zoneTop - zoneBottom) * 0.25) : (zoneBottom + (zoneTop - zoneBottom) * 0.25));
+    zoneType = isLongBias ? '+FVG Proximal' : '-FVG Proximal';
     anchorTime = bestFvg.time;
     reason = `Locked ${dir} at ${zoneType} (${zoneBottom.toFixed(2)} – ${zoneTop.toFixed(2)})`;
   } else if (bestIfvg) {
     zoneTop = roundSym(Math.max(bestIfvg.high, bestIfvg.low));
     zoneBottom = roundSym(Math.min(bestIfvg.high, bestIfvg.low));
-    entry = roundSym(bestIfvg.cePrice || (zoneTop + zoneBottom) / 2);
+    entry = roundSym(isLongBias ? (zoneTop - (zoneTop - zoneBottom) * 0.25) : (zoneBottom + (zoneTop - zoneBottom) * 0.25));
     zoneType = isLongBias ? '+iFVG' : '-iFVG';
     anchorTime = bestIfvg.time;
     reason = `Locked ${dir} at Inversion ${zoneType} (${zoneBottom.toFixed(2)} – ${zoneTop.toFixed(2)})`;

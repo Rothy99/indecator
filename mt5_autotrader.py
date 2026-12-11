@@ -50,12 +50,12 @@ MAGIC_SWING = 992605
 MAGIC_SCALP_5M = 992606
 
 MAX_SPREAD_POINTS = 3.50            # $3.50 (35 pips) max spread guard for Gold
-MARKET_TAP_TOLERANCE = 0.35         # Enter Market if live price is within $0.35 of locked POI
+MARKET_TAP_TOLERANCE = 0.60         # Enter Market if live price is within $0.60 of locked POI
 MIN_HIGH_CONF_PCT = 85.0            # Strictly 85%+ High-Confidence Entries (Grade A+ ONLY)
 TP1_BE_PROFIT_PCT = 0.10            # When TP1 is hit -> set SL to BE + 10% of TP1 profit
 NEAR_TP2_PROGRESS = 0.70            # When price reaches 70% from TP1 -> TP2 -> move SL to TP1
 FAST_TICK_SEC = 0.25                # Check TP1 / Near-TP2 SL locks every 0.25s (4x per second)
-SIGNAL_POLL_SEC = 1.50              # Poll Indecator MTF signals every 1.5s
+SIGNAL_POLL_SEC = 0.75              # Fast 0.75s Web Indecator sync (2x faster entries!)
 POST_SL_COOLDOWN_SEC = 15 * 60      # 15-minute cooldown after any SL hit
 MAX_CONSECUTIVE_LOSSES = 10
 RSI_OVERBOUGHT_MAX = 72.0           # Block chasing BUY tops above RSI 72
@@ -341,12 +341,13 @@ def place_lane_order(broker_sym, lane, tf, setup, state):
     live_price = tick.ask if is_buy else tick.bid
     dist_to_entry = abs(live_price - entry)
 
-    # Real-time 1:1 Web Indecator mirror: if Web already ACTIVATED and price is within $2.00 of entry (and safe before TP1), enter Market immediately!
+    # Real-time 1:1 Web Indecator mirror: if Web already ACTIVATED and price is within 0.60R of entry (before +0.8R/TP1), enter Market immediately!
     web_active = bool(setup.get("is_activated"))
-    before_tp1 = (live_price < tp1 - 1.50) if is_buy else (live_price > tp1 + 1.50)
+    before_tp1 = (live_price < tp1 - 2.00) if is_buy else (live_price > tp1 + 2.00)
     safe_from_sl = (live_price > sl + risk_dist * 0.45) if is_buy else (live_price < sl - risk_dist * 0.45)
+    catchup_max = max(2.50, round(risk_dist * 0.60, 2))
 
-    use_market = (dist_to_entry <= MARKET_TAP_TOLERANCE) or (web_active and dist_to_entry <= 2.50 and before_tp1 and safe_from_sl)
+    use_market = (dist_to_entry <= MARKET_TAP_TOLERANCE) or (web_active and dist_to_entry <= catchup_max and before_tp1 and safe_from_sl)
     if not use_market:
         if is_buy and entry >= tick.ask:
             if safe_from_sl:
