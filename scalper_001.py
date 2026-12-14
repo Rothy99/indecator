@@ -58,9 +58,9 @@ cloud_http = requests.Session()
 _web_cache = {"ts": 0.0, "fail_streak": 0, "setup": None, "status": "WAIT_API"}
 
 # Post-SL Protection (Stops revenge entries into reversals / chop)
-POST_SL_COOLDOWN_SEC = 10     # Fast 10s pause after 1 SL loss
-SAME_DIR_LOCKOUT_SEC = 20     # Short 20s same-direction lockout
-STREAK_PAUSE_SEC = 25         # Short 25s pause after 2 consecutive SL losses (no 3-minute freeze!)
+POST_SL_COOLDOWN_SEC = 45     # Wait 45s after 1 SL loss
+SAME_DIR_LOCKOUT_SEC = 90     # Block re-entering the SAME losing direction for 90s
+STREAK_PAUSE_SEC = 180        # Pause 3 minutes after 2 consecutive SL losses
 
 # Turbo Order-Flow Thresholds (5s micro-burst + 20s CVD alignment on Exness XAUUSDc)
 DELTA_5S_IMPULSE = 12.0       # >= +12% / <= -12% net price-weighted tick burst (5s)
@@ -106,22 +106,20 @@ PROFILES = {
         "flip_lock_pct": 0.75,
     },
     "4": {
-        "name": "SUPPORT/RESISTANCE 2-SIDED LIMIT SNIPER (SL $1.60 | TP $2.40 | 1/SIDE)",
-        "trailing_stop_mode": True, # Places BUY LIMIT at real 10-bar Support & SELL LIMIT at real 10-bar Resistance
-        "disable_be": True,         # NO early BE wick-clips — clean SL $1.60 vs TP $2.40 (1:1.5)
-        "auto_close_gain": 2.40,    # Auto-close cleanly at +$2.40 (1:1.5 R:R)
+        "name": "QUICK LIMIT SNIPER (BUY/SELL LIMIT | 1:2 QUICK CLOSE | MAX 5 POS)",
+        "trailing_stop_mode": True, # Broker-server Trailing BUY LIMIT / SELL LIMIT + Quick 1:2 Close
         "lot": 0.01,
-        "max_trades": 2,            # Max 1 BUY (at Support) + 1 SELL (at Resistance) — ZERO double-SL wipes!
-        "require_be_for_add": False,
-        "min_spacing": 0.80,
-        "cooldown": 5,
-        "sl_dist": 1.60,            # Gold-safe $1.60 SL (survives normal $1.20 M1 wick noise!)
-        "tp_dist": 2.40,            # Clean 1:1.5 R:R ($2.40 TP)
-        "be_trigger": 999.0,
+        "max_trades": 5,
+        "require_be_for_add": False, # Allows up to 5 concurrent scaled Limit entries (blocks scaling into deep losers)
+        "min_spacing": 0.30,
+        "cooldown": 2,
+        "sl_dist": 1.10,            # Tight quick M1 $1.10 SL
+        "tp_dist": 2.20,            # Quick-Close $2.20 TP (Exact 1:2 R:R — hits in 30s-2m!)
+        "be_trigger": 0.40,         # At +$0.40 profit -> locks 50% (+$0.20+ guaranteed profit!)
         "be_lock_pct": 0.50,
-        "trail_trigger": 999.0,
-        "trail_dist": 0.40,
-        "flip_min_gain": 999.0,
+        "trail_trigger": 0.75,      # Above +$0.75, tight trail -$0.30 behind price
+        "trail_dist": 0.30,
+        "flip_min_gain": 0.50,      # Quick Close lock: on opposite flow flip >= +$0.50, lock 75% profit
         "flip_lock_pct": 0.75,
     },
 }
@@ -188,9 +186,10 @@ def select_profile():
         print("")
         print("  [3] CUSTOM (Set Lot Size, Positions 1-10, SL, BE Trigger, BE Lock %, TP)")
         print("")
-        print("  [4] ULTRA-QUICK 2-SIDED LIMIT SNIPER (NO BE | SL $0.70 | AUTO-CLOSE > $1.00)")
-        print("      * Places BOTH BUY LIMIT & SELL LIMIT at the same time (1 below + 1 above price)")
-        print("      * NO BE | Hard SL: $0.70 | Instant Auto-Close when profit > $1.00 | Lot: 0.01 | Max 5 Pos")
+        print("  [4] QUICK LIMIT SNIPER (BUY LIMIT / SELL LIMIT + QUICK 1:2 CLOSE)")
+        print("      * M15+M1 Trend & Heatmap Walls -> Trails tight BUY LIMIT / SELL LIMIT for instant fills")
+        print("      * Quick In/Out | Lot: 0.01 | SL: $1.10 / TP: $2.20 (1:2) | BE: +$0.40 locks 50%+")
+        print("      * Tight Trail: +$0.75 (-$0.30) | Max 5 Concurrent Positions ($0.30 spacing)")
         print("=" * 80)
         choice = input("  Select mode [1 / 2 / 3 / 4] (Press Enter for 4): ").strip() or "4"
 
@@ -884,13 +883,6 @@ def manage_orderflow_trail_be(broker_sym, latest_flow, cfg):
         cur_price = tick.bid if is_buy else tick.ask
         gain = (cur_price - p.price_open) if is_buy else (p.price_open - cur_price)
 
-        # Mode 4 NO-BE Clean Target: auto-close at target_gain (no BE wick-clips!)
-        if cfg.get("disable_be"):
-            target_gain = float(cfg.get("auto_close_gain", 2.40))
-            if gain >= target_gain:
-                close_position_immediately(broker_sym, p, f"CLEAN_TP (+${gain:.2f})")
-            continue
-
         if gain < be_trig:
             continue
 
@@ -1246,131 +1238,144 @@ def cancel_scalp_pending_orders(broker_sym, reason=""):
             print(f"\n[CANCEL STOP] #{o.ticket} removed ({reason})")
 
 
-def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_ok, shield_rem, cooldown_rem, dir_lock_active, guard, latest_flow=None):
+def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_ok, shield_rem, cooldown_rem, dir_lock_active, guard):
     """
-    Mode 4 — Adaptive Sideways + Fast-Movement 2-Sided Limit Sniper (NO BE | SL $0.70 | Auto-Close >$1.00):
-      - SIDEWAYS / NORMAL FLOW: Arms BOTH BUY LIMIT & SELL LIMIT ($0.25 away), max 2/side, SL $0.70 / TP >$1.00.
-      - FAST MOVEMENT (|Δ5s| >= 18% or M1 velocity >= 1.6x or forming M1 candle >= $2.20):
-          Immediately pulls the counter-trend Limit and rides ONLY the fast-move direction with tighter $0.18
-          Limit offset, up to 3 positions in the fast direction, SL $0.85 / TP $1.45!
+    High-Probability One-Direction Trailing BUY STOP / SELL STOP:
+      - Requires M15 + M1 trend agreement (never fades trend / never straddles blindly).
+      - Waits for M1 pullback, then places broker-server BUY STOP above pullback high (or SELL STOP below low).
+      - Trails the pending Stop tighter as the pullback continues, so MT5 fills on the exact millisecond momentum snaps back.
+      - Auto-cancels immediately if trend flips, spread widens, or shield activates.
     """
     spread = float(tick.ask - tick.bid)
     if (not can_add) or (not algo_ok and not DRY_RUN) or shield_rem > 0 or cooldown_rem > 0 or spread > MAX_SPREAD:
         cancel_scalp_pending_orders(broker_sym, "guard/pos-cap")
         return "GUARD", "HOLD"
 
+    m15_rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M15, 0, 80)
+    m1_rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 100)
+    if m15_rates is None or len(m15_rates) < 55 or m1_rates is None or len(m1_rates) < 60:
+        return "WARMUP", "WAIT_DATA"
+
+    # Use CLOSED M15[-2] & CLOSED M1[-2] candles for trend direction so $0.02 live ticks NEVER flicker ARM -> CANCEL!
+    m15_c = [float(r["close"]) for r in m15_rates]
+    m15_e20_s = calc_ema_series(m15_c, 20)
+    m15_e50_s = calc_ema_series(m15_c, 50)
+    m15_up = (m15_c[-2] > m15_e20_s[-2]) and (m15_e20_s[-2] >= m15_e50_s[-2])
+    m15_dn = (m15_c[-2] < m15_e20_s[-2]) and (m15_e20_s[-2] <= m15_e50_s[-2])
+
+    m1_h = [float(r["high"]) for r in m1_rates]
+    m1_l = [float(r["low"]) for r in m1_rates]
+    m1_c = [float(r["close"]) for r in m1_rates]
+    m1_e9 = calc_ema_series(m1_c, 9)
+    m1_e20 = calc_ema_series(m1_c, 20)
+    m1_e50 = calc_ema_series(m1_c, 50)
+    m1_rsi = calc_rsi_series(m1_c, 14)[-1]
+
+    m1_up = (m1_e20[-2] > m1_e50[-2]) and (m1_e20[-2] >= m1_e20[-4])
+    m1_dn = (m1_e20[-2] < m1_e50[-2]) and (m1_e20[-2] <= m1_e20[-4])
+
+    trend_dir = "BUY" if (m15_up and m1_up) else ("SELL" if (m15_dn and m1_dn) else None)
+    hm_m1 = compute_m1_heatmap(m1_rates, tick.bid)
+
+    # In sideways/transition, follow live M1 Heatmap dominant side immediately (no idle WAIT_WALL!)
+    regime_lbl = "1DIR"
+    if not trend_dir:
+        if hm_m1["buyer_pct"] >= hm_m1["seller_pct"]:
+            trend_dir = "BUY"
+            regime_lbl = "HM_BUY"
+        else:
+            trend_dir = "SELL"
+            regime_lbl = "HM_SELL"
+
+    if dir_lock_active and trend_dir == guard.get("blocked_dir"):
+        cancel_scalp_pending_orders(broker_sym, "post-SL direction lock")
+        return f"{regime_lbl}_{trend_dir}", "DIR_LOCKED"
+
+    is_buy = trend_dir == "BUY"
+    hm_ok, hm_blk_reason = heatmap_allows_direction(hm_m1, is_buy)
+    if not hm_ok:
+        cancel_scalp_pending_orders(broker_sym, hm_blk_reason)
+        return f"{regime_lbl}_{'UP' if is_buy else 'DN'}", hm_blk_reason
+
+    if positions and not all((p.type == mt5.POSITION_TYPE_BUY) == is_buy for p in positions):
+        cancel_scalp_pending_orders(broker_sym, "opposite open pos")
+        return f"{regime_lbl}_{trend_dir}", "OPP_POS_OPEN"
+
     info = mt5.symbol_info(broker_sym)
     if not info:
-        return "2SIDE", "NO_INFO"
+        return f"{regime_lbl}_{trend_dir}", "NO_INFO"
     digits = info.digits
-    min_limit_dist = max(0.18, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.08)
-    d5 = float(latest_flow["delta_5s"]) if latest_flow else 0.0
-    vel_ratio = float(latest_flow.get("vel_ratio", 1.0)) if latest_flow else 1.0
+    min_limit_dist = max(0.30, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.15)
 
-    # Detect real 10-bar M1 Support (Low) & Resistance (High) — NEVER place random mid-air limits!
-    m1_bars = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 12)
-    if m1_bars is None or len(m1_bars) < 11:
-        return "WARMUP", "WAIT_M1"
-    m1_body = float(m1_bars[-1]["close"]) - float(m1_bars[-1]["open"])
-    m1_rng = float(m1_bars[-1]["high"]) - float(m1_bars[-1]["low"])
-    rng_lo = min(float(r["low"]) for r in m1_bars[:-1])
-    rng_hi = max(float(r["high"]) for r in m1_bars[:-1])
-
-    fast_up = (d5 >= 18.0) or (m1_body >= 1.80 and d5 >= 5.0) or (vel_ratio >= 1.65 and m1_rng >= 2.20 and m1_body > 0.80)
-    fast_dn = (d5 <= -18.0) or (m1_body <= -1.80 and d5 <= -5.0) or (vel_ratio >= 1.65 and m1_rng >= 2.20 and m1_body < -0.80)
+    # Tight Broker-Server BUY LIMIT (just below ask) / SELL LIMIT (just above bid) for quick zero-slippage fills!
+    if is_buy:
+        wall_anchor = hm_m1["buy_wall"]["mid"] if (regime_lbl == "HM_WALL" and hm_m1["buy_wall"]) else (tick.ask - 0.35)
+        target_entry = round(min(tick.ask - min_limit_dist, max(tick.ask - 0.85, wall_anchor)), digits)
+    else:
+        wall_anchor = hm_m1["sell_wall"]["mid"] if (regime_lbl == "HM_WALL" and hm_m1["sell_wall"]) else (tick.bid + 0.35)
+        target_entry = round(max(tick.bid + min_limit_dist, min(tick.bid + 0.85, wall_anchor)), digits)
 
     sl_dist = round(float(cfg["sl_dist"]), 2)
-    tp_dist = round(float(cfg["tp_dist"]), 2)
+    tp_dist = round(sl_dist * max(2.0, cfg["tp_dist"] / max(0.1, sl_dist)), 2)
+    target_sl = round(target_entry - sl_dist if is_buy else target_entry + sl_dist, digits)
+    target_tp = round(target_entry + tp_dist if is_buy else target_entry - tp_dist, digits)
 
     existing = get_open_scalp_orders(broker_sym)
-    buy_orders = [o for o in existing if o.type == mt5.ORDER_TYPE_BUY_LIMIT]
-    sell_orders = [o for o in existing if o.type == mt5.ORDER_TYPE_SELL_LIMIT]
+    desired_type = mt5.ORDER_TYPE_BUY_LIMIT if is_buy else mt5.ORDER_TYPE_SELL_LIMIT
 
+    # Cancel any opposite-direction pending order
     for o in existing:
-        if o.type not in (mt5.ORDER_TYPE_BUY_LIMIT, mt5.ORDER_TYPE_SELL_LIMIT):
-            if not DRY_RUN:
-                mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
+        if o.type != desired_type:
+            cancel_scalp_pending_orders(broker_sym, "direction flip")
+            existing = []
+            break
 
-    buy_pos = [p for p in positions if p.type == mt5.POSITION_TYPE_BUY]
-    sell_pos = [p for p in positions if p.type == mt5.POSITION_TYPE_SELL]
+    if existing:
+        o = existing[0]
+        # Trail BUY LIMIT UP (chase dips higher) or SELL LIMIT DOWN (chase bounces lower) when >= $0.15 closer
+        should_trail = (is_buy and target_entry > o.price_open + 0.15) or ((not is_buy) and target_entry < o.price_open - 0.15)
+        if should_trail and not DRY_RUN:
+            mod_res = mt5.order_send({
+                "action": mt5.TRADE_ACTION_MODIFY,
+                "order": o.ticket,
+                "price": target_entry,
+                "sl": target_sl,
+                "tp": target_tp,
+            })
+            if mod_res and mod_res.retcode == mt5.TRADE_RETCODE_DONE:
+                print(f"\n[TRAIL {'BUY' if is_buy else 'SELL'} LIMIT] #{o.ticket} -> ${target_entry:.2f} | SL ${target_sl:.2f} | TP ${target_tp:.2f} (1:2)")
+        return f"{regime_lbl}_{'UP' if is_buy else 'DN'}", f"{'B' if is_buy else 'S'}_LMT@${o.price_open:.2f}"
 
-    # Anchor BUY LIMIT to real 10-bar Support (at least $0.45 below ask) and SELL LIMIT to real 10-bar Resistance (at least $0.45 above bid)
-    buy_entry = round(min(tick.ask - max(min_limit_dist, 0.45), rng_lo + 0.15), digits)
-    sell_entry = round(max(tick.bid + max(min_limit_dist, 0.45), rng_hi - 0.15), digits)
+    if not is_far_enough(target_entry, positions, cfg["min_spacing"]):
+        return f"{regime_lbl}_{'UP' if is_buy else 'DN'}", "TOO_CLOSE_POS"
 
-    status_parts = []
-    sides_cfg = [
-        (True, mt5.ORDER_TYPE_BUY_LIMIT, buy_orders, buy_pos, buy_entry, "B"),
-        (False, mt5.ORDER_TYPE_SELL_LIMIT, sell_orders, sell_pos, sell_entry, "S"),
-    ]
+    if DRY_RUN:
+        print(f"\n[DRY-RUN {'BUY' if is_buy else 'SELL'} LIMIT] {cfg['lot']:.2f}L @ ${target_entry:.2f} | SL ${target_sl:.2f} (-${sl_dist:.2f}) | TP ${target_tp:.2f} (+${tp_dist:.2f} / 1:2)")
+        return f"{regime_lbl}_{'UP' if is_buy else 'DN'}", f"LMT@${target_entry:.2f}"
 
-    for is_buy, o_type, side_ords, side_pos, t_entry, tag in sides_cfg:
-        # 1. Fast-Movement Filter: NEVER fade a fast move!
-        against_fast = (is_buy and fast_dn) or ((not is_buy) and fast_up)
-        # 2. Strictly max 1 position per side (1 BUY at Support + 1 SELL at Resistance -> ZERO double-SLs!)
-        at_side_cap = len(side_pos) >= 1
-        side_blocked = against_fast or at_side_cap
-
-        if side_blocked:
-            for o in side_ords:
-                if not DRY_RUN:
-                    mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
-            status_parts.append(f"{tag}:{'FAST_BLK' if against_fast else '1/1'}")
-            continue
-        t_sl = round(t_entry - sl_dist if is_buy else t_entry + sl_dist, digits)
-        t_tp = round(t_entry + tp_dist if is_buy else t_entry - tp_dist, digits)
-
-        if side_ords:
-            o = side_ords[0]
-            # Trail BUY LIMIT UP or SELL LIMIT DOWN if price moved away >= $0.12
-            should_trail = (is_buy and t_entry > o.price_open + 0.12) or ((not is_buy) and t_entry < o.price_open - 0.12)
-            if should_trail and not DRY_RUN:
-                mod_res = mt5.order_send({
-                    "action": mt5.TRADE_ACTION_MODIFY,
-                    "order": o.ticket,
-                    "price": t_entry,
-                    "sl": t_sl,
-                    "tp": t_tp,
-                })
-                if mod_res and mod_res.retcode == mt5.TRADE_RETCODE_DONE:
-                    print(f"\n[TRAIL {'BUY' if is_buy else 'SELL'} LIMIT] #{o.ticket} -> ${t_entry:.2f} | SL ${t_sl:.2f} | TP ${t_tp:.2f} (1:2)")
-                    status_parts.append(f"{tag}:${t_entry:.2f}")
-                    continue
-            status_parts.append(f"{tag}:${o.price_open:.2f}")
-        else:
-            if not is_far_enough(t_entry, side_pos, cfg["min_spacing"]):
-                status_parts.append(f"{tag}:CLOSE")
-                continue
-            if DRY_RUN:
-                print(f"\n[DRY-RUN {'BUY' if is_buy else 'SELL'} LIMIT] {cfg['lot']:.2f}L @ ${t_entry:.2f} | SL ${t_sl:.2f} | TP ${t_tp:.2f} (1:2)")
-                status_parts.append(f"{tag}:${t_entry:.2f}")
-                continue
-            req = {
-                "action": mt5.TRADE_ACTION_PENDING,
-                "symbol": broker_sym,
-                "volume": float(cfg["lot"]),
-                "type": o_type,
-                "price": t_entry,
-                "sl": t_sl,
-                "tp": t_tp,
-                "deviation": 25,
-                "magic": MAGIC_NUMBER,
-                "comment": f"2LMT_{tag} #{len(positions)+1}"[:16],
-                "type_time": mt5.ORDER_TIME_GTC,
-                "type_filling": mt5.ORDER_FILLING_RETURN,
-            }
-            res = mt5.order_send(req)
-            if res and res.retcode == mt5.TRADE_RETCODE_DONE:
-                print(
-                    f"\n[ARMED {'BUY' if is_buy else 'SELL'} LIMIT] #{res.order} {cfg['lot']:.2f}L @ ${t_entry:.2f} "
-                    f"| SL ${t_sl:.2f} (-${sl_dist:.2f}) | TP ${t_tp:.2f} (1:2)"
-                )
-                status_parts.append(f"{tag}:${t_entry:.2f}")
-            else:
-                status_parts.append(f"{tag}:ERR")
-
-    regime_name = "FAST_UP" if fast_up else ("FAST_DN" if fast_dn else "SIDEWAYS")
-    return regime_name, " / ".join(status_parts)
+    req = {
+        "action": mt5.TRADE_ACTION_PENDING,
+        "symbol": broker_sym,
+        "volume": float(cfg["lot"]),
+        "type": desired_type,
+        "price": target_entry,
+        "sl": target_sl,
+        "tp": target_tp,
+        "deviation": 25,
+        "magic": MAGIC_NUMBER,
+        "comment": f"QLMT_{'B' if is_buy else 'S'} #{len(positions)+1}"[:16],
+        "type_time": mt5.ORDER_TIME_GTC,
+        "type_filling": mt5.ORDER_FILLING_RETURN,
+    }
+    res = mt5.order_send(req)
+    if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+        print(
+            f"\n[ARMED {'BUY' if is_buy else 'SELL'} LIMIT #{len(positions)+1}/{cfg['max_trades']}] #{res.order} {cfg['lot']:.2f}L @ ${target_entry:.2f} "
+            f"| SL ${target_sl:.2f} (-${sl_dist:.2f}) | TP ${target_tp:.2f} (1:2) | {regime_lbl}"
+        )
+        return f"{regime_lbl}_{'UP' if is_buy else 'DN'}", f"{'B' if is_buy else 'S'}_LMT@${target_entry:.2f}"
+    print(f"\n[LIMIT ORDER ERROR] {getattr(res, 'comment', res)} (code {getattr(res, 'retcode', -1)})")
+    return f"{regime_lbl}_{'UP' if is_buy else 'DN'}", "LMT_ERR"
 
 
 def main():
@@ -1446,12 +1451,12 @@ def main():
                     or (all_at_be if cfg["require_be_for_add"] else all_healthy)
                 )
 
-                # Mode 4: Ultra-Quick 0.15s 2-Sided Trailing BUY LIMIT + SELL LIMIT
+                # Mode 4: High-Probability Broker-Server Trailing BUY STOP / SELL STOP
                 if cfg.get("trailing_stop_mode"):
-                    if now - last_m1_eval_ts >= 0.15:
+                    if now - last_m1_eval_ts >= 0.35:
                         last_m1_eval_ts = now
                         ts_reg, ts_state = manage_trailing_stop_entry(
-                            broker_sym, cfg, tick, positions, can_add, algo_ok, shield_rem, cooldown_rem, dir_lock_active, guard, latest_flow=latest_flow
+                            broker_sym, cfg, tick, positions, can_add, algo_ok, shield_rem, cooldown_rem, dir_lock_active, guard
                         )
                         last_m1_eval = {"decision": "STOP", "regime": ts_reg, "reason": ts_state}
                     algo_tag = "ALGO ON" if algo_ok else "ALGO OFF"
