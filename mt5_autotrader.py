@@ -60,6 +60,7 @@ POST_SL_COOLDOWN_SEC = 15 * 60      # 15-minute global cooldown after any SL hit
 SAME_DIR_SL_LOCKOUT_SEC = 45 * 60   # 45-minute same-direction lockout after an SL (prevents double-SL into a trend)
 MAX_SWING_SL_DOLLARS = 8.50         # Hard cap $8.50 SL on 15M
 MAX_HTF_SL_DOLLARS = 10.50          # Allow standard $10.00 structural SL on 1H / 4H / 1D (blocks $12+ monster SLs)
+MAX_CONCURRENT_POSITIONS = 3        # Allow up to 3 concurrent positions (1 per TF: 1H, 4H, 1D)
 MAX_CONSECUTIVE_LOSSES = 10
 RSI_OVERBOUGHT_MAX = 72.0           # Block chasing BUY tops above RSI 72
 RSI_OVERSOLD_MIN = 28.0             # Block chasing SELL bottoms below RSI 28
@@ -749,9 +750,9 @@ def check_and_clear_failed_pending_orders(broker_sym, lane, pend_ord, mtf_data, 
 
         cancel_reason = None
 
-        # 0. Global 1-Position Cap: if another bot lane ALREADY has an open position, cancel sibling pending limit so we NEVER double-stack!
+        # 0. Multi-Position Cap: only cancel pending limits if bot already reached MAX_CONCURRENT_POSITIONS (3)
         if has_any_open_pos:
-            cancel_reason = "Global 1-position cap active (bot already in trade)"
+            cancel_reason = f"Max {MAX_CONCURRENT_POSITIONS} concurrent positions reached"
 
         # 2. SL Invalidated before fill
         if not cancel_reason and sl_price > 0 and live_price > 0:
@@ -849,10 +850,10 @@ def main():
     acquire_single_instance_lock()
 
     print("=" * 80)
-    print(f"  INDECATOR MT5 AUTO-TRADER — {SWING_LOT_SIZE:.2f}L GRADE A+ 85%+ (15M / 1H / 4H / 1D)")
-    print(f"  Lane        : 15M -> 1D ({SWING_LOT_SIZE:.2f}L | GRADE A+ & >= {MIN_HIGH_CONF_PCT:.0f}% CONF) | MAX 1 OPEN POS")
-    print(f"  BE Ladder   : +0.8R->BE+10% | +1.5R->+0.5R | Hit TP1->+1.0R | Near TP2->SL=TP1")
-    print(f"  Protections : 1:1 Real-Time Web Sync | 15m Post-SL Cooldown | {MAX_CONSECUTIVE_LOSSES}-Loss Daily Breaker")
+    print(f"  INDECATOR MT5 AUTO-TRADER — {SWING_LOT_SIZE:.2f}L MULTI-POSITION (1H / 4H / 1D)")
+    print(f"  Lane        : 1H / 4H / 1D ({SWING_LOT_SIZE:.2f}L | A+ 85%+ or A 90%+ 5/5) | MAX {MAX_CONCURRENT_POSITIONS} OPEN POS (1/TF)")
+    print(f"  BE Ladder   : +1.0R->+0.25R | +1.5R->+0.75R | Hit TP1->+1.25R | Near TP2->SL=TP1")
+    print(f"  Protections : Heatmap Vol + M5 Impulse | 15m/45m SL Lockout | {MAX_CONSECUTIVE_LOSSES}-Loss Daily Breaker")
     print(f"  Mode        : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 80)
 
@@ -906,7 +907,7 @@ def main():
                 mtf_data, _ = fetch_mtf_signals()
 
                 all_open_pos = get_all_bot_positions(broker_sym)
-                has_any_open_pos = len(all_open_pos) > 0
+                at_max_pos = len(all_open_pos) >= MAX_CONCURRENT_POSITIONS
                 breaker_tripped = state.get("consecutive_losses_today", 0) >= MAX_CONSECUTIVE_LOSSES
                 sl_cooldown_rem = max(0, int(POST_SL_COOLDOWN_SEC - (now - int(state.get("last_sl_time", 0)))))
 
@@ -917,22 +918,47 @@ def main():
                     open_pos = get_lane_positions(broker_sym, lane["magic"])
                     pend_ord = get_lane_pending_orders(broker_sym, lane["magic"])
                     pend_ord = check_and_clear_failed_pending_orders(
-                        broker_sym, lane, pend_ord, mtf_data, bid, ask, state, has_any_open_pos
+                        broker_sym, lane, pend_ord, mtf_data, bid, ask, state, at_max_pos
                     )
                     total_pending_ord += len(pend_ord)
 
+                    # Track which timeframes already have an open position or pending limit (1 per TF, up to MAX_CONCURRENT_POSITIONS)
+                    busy_tfs = set()
+                    for p in open_pos:
+                        m = state["managed_tickets"].get(str(p.ticket), {})
+                        if m.get("tf"):
+                            busy_tfs.add(str(m["tf"]).lower())
+                    for o in pend_ord:
+                        m = state["managed_tickets"].get(str(o.ticket), {})
+                        if m.get("tf"):
+                            busy_tfs.add(str(m["tf"]).lower())
+
+                    free_tfs = [t for t in lane["tfs"] if t not in busy_tfs]
+                    can_place_more = (
+                        (len(all_open_pos) + len(pend_ord) < MAX_CONCURRENT_POSITIONS)
+                        and len(free_tfs) > 0
+                        and (not breaker_tripped)
+                        and sl_cooldown_rem == 0
+                        and (algo_ok or DRY_RUN)
+                        and bool(mtf_data)
+                    )
+
+                    if can_place_more:
+                        tf_pick, setup_pick, _ = pick_qualified_setup_for_tfs(mtf_data, free_tfs, state)
+                        if setup_pick:
+                            if place_lane_order(broker_sym, lane, tf_pick, setup_pick, state):
+                                all_open_pos = get_all_bot_positions(broker_sym)
+                                open_pos = get_lane_positions(broker_sym, lane["magic"])
+                                pend_ord = get_lane_pending_orders(broker_sym, lane["magic"])
+
                     if open_pos:
                         pnl = sum(p.profit for p in open_pos)
-                        t_meta = state["managed_tickets"].get(str(open_pos[0].ticket), {})
-                        be_tag = (
-                            " SL=TP1" if t_meta.get("tp2_locked_tp1")
-                            else (" SL=+1R" if t_meta.get("tp1_handled") else (" SL=+0.5R" if t_meta.get("be_mid_locked") else (" BE+10%" if t_meta.get("be_moved") else "")))
-                        )
-                        lane_summaries.append(f"{lane['name']}:ACTIVE #{open_pos[0].ticket}({pnl:+.1f}{be_tag})")
-                    elif has_any_open_pos:
-                        lane_summaries.append(f"{lane['name']}:LOCKED(1/1 OPEN)")
+                        be_cnt = sum(1 for p in open_pos if state["managed_tickets"].get(str(p.ticket), {}).get("be_moved"))
+                        p_str = f" + {len(pend_ord)}LMT" if pend_ord else ""
+                        lane_summaries.append(f"{lane['name']}:OPEN {len(open_pos)}/{MAX_CONCURRENT_POSITIONS}({pnl:+.1f}|BE:{be_cnt}{p_str})")
                     elif pend_ord:
-                        lane_summaries.append(f"{lane['name']}:LIMIT #{pend_ord[0].ticket}@{pend_ord[0].price_open:.2f}({pend_ord[0].volume_current:.2f}L)")
+                        o0 = pend_ord[0]
+                        lane_summaries.append(f"{lane['name']}:LIMIT {len(pend_ord)} (#{o0.ticket}@{o0.price_open:.2f})")
                     elif breaker_tripped:
                         lane_summaries.append(f"{lane['name']}:BREAKER")
                     elif sl_cooldown_rem > 0:
@@ -940,19 +966,9 @@ def main():
                     elif not algo_ok and not DRY_RUN:
                         lane_summaries.append(f"{lane['name']}:ALGO_OFF")
                     elif mtf_data:
-                        tf_pick, setup_pick, _ = pick_qualified_setup_for_tfs(mtf_data, lane["tfs"], state)
-                        if setup_pick:
-                            placed = place_lane_order(broker_sym, lane, tf_pick, setup_pick, state)
-                            if placed:
-                                all_open_pos = get_all_bot_positions(broker_sym)
-                                has_any_open_pos = len(all_open_pos) > 0
-                                lane_summaries.append(f"{lane['name']}:PLACED {tf_pick.upper()}@{setup_pick['entry']:.2f}")
-                            else:
-                                lane_summaries.append(f"{lane['name']}:WAIT({tf_pick.upper()})")
-                        else:
-                            tfs_map = mtf_data.get("timeframes") or {}
-                            decs = [f"{t.upper()}:{(tfs_map.get(t,{}).get('standAside') or {}).get('decision','WAIT')}" for t in lane["tfs"]]
-                            lane_summaries.append(f"{lane['name']}:FLAT({','.join(decs)})")
+                        tfs_map = mtf_data.get("timeframes") or {}
+                        decs = [f"{t.upper()}:{(tfs_map.get(t,{}).get('standAside') or {}).get('decision','WAIT')}" for t in lane["tfs"]]
+                        lane_summaries.append(f"{lane['name']}:FLAT({','.join(decs)})")
                     else:
                         lane_summaries.append(f"{lane['name']}:WAIT_API")
 
