@@ -496,6 +496,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <button onclick="toggleHeatmap()" id="toggleHeatmapBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 transition hover:bg-amber-500/30 shrink-0 whitespace-nowrap" title="Toggle Liquidity Heatmap & Volume Profile (POC / HVN)">
                 🔥 Heatmap: ON
               </button>
+              <button onclick="togglePremiumDiscount()" id="togglePdBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40 transition hover:bg-rose-500/30 shrink-0 whitespace-nowrap" title="Toggle ICT Premium Zone (Sell), 50% Equilibrium, and Discount Zone (Buy)">
+                ⚖️ P/D Zone: ON
+              </button>
               <button onclick="toggleRRBox()" id="toggleRRBoxBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition hover:bg-emerald-500/30 shrink-0 whitespace-nowrap" title="Toggle TradingView-Style Long/Short Risk:Reward Position Tool">
                 📐 R:R Tool: ON
               </button>
@@ -1566,6 +1569,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     let showFvgZones = true;
     let showObZones = true;
     let showHeatmap = true;
+    let showPremiumDiscount = true;
     let showEmaLines = chartStyle !== 'clean-white';
     let showSessions = chartStyle !== 'clean-white';
     let lastKnownVolumeData = [];
@@ -3705,6 +3709,104 @@ TELEGRAM_MIN_SCORE=90</pre>
             const allowStruct = fMode === 'ALL' || fMode === 'SIGNALS';
 
             const activeCounts = { fvg: 0, ifvg: 0, ob: 0, bos: 0, mss: 0, sweep: 0, cisd: 0 };
+
+            // --- LAYER 00: ICT Premium Zone (50%-100% SELL), Equilibrium (50% EQ) & Discount Zone (0%-50% BUY) ---
+            if (showPremiumDiscount && maxBar && minBar && maxBar.high > minBar.low) {
+              const pdHigh = Number(maxBar.high);
+              const pdLow = Number(minBar.low);
+              const pdSpan = pdHigh - pdLow;
+              const pdEq = pdLow + pdSpan * 0.5;
+              const yPdTop = resolveY(pdHigh);
+              const yPdEq = resolveY(pdEq);
+              const yPdBot = resolveY(pdLow);
+
+              if (yPdTop !== null && yPdEq !== null && yPdBot !== null && pdSpan > 0) {
+                const startX = Math.max(6, Math.min(minBar.x, maxBar.x) - barStep * 2);
+                const endX = plotWidth - 4;
+                const boxW = Math.max(40, endX - startX);
+                const clampTop = Math.max(topSafeY, yPdTop);
+                const clampEq = Math.max(topSafeY, Math.min(plotHeight - 4, yPdEq));
+                const clampBot = Math.min(plotHeight - 4, yPdBot);
+
+                const livePricePd = Number((lastV && lastV.close) || (currentAnalysis && currentAnalysis.currentPrice) || pdEq);
+                const pdPct = Math.max(0, Math.min(100, Math.round(((livePricePd - pdLow) / pdSpan) * 100)));
+                const inPrem = livePricePd > pdEq;
+                const inDisc = livePricePd < pdEq;
+
+                // 1. Premium Zone (Top 50% -> 100% : Soft Rose Sell Zone)
+                if (clampEq > clampTop + 4) {
+                  ctx.fillStyle = inPrem ? 'rgba(244, 63, 94, 0.075)' : 'rgba(244, 63, 94, 0.045)';
+                  ctx.fillRect(startX, clampTop, boxW, clampEq - clampTop);
+                  // Top 100% boundary
+                  ctx.strokeStyle = 'rgba(225, 29, 72, 0.45)';
+                  ctx.lineWidth = 1;
+                  ctx.setLineDash([4, 4]);
+                  ctx.beginPath();
+                  ctx.moveTo(startX, Math.round(clampTop) + 0.5);
+                  ctx.lineTo(endX, Math.round(clampTop) + 0.5);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                  drawCleanTag(
+                    (inPrem ? '🔴 PREMIUM ZONE (SELL • LIVE ' + pdPct + '%)' : '🔴 PREMIUM ZONE (SELL)') + '  $' + pdHigh.toFixed(2),
+                    startX + 6,
+                    clampTop + 13,
+                    '#be123c',
+                    'left',
+                    false,
+                    true,
+                    'rgba(255,241,242,0.92)'
+                  );
+                }
+
+                // 2. Discount Zone (Bottom 0% -> 50% : Soft Emerald Buy Zone)
+                if (clampBot > clampEq + 4) {
+                  ctx.fillStyle = inDisc ? 'rgba(16, 185, 129, 0.075)' : 'rgba(16, 185, 129, 0.045)';
+                  ctx.fillRect(startX, clampEq, boxW, clampBot - clampEq);
+                  // Bottom 0% boundary
+                  ctx.strokeStyle = 'rgba(16, 185, 129, 0.45)';
+                  ctx.lineWidth = 1;
+                  ctx.setLineDash([4, 4]);
+                  ctx.beginPath();
+                  ctx.moveTo(startX, Math.round(clampBot) + 0.5);
+                  ctx.lineTo(endX, Math.round(clampBot) + 0.5);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                  drawCleanTag(
+                    (inDisc ? '🟢 DISCOUNT ZONE (BUY • LIVE ' + pdPct + '%)' : '🟢 DISCOUNT ZONE (BUY)') + '  $' + pdLow.toFixed(2),
+                    startX + 6,
+                    clampBot - 5,
+                    '#047857',
+                    'left',
+                    false,
+                    true,
+                    'rgba(236,253,245,0.92)'
+                  );
+                }
+
+                // 3. Equilibrium 50% Midline (EQ)
+                if (clampEq >= topSafeY + 6 && clampEq <= plotHeight - 8) {
+                  const yEqLine = Math.round(clampEq) + 0.5;
+                  ctx.strokeStyle = 'rgba(100, 116, 139, 0.65)';
+                  ctx.lineWidth = 1.25;
+                  ctx.setLineDash([6, 4]);
+                  ctx.beginPath();
+                  ctx.moveTo(startX, yEqLine);
+                  ctx.lineTo(endX, yEqLine);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                  drawCleanTag(
+                    '⚖️ EQ 50%  $' + pdEq.toFixed(2),
+                    startX + 6,
+                    yEqLine - 4,
+                    '#334155',
+                    'left',
+                    false,
+                    true,
+                    'rgba(248,250,252,0.94)'
+                  );
+                }
+              }
+            }
 
             // --- LAYER 0: Institutional Liquidity Heatmap & Volume Profile (POC / VAH-VAL / Thermal BSL-SSL Walls) ---
             const hm = currentAnalysis && currentAnalysis.volumeHeatmap;
@@ -7577,6 +7679,19 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       scheduleRRBoxOverlay();
       showToast('🔥 Liquidity Heatmap & Volume Profile: ' + (showHeatmap ? 'ON' : 'OFF'));
+    }
+
+    function togglePremiumDiscount() {
+      showPremiumDiscount = !showPremiumDiscount;
+      const btn = document.getElementById('togglePdBtn');
+      if (btn) {
+        btn.textContent = '⚖️ P/D Zone: ' + (showPremiumDiscount ? 'ON' : 'OFF');
+        btn.className = showPremiumDiscount
+          ? 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40 transition hover:bg-rose-500/30 shrink-0 whitespace-nowrap'
+          : 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700 transition hover:bg-slate-700 shrink-0 whitespace-nowrap';
+      }
+      scheduleRRBoxOverlay();
+      showToast('⚖️ Premium & Discount Zones: ' + (showPremiumDiscount ? 'ON' : 'OFF'));
     }
 
     function toggleEmaLines() {
