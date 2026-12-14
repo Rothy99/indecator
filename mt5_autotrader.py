@@ -58,7 +58,8 @@ FAST_TICK_SEC = 0.25                # Check TP1 / Near-TP2 SL locks every 0.25s 
 SIGNAL_POLL_SEC = 0.75              # Fast 0.75s Web Indecator sync (2x faster entries!)
 POST_SL_COOLDOWN_SEC = 15 * 60      # 15-minute global cooldown after any SL hit
 SAME_DIR_SL_LOCKOUT_SEC = 45 * 60   # 45-minute same-direction lockout after an SL (prevents double-SL into a trend)
-MAX_SWING_SL_DOLLARS = 8.50         # Hard cap $8.50 SL (blocks -$57 monster losses on 0.05L)
+MAX_SWING_SL_DOLLARS = 8.50         # Hard cap $8.50 SL on 15M
+MAX_HTF_SL_DOLLARS = 10.50          # Allow standard $10.00 structural SL on 1H / 4H / 1D (blocks $12+ monster SLs)
 MAX_CONSECUTIVE_LOSSES = 10
 RSI_OVERBOUGHT_MAX = 72.0           # Block chasing BUY tops above RSI 72
 RSI_OVERSOLD_MIN = 28.0             # Block chasing SELL bottoms below RSI 28
@@ -334,7 +335,8 @@ def place_lane_order(broker_sym, lane, tf, setup, state):
     rr_ratio = abs(tp2 - entry) / max(0.01, risk_dist)
     setup_id = setup["id"]
 
-    if risk_dist < 4.0 or risk_dist > MAX_SWING_SL_DOLLARS or rr_ratio < 1.95:
+    max_sl_for_tf = MAX_HTF_SL_DOLLARS if tf in ("1h", "4h", "1d") else MAX_SWING_SL_DOLLARS
+    if risk_dist < 4.0 or risk_dist > max_sl_for_tf or rr_ratio < 1.95:
         return False
     if (is_buy and (sl >= entry or tp2 <= entry)) or ((not is_buy) and (sl <= entry or tp2 >= entry)):
         return False
