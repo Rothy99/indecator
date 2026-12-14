@@ -106,20 +106,22 @@ PROFILES = {
         "flip_lock_pct": 0.75,
     },
     "4": {
-        "name": "ULTRA-QUICK 2-SIDED LIMIT SNIPER (BUY+SELL LIMIT | 1:2 | MAX 5 POS)",
+        "name": "ULTRA-QUICK 2-SIDED LIMIT SNIPER (NO BE | SL $0.70 | AUTO-CLOSE >$1.00 | MAX 5)",
         "trailing_stop_mode": True, # Ultra-fast 0.15s 2-Sided Trailing BUY LIMIT + SELL LIMIT
+        "disable_be": True,         # NO BE — hold cleanly for SL $0.70 or Auto-Close > $1.00!
+        "auto_close_gain": 1.05,    # Instant auto-close the moment gain > $1.00 (+$1.05 price move)
         "lot": 0.01,
         "max_trades": 5,
-        "require_be_for_add": False, # Allows up to 5 concurrent positions (max 1 at-risk per side!)
+        "require_be_for_add": False,
         "min_spacing": 0.30,
         "cooldown": 1,
-        "sl_dist": 0.95,            # Tight $0.95 SL
-        "tp_dist": 1.90,            # Exact 1:2 R:R ($1.90 TP)
-        "be_trigger": 0.45,         # At +$0.45 profit -> locks 50% (+$0.23+ guaranteed profit, avoids +$0.10 wick-clips!)
+        "sl_dist": 0.70,            # Tight $0.70 SL
+        "tp_dist": 1.05,            # Fast Auto-Close > $1.00 (1:1.5 quick bank)
+        "be_trigger": 999.0,        # BE disabled
         "be_lock_pct": 0.50,
-        "trail_trigger": 0.85,      # Above +$0.85, tight trail -$0.28 behind price
-        "trail_dist": 0.28,
-        "flip_min_gain": 0.60,      # On opposite flow flip >= +$0.60, lock 75% profit
+        "trail_trigger": 999.0,     # Trail disabled
+        "trail_dist": 0.30,
+        "flip_min_gain": 999.0,     # Flow-flip SL move disabled
         "flip_lock_pct": 0.75,
     },
 }
@@ -186,10 +188,9 @@ def select_profile():
         print("")
         print("  [3] CUSTOM (Set Lot Size, Positions 1-10, SL, BE Trigger, BE Lock %, TP)")
         print("")
-        print("  [4] QUICK 2-SIDED LIMIT SNIPER (BUY LIMIT + SELL LIMIT | MAX 5 POS)")
+        print("  [4] ULTRA-QUICK 2-SIDED LIMIT SNIPER (NO BE | SL $0.70 | AUTO-CLOSE > $1.00)")
         print("      * Places BOTH BUY LIMIT & SELL LIMIT at the same time (1 below + 1 above price)")
-        print("      * Auto-trails both tight ($0.35) | Lot: 0.01 | SL: $1.10 / TP: $2.20 (1:2)")
-        print("      * BE: +$0.40 locks 50%+ | Tight Trail: +$0.75 (-$0.30) | Max 5 Open Positions")
+        print("      * NO BE | Hard SL: $0.70 | Instant Auto-Close when profit > $1.00 | Lot: 0.01 | Max 5 Pos")
         print("=" * 80)
         choice = input("  Select mode [1 / 2 / 3 / 4] (Press Enter for 4): ").strip() or "4"
 
@@ -883,6 +884,13 @@ def manage_orderflow_trail_be(broker_sym, latest_flow, cfg):
         cur_price = tick.bid if is_buy else tick.ask
         gain = (cur_price - p.price_open) if is_buy else (p.price_open - cur_price)
 
+        # Mode 4 NO-BE Quick-Close: auto-close immediately once profit > $1.00 (no BE wick-clips!)
+        if cfg.get("disable_be"):
+            target_gain = float(cfg.get("auto_close_gain", 1.05))
+            if gain >= target_gain or float(p.profit) > 1.00:
+                close_position_immediately(broker_sym, p, f"QUICK_TP >$1.00 (+${gain:.2f})")
+            continue
+
         if gain < be_trig:
             continue
 
@@ -1256,7 +1264,7 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     digits = info.digits
     min_limit_dist = max(0.22, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.10)
     sl_dist = round(float(cfg["sl_dist"]), 2)
-    tp_dist = round(sl_dist * max(2.0, cfg["tp_dist"] / max(0.1, sl_dist)), 2)
+    tp_dist = round(float(cfg["tp_dist"]), 2)
     d5 = float(latest_flow["delta_5s"]) if latest_flow else 0.0
 
     existing = get_open_scalp_orders(broker_sym)
@@ -1284,15 +1292,16 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     for is_buy, o_type, side_ords, side_pos, t_entry, tag in sides_cfg:
         # 1. Anti-Spike Shield: don't fade a strong >= 18% tick burst against this side!
         spike_against = (is_buy and d5 <= -18.0) or ((not is_buy) and d5 >= 18.0)
-        # 2. Anti-Triple-SL Shield: max 1 un-BE'd (at-risk) open position per side at any time!
-        unprotected_on_side = sum(1 for p in side_pos if not is_position_at_be(p))
-        side_blocked = spike_against or (unprotected_on_side >= 1)
+        # 2. Cap max 2 concurrent positions per side (up to 5 total across both sides)
+        max_per_side = 2 if cfg.get("disable_be") else 1
+        at_side_cap = (len(side_pos) >= max_per_side) if cfg.get("disable_be") else (sum(1 for p in side_pos if not is_position_at_be(p)) >= 1)
+        side_blocked = spike_against or at_side_cap
 
         if side_blocked:
             for o in side_ords:
                 if not DRY_RUN:
                     mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
-            status_parts.append(f"{tag}:{'SPIKE' if spike_against else 'RISK1'}")
+            status_parts.append(f"{tag}:{'SPIKE' if spike_against else 'MAX2'}")
             continue
         t_sl = round(t_entry - sl_dist if is_buy else t_entry + sl_dist, digits)
         t_tp = round(t_entry + tp_dist if is_buy else t_entry - tp_dist, digits)
