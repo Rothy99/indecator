@@ -106,22 +106,22 @@ PROFILES = {
         "flip_lock_pct": 0.75,
     },
     "4": {
-        "name": "ULTRA-QUICK 2-SIDED LIMIT SNIPER (NO BE | SL $0.70 | AUTO-CLOSE >$1.00 | MAX 5)",
-        "trailing_stop_mode": True, # Ultra-fast 0.15s 2-Sided Trailing BUY LIMIT + SELL LIMIT
-        "disable_be": True,         # NO BE — hold cleanly for SL $0.70 or Auto-Close > $1.00!
-        "auto_close_gain": 1.05,    # Instant auto-close the moment gain > $1.00 (+$1.05 price move)
+        "name": "SUPPORT/RESISTANCE 2-SIDED LIMIT SNIPER (SL $1.60 | TP $2.40 | 1/SIDE)",
+        "trailing_stop_mode": True, # Places BUY LIMIT at real 10-bar Support & SELL LIMIT at real 10-bar Resistance
+        "disable_be": True,         # NO early BE wick-clips — clean SL $1.60 vs TP $2.40 (1:1.5)
+        "auto_close_gain": 2.40,    # Auto-close cleanly at +$2.40 (1:1.5 R:R)
         "lot": 0.01,
-        "max_trades": 5,
+        "max_trades": 2,            # Max 1 BUY (at Support) + 1 SELL (at Resistance) — ZERO double-SL wipes!
         "require_be_for_add": False,
-        "min_spacing": 0.30,
-        "cooldown": 1,
-        "sl_dist": 0.70,            # Tight $0.70 SL
-        "tp_dist": 1.05,            # Fast Auto-Close > $1.00 (1:1.5 quick bank)
-        "be_trigger": 999.0,        # BE disabled
+        "min_spacing": 0.80,
+        "cooldown": 5,
+        "sl_dist": 1.60,            # Gold-safe $1.60 SL (survives normal $1.20 M1 wick noise!)
+        "tp_dist": 2.40,            # Clean 1:1.5 R:R ($2.40 TP)
+        "be_trigger": 999.0,
         "be_lock_pct": 0.50,
-        "trail_trigger": 999.0,     # Trail disabled
-        "trail_dist": 0.30,
-        "flip_min_gain": 999.0,     # Flow-flip SL move disabled
+        "trail_trigger": 999.0,
+        "trail_dist": 0.40,
+        "flip_min_gain": 999.0,
         "flip_lock_pct": 0.75,
     },
 }
@@ -884,11 +884,11 @@ def manage_orderflow_trail_be(broker_sym, latest_flow, cfg):
         cur_price = tick.bid if is_buy else tick.ask
         gain = (cur_price - p.price_open) if is_buy else (p.price_open - cur_price)
 
-        # Mode 4 NO-BE Quick-Close: auto-close immediately once profit > $1.00 (no BE wick-clips!)
+        # Mode 4 NO-BE Clean Target: auto-close at target_gain (no BE wick-clips!)
         if cfg.get("disable_be"):
-            target_gain = float(cfg.get("auto_close_gain", 1.05))
-            if gain >= target_gain or float(p.profit) > 1.00:
-                close_position_immediately(broker_sym, p, f"QUICK_TP >$1.00 (+${gain:.2f})")
+            target_gain = float(cfg.get("auto_close_gain", 2.40))
+            if gain >= target_gain:
+                close_position_immediately(broker_sym, p, f"CLEAN_TP (+${gain:.2f})")
             continue
 
         if gain < be_trig:
@@ -1267,19 +1267,20 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     d5 = float(latest_flow["delta_5s"]) if latest_flow else 0.0
     vel_ratio = float(latest_flow.get("vel_ratio", 1.0)) if latest_flow else 1.0
 
-    # Detect Fast Movement vs Sideways from live M1 forming bar + tick flow velocity
-    m1_bar = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 2)
-    m1_body = (float(m1_bar[-1]["close"]) - float(m1_bar[-1]["open"])) if (m1_bar is not None and len(m1_bar) >= 1) else 0.0
-    m1_rng = (float(m1_bar[-1]["high"]) - float(m1_bar[-1]["low"])) if (m1_bar is not None and len(m1_bar) >= 1) else 0.0
+    # Detect real 10-bar M1 Support (Low) & Resistance (High) — NEVER place random mid-air limits!
+    m1_bars = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 12)
+    if m1_bars is None or len(m1_bars) < 11:
+        return "WARMUP", "WAIT_M1"
+    m1_body = float(m1_bars[-1]["close"]) - float(m1_bars[-1]["open"])
+    m1_rng = float(m1_bars[-1]["high"]) - float(m1_bars[-1]["low"])
+    rng_lo = min(float(r["low"]) for r in m1_bars[:-1])
+    rng_hi = max(float(r["high"]) for r in m1_bars[:-1])
 
     fast_up = (d5 >= 18.0) or (m1_body >= 1.80 and d5 >= 5.0) or (vel_ratio >= 1.65 and m1_rng >= 2.20 and m1_body > 0.80)
     fast_dn = (d5 <= -18.0) or (m1_body <= -1.80 and d5 <= -5.0) or (vel_ratio >= 1.65 and m1_rng >= 2.20 and m1_body < -0.80)
-    is_fast_move = fast_up or fast_dn
 
-    # Adaptive SL/TP & limit offset: tighter entry + slightly wider breathing SL/TP in fast moves, ultra-tight in sideways
-    sl_dist = round(0.85 if is_fast_move else float(cfg["sl_dist"]), 2)
-    tp_dist = round(1.45 if is_fast_move else float(cfg["tp_dist"]), 2)
-    lmt_offset = max(min_limit_dist, 0.18 if is_fast_move else 0.25)
+    sl_dist = round(float(cfg["sl_dist"]), 2)
+    tp_dist = round(float(cfg["tp_dist"]), 2)
 
     existing = get_open_scalp_orders(broker_sym)
     buy_orders = [o for o in existing if o.type == mt5.ORDER_TYPE_BUY_LIMIT]
@@ -1293,8 +1294,9 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     buy_pos = [p for p in positions if p.type == mt5.POSITION_TYPE_BUY]
     sell_pos = [p for p in positions if p.type == mt5.POSITION_TYPE_SELL]
 
-    buy_entry = round(tick.ask - lmt_offset, digits)
-    sell_entry = round(tick.bid + lmt_offset, digits)
+    # Anchor BUY LIMIT to real 10-bar Support (at least $0.45 below ask) and SELL LIMIT to real 10-bar Resistance (at least $0.45 above bid)
+    buy_entry = round(min(tick.ask - max(min_limit_dist, 0.45), rng_lo + 0.15), digits)
+    sell_entry = round(max(tick.bid + max(min_limit_dist, 0.45), rng_hi - 0.15), digits)
 
     status_parts = []
     sides_cfg = [
@@ -1303,18 +1305,17 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     ]
 
     for is_buy, o_type, side_ords, side_pos, t_entry, tag in sides_cfg:
-        # 1. Fast-Movement Filter: NEVER fade a fast move; ride ONLY the fast direction!
+        # 1. Fast-Movement Filter: NEVER fade a fast move!
         against_fast = (is_buy and fast_dn) or ((not is_buy) and fast_up)
-        # 2. Per-side cap: up to 3 riding a fast move, up to 2 per side in sideways (max 5 total)
-        max_per_side = 3 if ((is_buy and fast_up) or ((not is_buy) and fast_dn)) else 2
-        at_side_cap = len(side_pos) >= max_per_side
+        # 2. Strictly max 1 position per side (1 BUY at Support + 1 SELL at Resistance -> ZERO double-SLs!)
+        at_side_cap = len(side_pos) >= 1
         side_blocked = against_fast or at_side_cap
 
         if side_blocked:
             for o in side_ords:
                 if not DRY_RUN:
                     mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
-            status_parts.append(f"{tag}:{'FAST_BLK' if against_fast else f'MAX{max_per_side}'}")
+            status_parts.append(f"{tag}:{'FAST_BLK' if against_fast else '1/1'}")
             continue
         t_sl = round(t_entry - sl_dist if is_buy else t_entry + sl_dist, digits)
         t_tp = round(t_entry + tp_dist if is_buy else t_entry - tp_dist, digits)
