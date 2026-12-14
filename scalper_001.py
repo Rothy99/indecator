@@ -1277,18 +1277,15 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     trend_dir = "BUY" if (m15_up and m1_up) else ("SELL" if (m15_dn and m1_dn) else None)
     hm_m1 = compute_m1_heatmap(m1_rates, tick.bid)
 
-    # In sideways/chop, also allow Heatmap Wall Limit (BUY LIMIT at SSL Buy Wall / SELL LIMIT at BSL Sell Wall)
+    # In sideways/transition, follow live M1 Heatmap dominant side immediately (no idle WAIT_WALL!)
     regime_lbl = "1DIR"
     if not trend_dir:
-        if hm_m1["buyer_pct"] >= 54 and hm_m1["buy_wall"] and hm_m1["buy_wall_dist"] <= 1.20:
+        if hm_m1["buyer_pct"] >= hm_m1["seller_pct"]:
             trend_dir = "BUY"
-            regime_lbl = "HM_WALL"
-        elif hm_m1["seller_pct"] >= 54 and hm_m1["sell_wall"] and hm_m1["sell_wall_dist"] <= 1.20:
-            trend_dir = "SELL"
-            regime_lbl = "HM_WALL"
+            regime_lbl = "HM_BUY"
         else:
-            cancel_scalp_pending_orders(broker_sym, "M15/M1 chop & no wall")
-            return "CHOP", f"WAIT_WALL(B{hm_m1['buyer_pct']}%/S{hm_m1['seller_pct']}%)"
+            trend_dir = "SELL"
+            regime_lbl = "HM_SELL"
 
     if dir_lock_active and trend_dir == guard.get("blocked_dir"):
         cancel_scalp_pending_orders(broker_sym, "post-SL direction lock")
