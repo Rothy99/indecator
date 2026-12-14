@@ -56,7 +56,9 @@ TP1_BE_PROFIT_PCT = 0.10            # When TP1 is hit -> set SL to BE + 10% of T
 NEAR_TP2_PROGRESS = 0.70            # When price reaches 70% from TP1 -> TP2 -> move SL to TP1
 FAST_TICK_SEC = 0.25                # Check TP1 / Near-TP2 SL locks every 0.25s (4x per second)
 SIGNAL_POLL_SEC = 0.75              # Fast 0.75s Web Indecator sync (2x faster entries!)
-POST_SL_COOLDOWN_SEC = 15 * 60      # 15-minute cooldown after any SL hit
+POST_SL_COOLDOWN_SEC = 15 * 60      # 15-minute global cooldown after any SL hit
+SAME_DIR_SL_LOCKOUT_SEC = 45 * 60   # 45-minute same-direction lockout after an SL (prevents double-SL into a trend)
+MAX_SWING_SL_DOLLARS = 8.50         # Hard cap $8.50 SL (blocks -$57 monster losses on 0.05L)
 MAX_CONSECUTIVE_LOSSES = 10
 RSI_OVERBOUGHT_MAX = 72.0           # Block chasing BUY tops above RSI 72
 RSI_OVERSOLD_MIN = 28.0             # Block chasing SELL bottoms below RSI 28
@@ -332,9 +334,14 @@ def place_lane_order(broker_sym, lane, tf, setup, state):
     rr_ratio = abs(tp2 - entry) / max(0.01, risk_dist)
     setup_id = setup["id"]
 
-    if risk_dist < 4.0 or risk_dist > 12.0 or rr_ratio < 1.95:
+    if risk_dist < 4.0 or risk_dist > MAX_SWING_SL_DOLLARS or rr_ratio < 1.95:
         return False
     if (is_buy and (sl >= entry or tp2 <= entry)) or ((not is_buy) and (sl <= entry or tp2 >= entry)):
+        return False
+
+    # Anti-SL Filter: Same-direction 45-minute lockout after an SL in that direction
+    now_ts = int(time.time())
+    if state.get("last_sl_dir") == ("BUY" if is_buy else "SELL") and (now_ts - int(state.get("last_sl_time", 0))) < SAME_DIR_SL_LOCKOUT_SEC:
         return False
 
     vol = normalize_volume(broker_sym, lane["lot"])
@@ -348,6 +355,16 @@ def place_lane_order(broker_sym, lane, tf, setup, state):
     catchup_max = max(2.50, round(risk_dist * 0.60, 2))
 
     use_market = (dist_to_entry <= MARKET_TAP_TOLERANCE) or (web_active and dist_to_entry <= catchup_max and before_tp1 and safe_from_sl)
+
+    # Anti-SL Filter: Never Market-enter straight into an opposite M5 impulse candle (>= $3.50 body)
+    if use_market:
+        m5_bars = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M5, 0, 2)
+        if m5_bars is not None and len(m5_bars) >= 1:
+            m5_body = float(m5_bars[-1]["close"]) - float(m5_bars[-1]["open"])
+            if (not is_buy) and m5_body >= 3.50:
+                return False  # Don't short into a live +$3.50 green M5 breakout candle
+            if is_buy and m5_body <= -3.50:
+                return False  # Don't buy into a live -$3.50 red M5 crash candle
     if not use_market:
         if is_buy and entry >= tick.ask:
             if safe_from_sl:
@@ -517,6 +534,10 @@ def manage_open_positions_fast(broker_sym, state):
         #   Step 1 (+0.8R)      -> SL = Entry +/- 0.10R  (Safe BE + 10% profit, risk-free!)
         #   Step 2 (+1.5R)      -> SL = Entry +/- 0.50R  (Secured +0.5R profit, e.g. +$5 on $10 SL)
         #   Step 3 (HIT TP1 1:2)-> SL = Entry +/- 1.00R  (Secured +1.0R / 50% of TP1 profit!)
+        # 4-STEP SECURED-PROFIT BE LADDER (breathing room so winners pay +$15 to +$100+ instead of getting wick-clipped at +$5):
+        #   Step 1 (+1.0R)      -> SL = Entry +/- 0.25R  (Safe BE + 25% profit — survives normal pullbacks!)
+        #   Step 2 (+1.5R)      -> SL = Entry +/- 0.75R  (Secured +0.75R profit!)
+        #   Step 3 (HIT TP1 1:2)-> SL = Entry +/- 1.25R  (Secured +1.25R profit!)
         #   Step 4 (NEAR TP2)   -> SL = TP1              (Secured 100% of TP1 profit!)
         runner_leg = tp2_dist - tp1_dist
         near_tp2_gain = (
@@ -526,9 +547,9 @@ def manage_open_positions_fast(broker_sym, state):
 
         ladder = [
             ("tp2_locked_tp1", near_tp2_gain, tp1_price, "NEAR TP2 -> SL=TP1"),
-            ("tp1_handled", tp1_dist, entry + risk_dist * 1.00 if is_buy else entry - risk_dist * 1.00, "TP1 HIT -> SL=+1.0R"),
-            ("be_mid_locked", risk_dist * 1.50, entry + risk_dist * 0.50 if is_buy else entry - risk_dist * 0.50, "+1.5R -> SL=+0.5R"),
-            ("be_moved", risk_dist * 0.80, entry + risk_dist * 0.10 if is_buy else entry - risk_dist * 0.10, "+0.8R -> SAFE BE+10%"),
+            ("tp1_handled", tp1_dist, entry + risk_dist * 1.25 if is_buy else entry - risk_dist * 1.25, "TP1 HIT -> SL=+1.25R"),
+            ("be_mid_locked", risk_dist * 1.50, entry + risk_dist * 0.75 if is_buy else entry - risk_dist * 0.75, "+1.5R -> SL=+0.75R"),
+            ("be_moved", risk_dist * 1.00, entry + risk_dist * 0.25 if is_buy else entry - risk_dist * 0.25, "+1.0R -> SAFE BE+25%"),
         ]
 
         for flag_key, req_gain, raw_target_sl, label in ladder:
@@ -587,9 +608,10 @@ def update_closed_trade_breaker(broker_sym, state):
                 if net_profit < -0.50:
                     state["consecutive_losses_today"] = state.get("consecutive_losses_today", 0) + 1
                     state["last_sl_time"] = int(time.time())
+                    state["last_sl_dir"] = meta.get("direction", "")
                     print(
                         f"\n[CLOSED SL {meta.get('lane','')}] #{k} PnL={net_profit:+.2f} "
-                        f"| Daily losses: {state['consecutive_losses_today']}/{MAX_CONSECUTIVE_LOSSES} | 15m Cooldown ON"
+                        f"| Daily losses: {state['consecutive_losses_today']}/{MAX_CONSECUTIVE_LOSSES} | 15m Cooldown + 45m {state['last_sl_dir']} Lockout ON"
                     )
                 else:
                     state["consecutive_losses_today"] = 0
@@ -633,6 +655,25 @@ def pick_qualified_setup_for_tfs(mtf_data, tf_list, state):
             continue
         if best_conf < MIN_HIGH_CONF_PCT:
             continue
+
+        # Anti-SL Filter: Block entering directly against overwhelming Heatmap Buyer/Seller Volume (>= 62% opposite!)
+        hm = row.get("volumeHeatmap") or {}
+        b_pct = float(hm.get("buyerPressurePct") or 50.0)
+        s_pct = float(hm.get("sellerPressurePct") or 50.0)
+        if direction == "SHORT" and b_pct >= 62.0:
+            continue
+        if direction == "LONG" and s_pct >= 62.0:
+            continue
+
+        # Anti-SL Filter: 15M entry must NOT fight strong opposite 1H EMA + Volume trend
+        if tf == "15m":
+            h1_row = tfs.get("1h") or {}
+            h1_ema = str((h1_row.get("ictStructure") or {}).get("ema50And200Filter") or "")
+            h1_hm = h1_row.get("volumeHeatmap") or {}
+            if direction == "SHORT" and ("BULLISH" in h1_ema) and float(h1_hm.get("buyerPressurePct") or 50.0) >= 58.0:
+                continue
+            if direction == "LONG" and ("BEARISH" in h1_ema) and float(h1_hm.get("sellerPressurePct") or 50.0) >= 58.0:
+                continue
 
         entry = float(row.get("entry") or lc.get("entryPrice") or 0)
         sl = float(row.get("stopLoss") or lc.get("stopLoss") or 0)
