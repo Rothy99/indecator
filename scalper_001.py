@@ -75,7 +75,7 @@ DELTA_20S_EARLY_CUT = 8.0
 PROFILES = {
     "1": {
         "name": "SAFE SNIPER (QUICK 1:2 | UP TO 5 POS / ADD AFTER BE)",
-        "lot": 0.03,
+        "lot": 0.05,
         "max_trades": 5,            # Up to 5 total, adding next entry ONLY after open positions are locked at BE!
         "require_be_for_add": True, # Strictly 1 position at risk at any moment
         "min_spacing": 0.40,
@@ -91,7 +91,7 @@ PROFILES = {
     },
     "2": {
         "name": "AGGRESSIVE SCALING (QUICK 1:2 | MAX 10 POSITIONS)",
-        "lot": 0.03,
+        "lot": 0.05,
         "max_trades": 10,
         "require_be_for_add": False, # Scales up to 10 positions on M1 waves (blocks scaling into deep losers)
         "min_spacing": 0.65,        # Clean $0.65 spacing between layered entries (no stacking on 1 tick)
@@ -108,7 +108,7 @@ PROFILES = {
     "4": {
         "name": "TRAILING STOP SNIPER (HIGH-PROB BUY/SELL STOP | 1:2 TP | MAX 5 POS)",
         "trailing_stop_mode": True, # Broker-server Trailing BUY STOP / SELL STOP on M15+M1 trend pullbacks
-        "lot": 0.03,
+        "lot": 0.05,
         "max_trades": 5,
         "require_be_for_add": True, # Adds #2..#5 ONLY after open trades are locked at BE (high win-rate!)
         "min_spacing": 0.50,
@@ -177,18 +177,18 @@ def select_profile():
         print("=" * 80)
         print("  [1] SAFE SNIPER (Recommended — Up to 5 Positions, 1 at Risk)")
         print("      * Max 5 positions total (adds #2..#5 ONLY after previous trades are locked at BE)")
-        print("      * Lot: 0.03 | SL: $1.40 | BE: +$0.55 locks 50% (+$0.28+) | TP: $2.80 (1:2)")
+        print("      * Lot: 0.05 | SL: $1.40 | BE: +$0.55 locks 50% (+$0.28+) | TP: $2.80 (1:2)")
         print("      * Speed: 2s cooldown | $0.40 spacing")
         print("")
         print("  [2] AGGRESSIVE SCALING (Max 10 Positions — M1 One-Direction + Sideways)")
         print("      * Up to 10 same-direction entries ($0.65 spacing, 12s cooldown, 1:2 TP)")
-        print("      * Lot: 0.03 | SL: $1.50 | BE: +$0.50 locks 50% (+$0.25+) | TP: $3.00 (1:2)")
+        print("      * Lot: 0.05 | SL: $1.50 | BE: +$0.50 locks 50% (+$0.25+) | TP: $3.00 (1:2)")
         print("")
         print("  [3] CUSTOM (Set Lot Size, Positions 1-10, SL, BE Trigger, BE Lock %, TP)")
         print("")
         print("  [4] TRAILING STOP SNIPER (HIGH PROBABILITY — Server-Side BUY/SELL STOP)")
         print("      * M15+M1 One-Direction Trend ONLY -> Trails BUY STOP / SELL STOP on pullbacks")
-        print("      * Fills on exact millisecond momentum snaps back | Lot: 0.03 | SL: $1.60 / TP: $3.20 (1:2)")
+        print("      * Fills on exact millisecond momentum snaps back | Lot: 0.05 | SL: $1.60 / TP: $3.20 (1:2)")
         print("      * BE: +$0.55 locks 50% (+$0.28+) | Max 5 Pos (adds #2..#5 after BE)")
         print("=" * 80)
         choice = input("  Select mode [1 / 2 / 3 / 4] (Press Enter for 4): ").strip() or "4"
@@ -202,7 +202,7 @@ def select_profile():
         elif choice == "3":
             cfg = dict(PROFILES["1"])
             print("\n--- Custom Scalping Parameters ---")
-            cfg["lot"] = ask_float("Lot Size (e.g. 0.03 or 0.05)", 0.03, 0.01, 5.0)
+            cfg["lot"] = ask_float("Lot Size (e.g. 0.05 or 0.10)", 0.05, 0.01, 5.0)
             cfg["max_trades"] = ask_int("Max Concurrent Positions (1 - 10)", 5, 1, 10)
             be_only = input("  Allow extra entries ONLY after previous trades are locked at BE? [Y/n]: ").strip().lower()
             cfg["require_be_for_add"] = (be_only != "n") if cfg["max_trades"] > 1 else True
