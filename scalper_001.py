@@ -80,13 +80,13 @@ PROFILES = {
         "require_be_for_add": True, # Strictly 1 position at risk at any moment
         "min_spacing": 0.40,
         "cooldown": 2,              # Fast 2s re-entry once flat or BE-locked
-        "sl_dist": 2.00,            # Quick M1 $2.00 SL
-        "tp_dist": 4.00,            # Quick M1 $4.00 TP (Exact 1:2 R:R — hits in 1-4 min!)
-        "be_trigger": 0.80,         # At +$0.80 profit -> locks 50% (+$0.40 guaranteed profit!)
+        "sl_dist": 1.40,            # Tight quick M1 $1.40 SL (-$4.20 @ 0.03L)
+        "tp_dist": 2.80,            # Quick M1 $2.80 TP (Exact 1:2 R:R)
+        "be_trigger": 0.55,         # At +$0.55 profit -> locks 50% (+$0.28+ guaranteed profit!)
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit once BE triggers
-        "trail_trigger": 1.60,      # Above +$1.60, trail max(50% profit, price - $0.65)
-        "trail_dist": 0.65,
-        "flip_min_gain": 1.00,      # Quick Leave: on strong opposite flow flip >= +$1.00, bank profit immediately
+        "trail_trigger": 1.10,      # Above +$1.10, trail max(50% profit, price - $0.45)
+        "trail_dist": 0.45,
+        "flip_min_gain": 0.75,      # Quick Leave: on strong opposite flow flip >= +$0.75, lock 75% profit
         "flip_lock_pct": 0.75,
     },
     "2": {
@@ -96,13 +96,13 @@ PROFILES = {
         "require_be_for_add": False, # Scales up to 10 positions on M1 waves (blocks scaling into deep losers)
         "min_spacing": 0.65,        # Clean $0.65 spacing between layered entries (no stacking on 1 tick)
         "cooldown": 12,             # Deliberate 12s cooldown between entries (slower, cleaner joins)
-        "sl_dist": 2.20,            # Quick M1 $2.20 SL
-        "tp_dist": 4.40,            # Quick M1 $4.40 TP (Exact 1:2 R:R)
-        "be_trigger": 0.70,         # At +$0.70 profit -> locks 50% (+$0.35 guaranteed profit!)
+        "sl_dist": 1.50,            # Tight quick M1 $1.50 SL (-$4.50 @ 0.03L)
+        "tp_dist": 3.00,            # Quick M1 $3.00 TP (Exact 1:2 R:R)
+        "be_trigger": 0.50,         # At +$0.50 profit -> locks 50% (+$0.25+ guaranteed profit!)
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit
-        "trail_trigger": 1.40,      # Above +$1.40, trail max(50% profit, price - $0.55)
-        "trail_dist": 0.55,
-        "flip_min_gain": 0.90,      # Quick Leave: on strong opposite flow flip >= +$0.90, lock 75% profit
+        "trail_trigger": 1.00,      # Above +$1.00, trail max(50% profit, price - $0.40)
+        "trail_dist": 0.40,
+        "flip_min_gain": 0.70,      # Quick Leave: on strong opposite flow flip >= +$0.70, lock 75% profit
         "flip_lock_pct": 0.75,
     },
     "4": {
@@ -113,13 +113,13 @@ PROFILES = {
         "require_be_for_add": True, # Adds #2..#5 ONLY after open trades are locked at BE (high win-rate!)
         "min_spacing": 0.50,
         "cooldown": 5,
-        "sl_dist": 2.40,            # Clean M1 pullback SL
-        "tp_dist": 4.80,            # Exact 1:2 R:R
-        "be_trigger": 0.80,         # At +$0.80 profit -> locks 50% (+$0.40+ guaranteed profit!)
+        "sl_dist": 1.60,            # Tight M1 pullback $1.60 SL (-$4.80 @ 0.03L)
+        "tp_dist": 3.20,            # Exact 1:2 R:R ($3.20 TP)
+        "be_trigger": 0.55,         # At +$0.55 profit -> locks 50% (+$0.28+ guaranteed profit!)
         "be_lock_pct": 0.50,
-        "trail_trigger": 1.50,      # Above +$1.50, trail max(50% profit, price - $0.60)
-        "trail_dist": 0.60,
-        "flip_min_gain": 1.00,
+        "trail_trigger": 1.10,      # Above +$1.10, trail max(50% profit, price - $0.45)
+        "trail_dist": 0.45,
+        "flip_min_gain": 0.75,
         "flip_lock_pct": 0.75,
     },
 }
@@ -177,19 +177,19 @@ def select_profile():
         print("=" * 80)
         print("  [1] SAFE SNIPER (Recommended — Up to 5 Positions, 1 at Risk)")
         print("      * Max 5 positions total (adds #2..#5 ONLY after previous trades are locked at BE)")
-        print("      * Lot: 0.03 | SL: $2.00 | BE: +$0.80 locks 50% (+$0.40+) | TP: $4.00 (1:2)")
+        print("      * Lot: 0.03 | SL: $1.40 | BE: +$0.55 locks 50% (+$0.28+) | TP: $2.80 (1:2)")
         print("      * Speed: 2s cooldown | $0.40 spacing")
         print("")
         print("  [2] AGGRESSIVE SCALING (Max 10 Positions — M1 One-Direction + Sideways)")
         print("      * Up to 10 same-direction entries ($0.65 spacing, 12s cooldown, 1:2 TP)")
-        print("      * Lot: 0.03 | SL: $2.20 | BE: +$0.70 locks 50% (+$0.35+) | TP: $4.40 (1:2)")
+        print("      * Lot: 0.03 | SL: $1.50 | BE: +$0.50 locks 50% (+$0.25+) | TP: $3.00 (1:2)")
         print("")
         print("  [3] CUSTOM (Set Lot Size, Positions 1-10, SL, BE Trigger, BE Lock %, TP)")
         print("")
         print("  [4] TRAILING STOP SNIPER (HIGH PROBABILITY — Server-Side BUY/SELL STOP)")
         print("      * M15+M1 One-Direction Trend ONLY -> Trails BUY STOP / SELL STOP on pullbacks")
-        print("      * Fills on exact millisecond momentum snaps back | Lot: 0.03 | SL: $2.40 / TP: $4.80 (1:2)")
-        print("      * BE: +$0.80 locks 50% (+$0.40+) | Max 5 Pos (adds #2..#5 after BE)")
+        print("      * Fills on exact millisecond momentum snaps back | Lot: 0.03 | SL: $1.60 / TP: $3.20 (1:2)")
+        print("      * BE: +$0.55 locks 50% (+$0.28+) | Max 5 Pos (adds #2..#5 after BE)")
         print("=" * 80)
         choice = input("  Select mode [1 / 2 / 3 / 4] (Press Enter for 4): ").strip() or "4"
 

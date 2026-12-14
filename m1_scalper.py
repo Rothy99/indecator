@@ -68,8 +68,8 @@ MAX_OPEN_POSITIONS = 1          # Strictly 1 open position (Grid OFF, Martingale
 TP_RR_MULTIPLE = 2.00           # Exact 1:2 R:R Take Profit
 BE_AT_R = 0.80                  # Step 1 BE: at +0.80R -> lock +0.15R secured profit
 TRAIL_AT_R = 1.30               # Step 2 BE: at +1.30R -> lock +0.60R secured profit
-ATR_SL_BUFFER_MULT = 0.40       # SL placed beyond sweep extreme + 0.40 * ATR14
-MIN_SL_ATR_MULT = 1.25          # Floor SL distance >= 1.25 * ATR14 (survive Gold M1 wicks)
+ATR_SL_BUFFER_MULT = 0.25       # Tight SL beyond sweep extreme + 0.25 * ATR14
+MIN_SL_ATR_MULT = 0.85          # Tighter floor SL distance >= 0.85 * ATR14
 MAX_LOT_RISK_CAP_MULT = 3.50    # Allow 0.01L min lot up to 0.875% risk during active NY volatility
 POLL_SEC = 0.20                 # Ultra-fast 0.20s watcher for quick entries & instant 2-step BE
 INTRABAR_MIN_ELAPSED_SEC = 18   # Allow live intra-bar quick entry once >= 18s into forming M1 bar
