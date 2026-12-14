@@ -475,6 +475,21 @@ export interface ConfirmationChecklist5 {
   items: ConfirmationChecklist5Item[];
 }
 
+export interface IctChecklist7Item {
+  id: 'stopHunt' | 'rejectionBlock' | 'oclOb' | 'qmlBreaker' | 'bisiFvg' | 'mssChoch' | 'heatmapVolume';
+  label: string;
+  passed: boolean;
+  status: string;
+  detail: string;
+}
+
+export interface IctChecklist7 {
+  passedCount: number;
+  totalCount: 7;
+  gradeLabel: string;
+  items: IctChecklist7Item[];
+}
+
 export type StandAsideDecisionCode =
   | 'INSUFFICIENT_DATA'
   | 'NO_SETUP'
@@ -540,6 +555,7 @@ export interface GoldSignalAnalysis {
   smartMoney?: SmartMoneyStructure;
   volumeHeatmap?: VolumeHeatmapSummary;
   confirmation5?: ConfirmationChecklist5;
+  ictChecklist7?: IctChecklist7;
   standAside?: StandAsideDecision;
 }
 
@@ -4548,6 +4564,78 @@ export function analyzeGoldCandles(
     items: checklist5Items,
   };
 
+  // --- 7-Element Institutional ICT Checklist ---
+  // 1. STOP HUNT (Turtle Soup) = recentSweepHit
+  // 2. Rejection Block (CLASSIC A) = Institutional long-wick rejection candle in last 12 bars
+  const rbWindow = candles.slice(-12);
+  let rejectionBlockBar: Candle | null = null;
+  for (let i = rbWindow.length - 1; i >= 0; i--) {
+    const c = rbWindow[i];
+    const body = Math.max(0.05, Math.abs(c.close - c.open));
+    const lowerWick = Math.min(c.open, c.close) - c.low;
+    const upperWick = c.high - Math.max(c.open, c.close);
+    const bullRej = lowerWick >= body * 1.2 && lowerWick >= atr * 0.35;
+    const bearRej = upperWick >= body * 1.2 && upperWick >= atr * 0.35;
+    if ((isLongBias && bullRej) || (!isLongBias && bearRej)) {
+      rejectionBlockBar = c;
+      break;
+    }
+  }
+  const rejectionBlockPassed = Boolean(rejectionBlockBar);
+  const rejectionBlockDetail = rejectionBlockBar
+    ? `Classic A ${isLongBias ? 'Bullish' : 'Bearish'} Rejection Block @ ${(isLongBias ? rejectionBlockBar.low : rejectionBlockBar.high).toFixed(2)}`
+    : 'Awaiting Classic A institutional wick rejection block';
+
+  // 3. OCL (Order Block) = Active directional Order Block
+  const dirKey7 = isLongBias ? 'BULL' : 'BEAR';
+  const oppKey7 = isLongBias ? 'BEAR' : 'BULL';
+  const activeOclOb = (smartMoney.orderBlocks || []).find(
+    (z) => String(z.direction || '').toUpperCase().includes(dirKey7) && !z.isMitigated
+  ) || (smartMoney.orderBlocks || []).find((z) => String(z.direction || '').toUpperCase().includes(dirKey7));
+  const oclObPassed = Boolean(activeOclOb);
+  const oclObDetail = activeOclOb
+    ? `${isLongBias ? 'Bull' : 'Bear'} OCL Order Block ${Math.min(activeOclOb.low, activeOclOb.high).toFixed(2)}–${Math.max(activeOclOb.low, activeOclOb.high).toFixed(2)}`
+    : 'Awaiting institutional OCL Order Block';
+
+  // 4. QML (Breaker Block) = Mitigated opposite OB flipped into Breaker OR MSS/CHoCH Quasimodo level
+  const qmlBreakerOb = (smartMoney.orderBlocks || []).find(
+    (z) => String(z.direction || '').toUpperCase().includes(oppKey7) && Boolean(z.isMitigated)
+  );
+  const qmlIfvg = (smartMoney.ifvgs || []).find((z) => String(z.direction || '').toUpperCase().includes(dirKey7));
+  const qmlPassed = Boolean(qmlBreakerOb || qmlIfvg || (mssChochPassed && recentSweepHit));
+  const qmlDetail = qmlBreakerOb
+    ? `QML Breaker Block flipped @ ${((qmlBreakerOb.high + qmlBreakerOb.low) / 2).toFixed(2)}`
+    : qmlIfvg
+    ? `QML Inversion Breaker @ ${Number(qmlIfvg.cePrice || ((qmlIfvg.high + qmlIfvg.low) / 2)).toFixed(2)}`
+    : mssChochPassed && recentSweepHit
+    ? `Quasimodo (QML) sweep + MSS shift confirmed`
+    : 'Awaiting QML / Breaker Block flip';
+
+  // 5. BISI / SIBI (FVG) = fvgPassed
+  const bisiLabel = isLongBias ? 'BISI (FVG)' : 'SIBI (FVG)';
+
+  const ict7Items: IctChecklist7Item[] = [
+    { id: 'stopHunt', label: 'STOP HUNT (Turtle Soup)', passed: recentSweepHit, status: recentSweepHit ? 'SWEPT' : 'WAIT', detail: htfSweepDetail },
+    { id: 'rejectionBlock', label: 'Rejection Block (CLASSIC A)', passed: rejectionBlockPassed, status: rejectionBlockPassed ? 'CLASSIC A' : 'WAIT', detail: rejectionBlockDetail },
+    { id: 'oclOb', label: 'OCL (Order Block)', passed: oclObPassed, status: oclObPassed ? 'ACTIVE' : 'WAIT', detail: oclObDetail },
+    { id: 'qmlBreaker', label: 'QML (Breaker Block)', passed: qmlPassed, status: qmlPassed ? 'BREAKER' : 'WAIT', detail: qmlDetail },
+    { id: 'bisiFvg', label: bisiLabel, passed: fvgPassed, status: fvgPassed ? 'ACTIVE' : 'WAIT', detail: fvgDetail },
+    { id: 'mssChoch', label: 'MSS (CHoCH)', passed: mssChochPassed, status: mssChochPassed ? 'CONFIRMED' : 'WAIT', detail: mssChochDetail },
+    { id: 'heatmapVolume', label: 'Heatmap Volume', passed: heatmapVolPassed, status: heatmapVolPassed ? `${relativeVolume.toFixed(1)}x VOL` : 'LOW VOL', detail: heatmapVolDetail },
+  ];
+  const passed7Count = ict7Items.filter((x) => x.passed).length;
+  const ictChecklist7: IctChecklist7 = {
+    passedCount: passed7Count,
+    totalCount: 7,
+    gradeLabel:
+      passed7Count >= 6
+        ? `${passed7Count}/7 INSTITUTIONAL A+`
+        : passed7Count >= 5
+        ? `${passed7Count}/7 HIGH PROBABILITY`
+        : `${passed7Count}/7 DEVELOPING`,
+    items: ict7Items,
+  };
+
   // Strict Stand-Aside Single-Entry Lock (Minimum 4/5 confirmations + Grade A/A+ + valid FVG/iFVG/OB POI + >= 1:2 R:R)
   const { setup: lockedChartSetup, standAside } = resolveLockedChartSetup({
     cleanSymbol,
@@ -4869,6 +4957,7 @@ export function analyzeGoldCandles(
     smartMoney,
     volumeHeatmap,
     confirmation5,
+    ictChecklist7,
     standAside,
   };
 }

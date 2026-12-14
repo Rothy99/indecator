@@ -5965,28 +5965,33 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function renderConfirmation5Bar(data) {
       const c5 = data && data.confirmation5;
+      const c7 = data && data.ictChecklist7;
       const hm = data && data.volumeHeatmap;
       const gradeEl = document.getElementById('conf5GradeBadge');
       const pillsEl = document.getElementById('conf5Pills');
       const metaEl = document.getElementById('conf5HeatmapMeta');
-      if (!c5 || !pillsEl) return;
+      if ((!c5 && !c7) || !pillsEl) return;
+
+      const activeItems = (c7 && Array.isArray(c7.items) && c7.items.length > 0) ? c7.items : (c5 ? c5.items : []);
+      const passCnt = c7 ? c7.passedCount : (c5 ? c5.passedCount : 0);
+      const totCnt = c7 ? c7.totalCount : 5;
 
       if (gradeEl) {
         const sa = data && data.standAside;
         if (sa && !sa.canTrade) {
-          gradeEl.textContent = '⏳ ' + sa.label;
+          gradeEl.textContent = '⏳ ' + sa.label + ' (' + passCnt + '/' + totCnt + ')';
           gradeEl.className = 'px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-black shrink-0 whitespace-nowrap';
         } else {
-          gradeEl.textContent = (sa && sa.label) ? ('🔒 ' + sa.label + ' (' + c5.passedCount + '/5)') : (c5.gradeLabel || (c5.passedCount + '/5'));
-          gradeEl.className = c5.passedCount >= 5
+          gradeEl.textContent = (sa && sa.label) ? ('🔒 ' + sa.label + ' (' + passCnt + '/' + totCnt + ')') : ((c7 && c7.gradeLabel) || (passCnt + '/' + totCnt));
+          gradeEl.className = passCnt >= totCnt - 1
             ? 'px-2 py-0.5 rounded bg-emerald-400 text-slate-950 font-black shrink-0 whitespace-nowrap'
-            : c5.passedCount >= 4
+            : passCnt >= totCnt - 2
             ? 'px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black shrink-0 whitespace-nowrap'
             : 'px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0 whitespace-nowrap';
         }
       }
 
-      pillsEl.innerHTML = (c5.items || []).map((item, idx) => {
+      pillsEl.innerHTML = activeItems.map((item, idx) => {
         const cls = item.passed
           ? 'px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 font-bold whitespace-nowrap'
           : 'px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 font-semibold whitespace-nowrap';

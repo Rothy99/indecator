@@ -331,6 +331,7 @@ const handleMtf = async (c: any) => {
       smartMoney: analysis.smartMoney,
       volumeHeatmap: analysis.volumeHeatmap,
       confirmation5: analysis.confirmation5,
+      ictChecklist7: analysis.ictChecklist7,
       standAside: analysis.standAside,
     };
 
