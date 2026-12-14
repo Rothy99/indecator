@@ -169,6 +169,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
         <!-- Desktop Status & Utility Badges -->
         <div class="hidden md:flex items-center gap-1.5">
+          <a href="/heatmap" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 rounded-lg text-xs font-black mono bg-amber-400 text-slate-950 hover:bg-amber-300 transition flex items-center gap-1 shadow-sm whitespace-nowrap" title="Open Dedicated Institutional Liquidity Heatmap in New Tab">
+            <span>🔥</span>
+            <span>Heatmap ↗</span>
+          </a>
+
           <button id="mt5HeaderBtn" onclick="openMt5Modal()" class="px-2.5 py-1.5 rounded-lg text-xs font-bold mono bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/20 transition flex items-center gap-1.5" title="MetaTrader 5 Real-Time Live Feed Status & Bridge">
             <span class="w-2 h-2 rounded-full bg-slate-500" id="mt5StatusDot"></span>
             <span>⚡</span>

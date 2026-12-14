@@ -25,6 +25,7 @@ if (fs.existsSync('.env')) {
   }
 }
 import { analyzeGoldCandles, SignalDirection, getLockedClosedHistory, clearLockedChartSetup } from './indicators.js';
+import { renderHeatmapHtml } from './heatmapHtml.js';
 import {
   ALL_SYMBOLS,
   ALL_TIMEFRAMES,
@@ -86,6 +87,7 @@ const handleRoot = (c: any) => c.html(DASHBOARD_HTML);
 
 app.get('/', handleRoot);
 app.get('/api', handleRoot);
+app.get('/heatmap', (c: any) => c.html(renderHeatmapHtml()));
 
 app.get('/api/symbols', (c: any) =>
   c.json({
