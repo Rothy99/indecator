@@ -1256,11 +1256,12 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     if m15_rates is None or len(m15_rates) < 55 or m1_rates is None or len(m1_rates) < 60:
         return "WARMUP", "WAIT_DATA"
 
+    # Use CLOSED M15[-2] & CLOSED M1[-2] candles for trend direction so $0.02 live ticks NEVER flicker ARM -> CANCEL!
     m15_c = [float(r["close"]) for r in m15_rates]
-    m15_e20 = calc_ema_series(m15_c, 20)[-1]
-    m15_e50 = calc_ema_series(m15_c, 50)[-1]
-    m15_up = (m15_c[-1] > m15_e20) and (m15_e20 >= m15_e50)
-    m15_dn = (m15_c[-1] < m15_e20) and (m15_e20 <= m15_e50)
+    m15_e20_s = calc_ema_series(m15_c, 20)
+    m15_e50_s = calc_ema_series(m15_c, 50)
+    m15_up = (m15_c[-2] > m15_e20_s[-2]) and (m15_e20_s[-2] >= m15_e50_s[-2])
+    m15_dn = (m15_c[-2] < m15_e20_s[-2]) and (m15_e20_s[-2] <= m15_e50_s[-2])
 
     m1_h = [float(r["high"]) for r in m1_rates]
     m1_l = [float(r["low"]) for r in m1_rates]
@@ -1270,8 +1271,8 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     m1_e50 = calc_ema_series(m1_c, 50)
     m1_rsi = calc_rsi_series(m1_c, 14)[-1]
 
-    m1_up = (m1_e20[-1] > m1_e50[-1]) and (m1_e20[-1] >= m1_e20[-3])
-    m1_dn = (m1_e20[-1] < m1_e50[-1]) and (m1_e20[-1] <= m1_e20[-3])
+    m1_up = (m1_e20[-2] > m1_e50[-2]) and (m1_e20[-2] >= m1_e20[-4])
+    m1_dn = (m1_e20[-2] < m1_e50[-2]) and (m1_e20[-2] <= m1_e20[-4])
 
     trend_dir = "BUY" if (m15_up and m1_up) else ("SELL" if (m15_dn and m1_dn) else None)
     if not trend_dir:
