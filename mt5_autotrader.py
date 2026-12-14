@@ -651,11 +651,12 @@ def pick_qualified_setup_for_tfs(mtf_data, tf_list, state):
             continue
         if direction not in ("LONG", "SHORT"):
             continue
-        if int(c5.get("passedCount", 0)) < 4:
+        c5_count = int(c5.get("passedCount", 0))
+        if c5_count < 4:
             continue
-        if grade != "A+":
-            continue
-        if best_conf < MIN_HIGH_CONF_PCT:
+        is_a_plus = (grade == "A+") and (best_conf >= MIN_HIGH_CONF_PCT)
+        is_top_a = (grade == "A") and (best_conf >= 90.0) and (c5_count >= 5)
+        if not (is_a_plus or is_top_a):
             continue
 
         # Anti-SL Filter: Block entering directly against overwhelming Heatmap Buyer/Seller Volume (>= 62% opposite!)
