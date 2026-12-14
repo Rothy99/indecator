@@ -58,9 +58,9 @@ cloud_http = requests.Session()
 _web_cache = {"ts": 0.0, "fail_streak": 0, "setup": None, "status": "WAIT_API"}
 
 # Post-SL Protection (Stops revenge entries into reversals / chop)
-POST_SL_COOLDOWN_SEC = 45     # Wait 45s after 1 SL loss
-SAME_DIR_LOCKOUT_SEC = 90     # Block re-entering the SAME losing direction for 90s
-STREAK_PAUSE_SEC = 180        # Pause 3 minutes after 2 consecutive SL losses
+POST_SL_COOLDOWN_SEC = 10     # Fast 10s pause after 1 SL loss
+SAME_DIR_LOCKOUT_SEC = 20     # Short 20s same-direction lockout
+STREAK_PAUSE_SEC = 25         # Short 25s pause after 2 consecutive SL losses (no 3-minute freeze!)
 
 # Turbo Order-Flow Thresholds (5s micro-burst + 20s CVD alignment on Exness XAUUSDc)
 DELTA_5S_IMPULSE = 12.0       # >= +12% / <= -12% net price-weighted tick burst (5s)
@@ -106,20 +106,20 @@ PROFILES = {
         "flip_lock_pct": 0.75,
     },
     "4": {
-        "name": "QUICK LIMIT SNIPER (BUY/SELL LIMIT | 1:2 QUICK CLOSE | MAX 5 POS)",
-        "trailing_stop_mode": True, # Broker-server Trailing BUY LIMIT / SELL LIMIT + Quick 1:2 Close
+        "name": "ULTRA-QUICK 2-SIDED LIMIT SNIPER (BUY+SELL LIMIT | 1:2 | MAX 5 POS)",
+        "trailing_stop_mode": True, # Ultra-fast 0.15s 2-Sided Trailing BUY LIMIT + SELL LIMIT
         "lot": 0.01,
         "max_trades": 5,
-        "require_be_for_add": False, # Allows up to 5 concurrent scaled Limit entries (blocks scaling into deep losers)
-        "min_spacing": 0.30,
-        "cooldown": 2,
-        "sl_dist": 1.10,            # Tight quick M1 $1.10 SL
-        "tp_dist": 2.20,            # Quick-Close $2.20 TP (Exact 1:2 R:R — hits in 30s-2m!)
-        "be_trigger": 0.40,         # At +$0.40 profit -> locks 50% (+$0.20+ guaranteed profit!)
+        "require_be_for_add": False, # Allows up to 5 concurrent scaled Limit entries
+        "min_spacing": 0.25,
+        "cooldown": 1,
+        "sl_dist": 0.95,            # Ultra-tight $0.95 SL
+        "tp_dist": 1.90,            # Ultra-quick $1.90 TP (Exact 1:2 R:R — closes in seconds!)
+        "be_trigger": 0.30,         # At +$0.30 profit -> locks 50% (+$0.15+ guaranteed profit!)
         "be_lock_pct": 0.50,
-        "trail_trigger": 0.75,      # Above +$0.75, tight trail -$0.30 behind price
-        "trail_dist": 0.30,
-        "flip_min_gain": 0.50,      # Quick Close lock: on opposite flow flip >= +$0.50, lock 75% profit
+        "trail_trigger": 0.60,      # Above +$0.60, ultra-tight trail -$0.22 behind price
+        "trail_dist": 0.22,
+        "flip_min_gain": 0.40,      # Quick Close lock: on opposite flow flip >= +$0.40, lock 75% profit
         "flip_lock_pct": 0.75,
     },
 }
@@ -1254,7 +1254,7 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     if not info:
         return "2SIDE", "NO_INFO"
     digits = info.digits
-    min_limit_dist = max(0.30, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.15)
+    min_limit_dist = max(0.22, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.10)
     sl_dist = round(float(cfg["sl_dist"]), 2)
     tp_dist = round(sl_dist * max(2.0, cfg["tp_dist"] / max(0.1, sl_dist)), 2)
 
@@ -1271,8 +1271,8 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     buy_pos = [p for p in positions if p.type == mt5.POSITION_TYPE_BUY]
     sell_pos = [p for p in positions if p.type == mt5.POSITION_TYPE_SELL]
 
-    buy_entry = round(tick.ask - max(min_limit_dist, 0.35), digits)
-    sell_entry = round(tick.bid + max(min_limit_dist, 0.35), digits)
+    buy_entry = round(tick.ask - max(min_limit_dist, 0.22), digits)
+    sell_entry = round(tick.bid + max(min_limit_dist, 0.22), digits)
 
     status_parts = []
     sides_cfg = [
@@ -1286,8 +1286,8 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
 
         if side_ords:
             o = side_ords[0]
-            # Trail BUY LIMIT UP or SELL LIMIT DOWN if price moved away >= $0.20
-            should_trail = (is_buy and t_entry > o.price_open + 0.20) or ((not is_buy) and t_entry < o.price_open - 0.20)
+            # Trail BUY LIMIT UP or SELL LIMIT DOWN if price moved away >= $0.12
+            should_trail = (is_buy and t_entry > o.price_open + 0.12) or ((not is_buy) and t_entry < o.price_open - 0.12)
             if should_trail and not DRY_RUN:
                 mod_res = mt5.order_send({
                     "action": mt5.TRADE_ACTION_MODIFY,
@@ -1409,9 +1409,9 @@ def main():
                     or (all_at_be if cfg["require_be_for_add"] else all_healthy)
                 )
 
-                # Mode 4: High-Probability Broker-Server Trailing BUY STOP / SELL STOP
+                # Mode 4: Ultra-Quick 0.15s 2-Sided Trailing BUY LIMIT + SELL LIMIT
                 if cfg.get("trailing_stop_mode"):
-                    if now - last_m1_eval_ts >= 0.35:
+                    if now - last_m1_eval_ts >= 0.15:
                         last_m1_eval_ts = now
                         ts_reg, ts_state = manage_trailing_stop_entry(
                             broker_sym, cfg, tick, positions, can_add, algo_ok, shield_rem, cooldown_rem, dir_lock_active, guard
