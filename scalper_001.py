@@ -1144,6 +1144,83 @@ def execute_orderflow_scalp(broker_sym, direction, flow, idx, cfg, web_setup=Non
     return False
 
 
+# --- Fast Local MT5 M1 Liquidity Heatmap Engine (POC / VAH-VAL / BSL-SSL Walls / Buyer-Seller %) ---
+def compute_m1_heatmap(rates, live_price, bin_count=24):
+    """Computes real-time 100-bar M1 Liquidity Heatmap directly from MT5 rates (<1ms, zero web delay)."""
+    window = rates[-100:]
+    lo = min(float(r["low"]) for r in window)
+    hi = max(float(r["high"]) for r in window)
+    span = max(1.0, hi - lo)
+    step = span / bin_count
+
+    bins = [{"lo": lo + i * step, "hi": lo + (i + 1) * step, "mid": lo + (i + 0.5) * step, "vol": 0.0, "buy": 0.0, "sell": 0.0} for i in range(bin_count)]
+    for r in window:
+        v = max(1.0, float(r["tick_volume"] or 1.0))
+        rng = max(0.001, float(r["high"]) - float(r["low"]))
+        b_share = max(0.10, min(0.90, (float(r["close"]) - float(r["low"])) / rng))
+        i0 = max(0, min(bin_count - 1, int((float(r["low"]) - lo) / step)))
+        i1 = max(0, min(bin_count - 1, int((float(r["high"]) - lo) / step)))
+        per = v / max(1, i1 - i0 + 1)
+        for k in range(i0, i1 + 1):
+            bins[k]["vol"] += per
+            bins[k]["buy"] += per * b_share
+            bins[k]["sell"] += per * (1.0 - b_share)
+
+    max_v = max(1.0, max(b["vol"] for b in bins))
+    poc_idx = 0
+    for i, b in enumerate(bins):
+        b["heat"] = int(round((b["vol"] / max_v) * 100))
+        if b["vol"] >= bins[poc_idx]["vol"]:
+            poc_idx = i
+
+    poc_price = bins[poc_idx]["mid"]
+    sell_walls = [b for b in bins if b["mid"] > live_price + 0.25 and b["heat"] >= 60]
+    buy_walls = [b for b in bins if b["mid"] < live_price - 0.25 and b["heat"] >= 60]
+    sell_walls.sort(key=lambda b: (b["mid"] - live_price))
+    buy_walls.sort(key=lambda b: (live_price - b["mid"]))
+
+    # Recent 6 M1 bars Buyer vs Seller Volume %
+    rb = rs = 0.0
+    for r in window[-6:]:
+        v = max(1.0, float(r["tick_volume"] or 1.0))
+        rng = max(0.001, float(r["high"]) - float(r["low"]))
+        bs = max(0.10, min(0.90, (float(r["close"]) - float(r["low"])) / rng))
+        rb += v * bs
+        rs += v * (1.0 - bs)
+    tot_r = max(1.0, rb + rs)
+    buyer_pct = int(round((rb / tot_r) * 100))
+    seller_pct = 100 - buyer_pct
+
+    nearest_sell = sell_walls[0] if sell_walls else None
+    nearest_buy = buy_walls[0] if buy_walls else None
+    return {
+        "poc": poc_price,
+        "buyer_pct": buyer_pct,
+        "seller_pct": seller_pct,
+        "sell_wall": nearest_sell,
+        "buy_wall": nearest_buy,
+        "sell_wall_dist": (nearest_sell["mid"] - live_price) if nearest_sell else 999.0,
+        "buy_wall_dist": (live_price - nearest_buy["mid"]) if nearest_buy else 999.0,
+    }
+
+
+def heatmap_allows_direction(hm, is_buy):
+    """Blocks fighting >=62% opposite M1 heatmap volume OR entering straight into a >=75% liquidity wall within $0.90."""
+    if not hm:
+        return True, "OK"
+    if is_buy:
+        if hm["seller_pct"] >= 62:
+            return False, f"HM_SELLERS({hm['seller_pct']}%)"
+        if hm["sell_wall"] and hm["sell_wall"]["heat"] >= 75 and hm["sell_wall_dist"] <= 0.90:
+            return False, f"HM_BSL_WALL(${hm['sell_wall']['mid']:.1f})"
+    else:
+        if hm["buyer_pct"] >= 62:
+            return False, f"HM_BUYERS({hm['buyer_pct']}%)"
+        if hm["buy_wall"] and hm["buy_wall"]["heat"] >= 75 and hm["buy_wall_dist"] <= 0.90:
+            return False, f"HM_SSL_WALL(${hm['buy_wall']['mid']:.1f})"
+    return True, "HM_OK"
+
+
 # --- Mode 4: High-Probability Server-Side Trailing BUY STOP / SELL STOP Engine ---
 def get_open_scalp_orders(broker_sym):
     orders = mt5.orders_get(symbol=broker_sym) or []
@@ -1206,6 +1283,12 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
         return f"1DIR_{trend_dir}", "DIR_LOCKED"
 
     is_buy = trend_dir == "BUY"
+    hm_m1 = compute_m1_heatmap(m1_rates, tick.ask if is_buy else tick.bid)
+    hm_ok, hm_blk_reason = heatmap_allows_direction(hm_m1, is_buy)
+    if not hm_ok:
+        cancel_scalp_pending_orders(broker_sym, hm_blk_reason)
+        return f"1DIR_{'UP' if is_buy else 'DN'}", hm_blk_reason
+
     if positions and not all((p.type == mt5.POSITION_TYPE_BUY) == is_buy for p in positions):
         cancel_scalp_pending_orders(broker_sym, "opposite open pos")
         return f"1DIR_{trend_dir}", "OPP_POS_OPEN"
@@ -1412,36 +1495,46 @@ def main():
                         atr = max(0.50, atr14[-1])
                         rsi = rsi14[-1]
                         d5_live = float(latest_flow["delta_5s"]) if latest_flow else 0.0
+                        hm_m1 = compute_m1_heatmap(rates, bid)
+                        hm_tag = f"B{hm_m1['buyer_pct']}%/S{hm_m1['seller_pct']}%"
 
-                        # 1. One-Direction Fast Momentum (EMA 9 > EMA 20 > EMA 50 or reverse)
+                        # 1. One-Direction Fast Momentum + Heatmap Alignment
                         one_dir_up = (e9[-1] > e20[-1] > e50[-1]) and (c_close > e9[-1]) and (e9[-1] >= e9[-2])
                         one_dir_dn = (e9[-1] < e20[-1] < e50[-1]) and (c_close < e9[-1]) and (e9[-1] <= e9[-2])
 
                         if one_dir_up:
+                            hm_ok, hm_why = heatmap_allows_direction(hm_m1, True)
                             bouncing_up = (c_close >= c_open and d5_live >= 3.0) or (c_close > c_low + 0.20 and d5_live >= 6.0)
-                            if bouncing_up and rsi >= 50.0 and rsi <= 82.0:
-                                last_m1_eval = {"decision": "BUY", "regime": "1DIR_UP", "reason": "QUICK_1DIR_BUY", "sl_dist": cfg["sl_dist"]}
+                            if not hm_ok:
+                                last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_UP", "reason": hm_why, "hm": hm_tag}
+                            elif bouncing_up and rsi >= 50.0 and rsi <= 82.0:
+                                last_m1_eval = {"decision": "BUY", "regime": "1DIR_UP", "reason": "HM_1DIR_BUY", "sl_dist": cfg["sl_dist"], "hm": hm_tag}
                             else:
-                                last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_UP", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% RSI:{rsi:.0f})"}
+                                last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_UP", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% {hm_tag})", "hm": hm_tag}
                         elif one_dir_dn:
+                            hm_ok, hm_why = heatmap_allows_direction(hm_m1, False)
                             bouncing_dn = (c_close <= c_open and d5_live <= -3.0) or (c_close < c_high - 0.20 and d5_live <= -6.0)
-                            if bouncing_dn and rsi <= 50.0 and rsi >= 18.0:
-                                last_m1_eval = {"decision": "SELL", "regime": "1DIR_DN", "reason": "QUICK_1DIR_SELL", "sl_dist": cfg["sl_dist"]}
+                            if not hm_ok:
+                                last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_DN", "reason": hm_why, "hm": hm_tag}
+                            elif bouncing_dn and rsi <= 50.0 and rsi >= 18.0:
+                                last_m1_eval = {"decision": "SELL", "regime": "1DIR_DN", "reason": "HM_1DIR_SELL", "sl_dist": cfg["sl_dist"], "hm": hm_tag}
                             else:
-                                last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_DN", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% RSI:{rsi:.0f})"}
+                                last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_DN", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% {hm_tag})", "hm": hm_tag}
                         else:
-                            # 2. Sideways Range Quick Bounce (15-bar high/low)
+                            # 2. Sideways / Heatmap Liquidity Wall Bounce (Buy SSL Wall / Sell BSL Wall)
                             rng_hi = max(highs[-16:-1])
                             rng_lo = min(lows[-16:-1])
                             rng_sp = max(0.50, rng_hi - rng_lo)
-                            near_sup = min(c_low, lows[-2]) <= (rng_lo + rng_sp * 0.28)
-                            near_res = max(c_high, highs[-2]) >= (rng_hi - rng_sp * 0.28)
-                            if near_sup and ((c_close >= c_open and d5_live >= 3.0) or d5_live >= 8.0):
-                                last_m1_eval = {"decision": "BUY", "regime": "SIDEWAYS", "reason": "QUICK_SIDE_BUY", "sl_dist": cfg["sl_dist"]}
-                            elif near_res and ((c_close <= c_open and d5_live <= -3.0) or d5_live <= -8.0):
-                                last_m1_eval = {"decision": "SELL", "regime": "SIDEWAYS", "reason": "QUICK_SIDE_SELL", "sl_dist": cfg["sl_dist"]}
+                            near_sup = (min(c_low, lows[-2]) <= (rng_lo + rng_sp * 0.28)) or (hm_m1["buy_wall"] is not None and hm_m1["buy_wall_dist"] <= 0.85)
+                            near_res = (max(c_high, highs[-2]) >= (rng_hi - rng_sp * 0.28)) or (hm_m1["sell_wall"] is not None and hm_m1["sell_wall_dist"] <= 0.85)
+                            buy_hm_ok, _ = heatmap_allows_direction(hm_m1, True)
+                            sell_hm_ok, _ = heatmap_allows_direction(hm_m1, False)
+                            if near_sup and buy_hm_ok and hm_m1["buyer_pct"] >= 50 and ((c_close >= c_open and d5_live >= 3.0) or d5_live >= 8.0):
+                                last_m1_eval = {"decision": "BUY", "regime": "HM_WALL", "reason": "HM_BUY_WALL", "sl_dist": cfg["sl_dist"], "hm": hm_tag}
+                            elif near_res and sell_hm_ok and hm_m1["seller_pct"] >= 50 and ((c_close <= c_open and d5_live <= -3.0) or d5_live <= -8.0):
+                                last_m1_eval = {"decision": "SELL", "regime": "HM_WALL", "reason": "HM_SELL_WALL", "sl_dist": cfg["sl_dist"], "hm": hm_tag}
                             else:
-                                last_m1_eval = {"decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"MID_RNG(${rng_lo:.1f}-${rng_hi:.1f})"}
+                                last_m1_eval = {"decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"HM({hm_tag} POC:${hm_m1['poc']:.1f})", "hm": hm_tag}
 
                 all_at_be = all(is_position_at_be(p) for p in positions)
                 all_healthy = all(p.profit >= -1.50 for p in positions)
