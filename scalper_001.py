@@ -1248,10 +1248,11 @@ def cancel_scalp_pending_orders(broker_sym, reason=""):
 
 def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_ok, shield_rem, cooldown_rem, dir_lock_active, guard, latest_flow=None):
     """
-    Mode 4 — Performance-Optimized 2-Sided BUY LIMIT + SELL LIMIT Sniper (Max 5 Open Positions):
-      - Arms BOTH 1 BUY LIMIT & 1 SELL LIMIT simultaneously during balanced flow.
-      - Anti-Spike Shield: Cancels SELL LIMIT during >= +18% upward bursts, cancels BUY LIMIT during <= -18% downward bursts.
-      - Anti-Triple-SL Shield: Max 1 un-BE'd (at-risk) position per side (adds #2..#5 once previous side pos is locked at BE).
+    Mode 4 — Adaptive Sideways + Fast-Movement 2-Sided Limit Sniper (NO BE | SL $0.70 | Auto-Close >$1.00):
+      - SIDEWAYS / NORMAL FLOW: Arms BOTH BUY LIMIT & SELL LIMIT ($0.25 away), max 2/side, SL $0.70 / TP >$1.00.
+      - FAST MOVEMENT (|Δ5s| >= 18% or M1 velocity >= 1.6x or forming M1 candle >= $2.20):
+          Immediately pulls the counter-trend Limit and rides ONLY the fast-move direction with tighter $0.18
+          Limit offset, up to 3 positions in the fast direction, SL $0.85 / TP $1.45!
     """
     spread = float(tick.ask - tick.bid)
     if (not can_add) or (not algo_ok and not DRY_RUN) or shield_rem > 0 or cooldown_rem > 0 or spread > MAX_SPREAD:
@@ -1262,16 +1263,28 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     if not info:
         return "2SIDE", "NO_INFO"
     digits = info.digits
-    min_limit_dist = max(0.22, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.10)
-    sl_dist = round(float(cfg["sl_dist"]), 2)
-    tp_dist = round(float(cfg["tp_dist"]), 2)
+    min_limit_dist = max(0.18, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.08)
     d5 = float(latest_flow["delta_5s"]) if latest_flow else 0.0
+    vel_ratio = float(latest_flow.get("vel_ratio", 1.0)) if latest_flow else 1.0
+
+    # Detect Fast Movement vs Sideways from live M1 forming bar + tick flow velocity
+    m1_bar = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 2)
+    m1_body = (float(m1_bar[-1]["close"]) - float(m1_bar[-1]["open"])) if (m1_bar is not None and len(m1_bar) >= 1) else 0.0
+    m1_rng = (float(m1_bar[-1]["high"]) - float(m1_bar[-1]["low"])) if (m1_bar is not None and len(m1_bar) >= 1) else 0.0
+
+    fast_up = (d5 >= 18.0) or (m1_body >= 1.80 and d5 >= 5.0) or (vel_ratio >= 1.65 and m1_rng >= 2.20 and m1_body > 0.80)
+    fast_dn = (d5 <= -18.0) or (m1_body <= -1.80 and d5 <= -5.0) or (vel_ratio >= 1.65 and m1_rng >= 2.20 and m1_body < -0.80)
+    is_fast_move = fast_up or fast_dn
+
+    # Adaptive SL/TP & limit offset: tighter entry + slightly wider breathing SL/TP in fast moves, ultra-tight in sideways
+    sl_dist = round(0.85 if is_fast_move else float(cfg["sl_dist"]), 2)
+    tp_dist = round(1.45 if is_fast_move else float(cfg["tp_dist"]), 2)
+    lmt_offset = max(min_limit_dist, 0.18 if is_fast_move else 0.25)
 
     existing = get_open_scalp_orders(broker_sym)
     buy_orders = [o for o in existing if o.type == mt5.ORDER_TYPE_BUY_LIMIT]
     sell_orders = [o for o in existing if o.type == mt5.ORDER_TYPE_SELL_LIMIT]
 
-    # Cancel any leftover non-limit pending orders (e.g. old Stop orders)
     for o in existing:
         if o.type not in (mt5.ORDER_TYPE_BUY_LIMIT, mt5.ORDER_TYPE_SELL_LIMIT):
             if not DRY_RUN:
@@ -1280,8 +1293,8 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     buy_pos = [p for p in positions if p.type == mt5.POSITION_TYPE_BUY]
     sell_pos = [p for p in positions if p.type == mt5.POSITION_TYPE_SELL]
 
-    buy_entry = round(tick.ask - max(min_limit_dist, 0.25), digits)
-    sell_entry = round(tick.bid + max(min_limit_dist, 0.25), digits)
+    buy_entry = round(tick.ask - lmt_offset, digits)
+    sell_entry = round(tick.bid + lmt_offset, digits)
 
     status_parts = []
     sides_cfg = [
@@ -1290,18 +1303,18 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     ]
 
     for is_buy, o_type, side_ords, side_pos, t_entry, tag in sides_cfg:
-        # 1. Anti-Spike Shield: don't fade a strong >= 18% tick burst against this side!
-        spike_against = (is_buy and d5 <= -18.0) or ((not is_buy) and d5 >= 18.0)
-        # 2. Cap max 2 concurrent positions per side (up to 5 total across both sides)
-        max_per_side = 2 if cfg.get("disable_be") else 1
-        at_side_cap = (len(side_pos) >= max_per_side) if cfg.get("disable_be") else (sum(1 for p in side_pos if not is_position_at_be(p)) >= 1)
-        side_blocked = spike_against or at_side_cap
+        # 1. Fast-Movement Filter: NEVER fade a fast move; ride ONLY the fast direction!
+        against_fast = (is_buy and fast_dn) or ((not is_buy) and fast_up)
+        # 2. Per-side cap: up to 3 riding a fast move, up to 2 per side in sideways (max 5 total)
+        max_per_side = 3 if ((is_buy and fast_up) or ((not is_buy) and fast_dn)) else 2
+        at_side_cap = len(side_pos) >= max_per_side
+        side_blocked = against_fast or at_side_cap
 
         if side_blocked:
             for o in side_ords:
                 if not DRY_RUN:
                     mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
-            status_parts.append(f"{tag}:{'SPIKE' if spike_against else 'MAX2'}")
+            status_parts.append(f"{tag}:{'FAST_BLK' if against_fast else f'MAX{max_per_side}'}")
             continue
         t_sl = round(t_entry - sl_dist if is_buy else t_entry + sl_dist, digits)
         t_tp = round(t_entry + tp_dist if is_buy else t_entry - tp_dist, digits)
@@ -1355,7 +1368,8 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
             else:
                 status_parts.append(f"{tag}:ERR")
 
-    return "2SIDE_LMT", " / ".join(status_parts)
+    regime_name = "FAST_UP" if fast_up else ("FAST_DN" if fast_dn else "SIDEWAYS")
+    return regime_name, " / ".join(status_parts)
 
 
 def main():
