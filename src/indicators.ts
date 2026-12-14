@@ -2513,6 +2513,7 @@ export function resolveLockedChartSetup(params: {
   setupGrade: SetupGrade;
   probability: number;
   confirmation5Count: number;
+  volumeHeatmap?: VolumeHeatmapSummary;
 }): { setup: LockedChartSetup | null; standAside: StandAsideDecision } {
   const {
     cleanSymbol,
@@ -2528,6 +2529,7 @@ export function resolveLockedChartSetup(params: {
     setupGrade,
     probability,
     confirmation5Count,
+    volumeHeatmap,
   } = params;
   const tfKey = getCanonicalTfKey(cleanSymbol, timeframe);
   const roundSym = (n: number) => (cleanSymbol === 'XAUUSD' ? Math.round(n * 1000) / 1000 : roundPrice(n));
@@ -2805,6 +2807,85 @@ export function resolveLockedChartSetup(params: {
         false,
         `NO TRADE (GRADE ${setupGrade})`,
         `${confirmation5Count}/5 confirmations met, but Setup Grade is ${setupGrade} (minimum Grade A/A+ required) — no trade.`
+      ),
+    };
+  }
+
+  // Rule 4 (Anti-SL): Heatmap Buyer/Seller Volume Filter — never enter against overwhelming opposite volume (>= 62%)
+  if (volumeHeatmap) {
+    const bPct = Number(volumeHeatmap.buyerPressurePct ?? 50);
+    const sPct = Number(volumeHeatmap.sellerPressurePct ?? 50);
+    if (!isLongBias && bPct >= 62) {
+      return {
+        setup: null,
+        standAside: makeDecision(
+          'NO_TRADE',
+          false,
+          `WAIT — BUYERS ${bPct}% DOMINATING`,
+          `Blocked SHORT: live Buyer Volume is ${bPct}% (${volumeHeatmap.recentBuyVolume.toLocaleString()} vs ${volumeHeatmap.recentSellVolume.toLocaleString()}) — refusing to short into strong buying flow.`
+        ),
+      };
+    }
+    if (isLongBias && sPct >= 62) {
+      return {
+        setup: null,
+        standAside: makeDecision(
+          'NO_TRADE',
+          false,
+          `WAIT — SELLERS ${sPct}% DOMINATING`,
+          `Blocked LONG: live Seller Volume is ${sPct}% (${volumeHeatmap.recentSellVolume.toLocaleString()} vs ${volumeHeatmap.recentBuyVolume.toLocaleString()}) — refusing to buy into strong selling flow.`
+        ),
+      };
+    }
+  }
+
+  // Rule 5 (Anti-SL): Never lock a new counter-impulse entry right after a >= 1.15x ATR breakout candle in the opposite direction
+  const lastBodySigned = lastClosed.close - lastClosed.open;
+  if (!isLongBias && lastBodySigned >= atr * 1.15) {
+    return {
+      setup: null,
+      standAside: makeDecision(
+        'NO_TRADE',
+        false,
+        'WAIT — BULLISH IMPULSE',
+        `Blocked SHORT immediately after a strong bullish impulse candle (+${lastBodySigned.toFixed(2)}) — waiting for bearish rejection.`
+      ),
+    };
+  }
+  if (isLongBias && -lastBodySigned >= atr * 1.15) {
+    return {
+      setup: null,
+      standAside: makeDecision(
+        'NO_TRADE',
+        false,
+        'WAIT — BEARISH IMPULSE',
+        `Blocked LONG immediately after a strong bearish dump candle (-${Math.abs(lastBodySigned).toFixed(2)}) — waiting for bullish rejection.`
+      ),
+    };
+  }
+
+  // Rule 6 (Anti-SL): ICT Premium / Discount Alignment — no LONG in deep Premium (>68%), no SHORT in deep Discount (<32%)
+  const pdRangeSpan = Math.max(0.01, swingHighBar.high - swingLowBar.low);
+  const pdPosPct = Math.round(((currentPrice - swingLowBar.low) / pdRangeSpan) * 100);
+  if (isLongBias && pdPosPct > 68) {
+    return {
+      setup: null,
+      standAside: makeDecision(
+        'NO_TRADE',
+        false,
+        `WAIT — PREMIUM ZONE (${pdPosPct}%)`,
+        `Blocked LONG in deep Premium Zone (${pdPosPct}% of dealing range) — waiting for pullback toward Equilibrium/Discount.`
+      ),
+    };
+  }
+  if (!isLongBias && pdPosPct < 32) {
+    return {
+      setup: null,
+      standAside: makeDecision(
+        'NO_TRADE',
+        false,
+        `WAIT — DISCOUNT ZONE (${pdPosPct}%)`,
+        `Blocked SHORT in deep Discount Zone (${pdPosPct}% of dealing range) — waiting for pullback toward Equilibrium/Premium.`
       ),
     };
   }
@@ -4482,6 +4563,7 @@ export function analyzeGoldCandles(
     setupGrade: evalRes.setupGrade,
     probability: evalRes.probability,
     confirmation5Count: passed5Count,
+    volumeHeatmap,
   });
 
   let finalDirection: TradeSetup['direction'] = lockedChartSetup ? lockedChartSetup.direction : 'NONE';
