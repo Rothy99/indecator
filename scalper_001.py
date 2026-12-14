@@ -110,7 +110,7 @@ PROFILES = {
         "trailing_stop_mode": True, # Broker-server Trailing BUY LIMIT / SELL LIMIT + Quick 1:2 Close
         "lot": 0.01,
         "max_trades": 5,
-        "require_be_for_add": True, # Adds #2..#5 ONLY after open trades are locked at BE
+        "require_be_for_add": False, # Allows up to 5 concurrent scaled Limit entries (blocks scaling into deep losers)
         "min_spacing": 0.30,
         "cooldown": 2,
         "sl_dist": 1.10,            # Tight quick M1 $1.10 SL
@@ -189,7 +189,7 @@ def select_profile():
         print("  [4] QUICK LIMIT SNIPER (BUY LIMIT / SELL LIMIT + QUICK 1:2 CLOSE)")
         print("      * M15+M1 Trend & Heatmap Walls -> Trails tight BUY LIMIT / SELL LIMIT for instant fills")
         print("      * Quick In/Out | Lot: 0.01 | SL: $1.10 / TP: $2.20 (1:2) | BE: +$0.40 locks 50%+")
-        print("      * Tight Trail: +$0.75 (-$0.30) | Max 5 Pos (adds #2..#5 after BE)")
+        print("      * Tight Trail: +$0.75 (-$0.30) | Max 5 Concurrent Positions ($0.30 spacing)")
         print("=" * 80)
         choice = input("  Select mode [1 / 2 / 3 / 4] (Press Enter for 4): ").strip() or "4"
 
