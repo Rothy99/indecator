@@ -110,16 +110,16 @@ PROFILES = {
         "trailing_stop_mode": True, # Ultra-fast 0.15s 2-Sided Trailing BUY LIMIT + SELL LIMIT
         "lot": 0.01,
         "max_trades": 5,
-        "require_be_for_add": False, # Allows up to 5 concurrent scaled Limit entries
-        "min_spacing": 0.25,
+        "require_be_for_add": False, # Allows up to 5 concurrent positions (max 1 at-risk per side!)
+        "min_spacing": 0.30,
         "cooldown": 1,
-        "sl_dist": 0.95,            # Ultra-tight $0.95 SL
-        "tp_dist": 1.90,            # Ultra-quick $1.90 TP (Exact 1:2 R:R — closes in seconds!)
-        "be_trigger": 0.30,         # At +$0.30 profit -> locks 50% (+$0.15+ guaranteed profit!)
+        "sl_dist": 0.95,            # Tight $0.95 SL
+        "tp_dist": 1.90,            # Exact 1:2 R:R ($1.90 TP)
+        "be_trigger": 0.45,         # At +$0.45 profit -> locks 50% (+$0.23+ guaranteed profit, avoids +$0.10 wick-clips!)
         "be_lock_pct": 0.50,
-        "trail_trigger": 0.60,      # Above +$0.60, ultra-tight trail -$0.22 behind price
-        "trail_dist": 0.22,
-        "flip_min_gain": 0.40,      # Quick Close lock: on opposite flow flip >= +$0.40, lock 75% profit
+        "trail_trigger": 0.85,      # Above +$0.85, tight trail -$0.28 behind price
+        "trail_dist": 0.28,
+        "flip_min_gain": 0.60,      # On opposite flow flip >= +$0.60, lock 75% profit
         "flip_lock_pct": 0.75,
     },
 }
@@ -1238,12 +1238,12 @@ def cancel_scalp_pending_orders(broker_sym, reason=""):
             print(f"\n[CANCEL STOP] #{o.ticket} removed ({reason})")
 
 
-def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_ok, shield_rem, cooldown_rem, dir_lock_active, guard):
+def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_ok, shield_rem, cooldown_rem, dir_lock_active, guard, latest_flow=None):
     """
-    Mode 4 — Quick 2-Sided Simultaneous BUY LIMIT + SELL LIMIT Sniper (Max 5 Open Positions):
-      - Arms BOTH 1 BUY LIMIT (just below price) AND 1 SELL LIMIT (just above price) at the same time!
-      - Auto-trails BUY LIMIT up and SELL LIMIT down so both stay tight ($0.35) to live price.
-      - Respects Max 5 total open positions, $0.30 same-side spacing, $1.10 SL / $2.20 TP (1:2), and 10x/sec BE.
+    Mode 4 — Performance-Optimized 2-Sided BUY LIMIT + SELL LIMIT Sniper (Max 5 Open Positions):
+      - Arms BOTH 1 BUY LIMIT & 1 SELL LIMIT simultaneously during balanced flow.
+      - Anti-Spike Shield: Cancels SELL LIMIT during >= +18% upward bursts, cancels BUY LIMIT during <= -18% downward bursts.
+      - Anti-Triple-SL Shield: Max 1 un-BE'd (at-risk) position per side (adds #2..#5 once previous side pos is locked at BE).
     """
     spread = float(tick.ask - tick.bid)
     if (not can_add) or (not algo_ok and not DRY_RUN) or shield_rem > 0 or cooldown_rem > 0 or spread > MAX_SPREAD:
@@ -1257,6 +1257,7 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     min_limit_dist = max(0.22, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.10)
     sl_dist = round(float(cfg["sl_dist"]), 2)
     tp_dist = round(sl_dist * max(2.0, cfg["tp_dist"] / max(0.1, sl_dist)), 2)
+    d5 = float(latest_flow["delta_5s"]) if latest_flow else 0.0
 
     existing = get_open_scalp_orders(broker_sym)
     buy_orders = [o for o in existing if o.type == mt5.ORDER_TYPE_BUY_LIMIT]
@@ -1271,8 +1272,8 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     buy_pos = [p for p in positions if p.type == mt5.POSITION_TYPE_BUY]
     sell_pos = [p for p in positions if p.type == mt5.POSITION_TYPE_SELL]
 
-    buy_entry = round(tick.ask - max(min_limit_dist, 0.22), digits)
-    sell_entry = round(tick.bid + max(min_limit_dist, 0.22), digits)
+    buy_entry = round(tick.ask - max(min_limit_dist, 0.25), digits)
+    sell_entry = round(tick.bid + max(min_limit_dist, 0.25), digits)
 
     status_parts = []
     sides_cfg = [
@@ -1281,6 +1282,18 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
     ]
 
     for is_buy, o_type, side_ords, side_pos, t_entry, tag in sides_cfg:
+        # 1. Anti-Spike Shield: don't fade a strong >= 18% tick burst against this side!
+        spike_against = (is_buy and d5 <= -18.0) or ((not is_buy) and d5 >= 18.0)
+        # 2. Anti-Triple-SL Shield: max 1 un-BE'd (at-risk) open position per side at any time!
+        unprotected_on_side = sum(1 for p in side_pos if not is_position_at_be(p))
+        side_blocked = spike_against or (unprotected_on_side >= 1)
+
+        if side_blocked:
+            for o in side_ords:
+                if not DRY_RUN:
+                    mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
+            status_parts.append(f"{tag}:{'SPIKE' if spike_against else 'RISK1'}")
+            continue
         t_sl = round(t_entry - sl_dist if is_buy else t_entry + sl_dist, digits)
         t_tp = round(t_entry + tp_dist if is_buy else t_entry - tp_dist, digits)
 
@@ -1414,7 +1427,7 @@ def main():
                     if now - last_m1_eval_ts >= 0.15:
                         last_m1_eval_ts = now
                         ts_reg, ts_state = manage_trailing_stop_entry(
-                            broker_sym, cfg, tick, positions, can_add, algo_ok, shield_rem, cooldown_rem, dir_lock_active, guard
+                            broker_sym, cfg, tick, positions, can_add, algo_ok, shield_rem, cooldown_rem, dir_lock_active, guard, latest_flow=latest_flow
                         )
                         last_m1_eval = {"decision": "STOP", "regime": ts_reg, "reason": ts_state}
                     algo_tag = "ALGO ON" if algo_ok else "ALGO OFF"
