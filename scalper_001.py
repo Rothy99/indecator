@@ -46,8 +46,8 @@ SYMBOL = "XAUUSD"
 MAX_SPREAD = 1.50             # Max $1.50 spread guard (blocks wide news/spike gaps)
 MAX_M1_SPIKE_RANGE = 12.00    # Pause new entries if last M1 candle exceeds $12 news spike
 MAX_ADAPTIVE_SL = 5.50        # Fallback SL cap if Web SL unavailable
-FAST_TRAIL_SEC = 0.15         # ~6.6x/sec 50% Profit-Lock BE management
-FLOW_POLL_SEC = 0.25          # 4x/sec live tick order-flow timing (ultra-fast!)
+FAST_TRAIL_SEC = 0.10         # 10x/sec ultra-fast 50% Profit-Lock BE management
+FLOW_POLL_SEC = 0.20          # 5x/sec live tick order-flow timing (ultra-fast!)
 BAR_CACHE_SEC = 2.50          # Cache M1/M5 bars for 2.5s so tick IPC stays <10ms
 MAGIC_NUMBER = 992601
 DRY_RUN = "--dry-run" in sys.argv
@@ -94,9 +94,9 @@ PROFILES = {
         "lot": 0.05,
         "max_trades": 10,
         "require_be_for_add": False, # Scales up to 10 positions on M1 waves (blocks scaling into deep losers)
-        "min_spacing": 0.65,        # Clean $0.65 spacing between layered entries (no stacking on 1 tick)
-        "cooldown": 12,             # Deliberate 12s cooldown between entries (slower, cleaner joins)
-        "sl_dist": 1.50,            # Tight quick M1 $1.50 SL (-$4.50 @ 0.03L)
+        "min_spacing": 0.35,        # Fast $0.35 spacing between scaled entries
+        "cooldown": 3,              # Quick 3s cooldown between entries
+        "sl_dist": 1.50,            # Tight quick M1 $1.50 SL
         "tp_dist": 3.00,            # Quick M1 $3.00 TP (Exact 1:2 R:R)
         "be_trigger": 0.50,         # At +$0.50 profit -> locks 50% (+$0.25+ guaranteed profit!)
         "be_lock_pct": 0.50,        # Always lock at least 50% of profit
@@ -111,9 +111,9 @@ PROFILES = {
         "lot": 0.05,
         "max_trades": 5,
         "require_be_for_add": True, # Adds #2..#5 ONLY after open trades are locked at BE (high win-rate!)
-        "min_spacing": 0.50,
-        "cooldown": 5,
-        "sl_dist": 1.60,            # Tight M1 pullback $1.60 SL (-$4.80 @ 0.03L)
+        "min_spacing": 0.35,
+        "cooldown": 2,
+        "sl_dist": 1.60,            # Tight M1 pullback $1.60 SL
         "tp_dist": 3.20,            # Exact 1:2 R:R ($3.20 TP)
         "be_trigger": 0.55,         # At +$0.55 profit -> locks 50% (+$0.28+ guaranteed profit!)
         "be_lock_pct": 0.50,
@@ -1221,16 +1221,16 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
         pulled_back = (min(m1_l[-1], m1_l[-2]) <= m1_e9[-1] + 0.50) or (m1_rsi <= 64.0)
         if not pulled_back:
             return "1DIR_UP", f"WAIT_PB(RSI:{m1_rsi:.0f})"
-        target_entry = round(max(m1_h[-2] + 0.30, tick.ask + min_stop_dist), digits)
-        # Never place stop way too far above live price (> $2.80)
-        target_entry = round(min(target_entry, tick.ask + 2.50), digits)
+        target_entry = round(max(m1_h[-2] + 0.20, tick.ask + min_stop_dist), digits)
+        # Never place stop way too far above live price (> $1.80)
+        target_entry = round(min(target_entry, tick.ask + 1.80), digits)
         target_entry = round(max(target_entry, tick.ask + min_stop_dist), digits)
     else:
         pulled_back = (max(m1_h[-1], m1_h[-2]) >= m1_e9[-1] - 0.50) or (m1_rsi >= 36.0)
         if not pulled_back:
             return "1DIR_DN", f"WAIT_PB(RSI:{m1_rsi:.0f})"
-        target_entry = round(min(m1_l[-2] - 0.30, tick.bid - min_stop_dist), digits)
-        target_entry = round(max(target_entry, tick.bid - 2.50), digits)
+        target_entry = round(min(m1_l[-2] - 0.20, tick.bid - min_stop_dist), digits)
+        target_entry = round(max(target_entry, tick.bid - 1.80), digits)
         target_entry = round(min(target_entry, tick.bid - min_stop_dist), digits)
 
     sl_dist = round(float(cfg["sl_dist"]), 2)
@@ -1250,8 +1250,8 @@ def manage_trailing_stop_entry(broker_sym, cfg, tick, positions, can_add, algo_o
 
     if existing:
         o = existing[0]
-        # Trail BUY STOP DOWN (tighter entry) or SELL STOP UP (tighter entry) when >= $0.25 better
-        should_trail = (is_buy and target_entry < o.price_open - 0.25) or ((not is_buy) and target_entry > o.price_open + 0.25)
+        # Trail BUY STOP DOWN (tighter entry) or SELL STOP UP (tighter entry) when >= $0.15 better
+        should_trail = (is_buy and target_entry < o.price_open - 0.15) or ((not is_buy) and target_entry > o.price_open + 0.15)
         if should_trail and not DRY_RUN:
             mod_res = mt5.order_send({
                 "action": mt5.TRADE_ACTION_MODIFY,
@@ -1371,7 +1371,7 @@ def main():
 
                 # Mode 4: High-Probability Broker-Server Trailing BUY STOP / SELL STOP
                 if cfg.get("trailing_stop_mode"):
-                    if now - last_m1_eval_ts >= 0.80:
+                    if now - last_m1_eval_ts >= 0.35:
                         last_m1_eval_ts = now
                         ts_reg, ts_state = manage_trailing_stop_entry(
                             broker_sym, cfg, tick, positions, can_add, algo_ok, shield_rem, cooldown_rem, dir_lock_active, guard
@@ -1392,8 +1392,8 @@ def main():
                     )
                     continue
 
-                # Evaluate Pure M1 (One-Direction + Sideways) every 1.20s for cleaner, less rushed entries
-                if now - last_m1_eval_ts >= 1.20:
+                # Evaluate Quick Pure M1 (One-Direction + Sideways) every 0.40s
+                if now - last_m1_eval_ts >= 0.40:
                     last_m1_eval_ts = now
                     rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 120)
                     if rates is not None and len(rates) >= 60:
@@ -1413,32 +1413,32 @@ def main():
                         rsi = rsi14[-1]
                         d5_live = float(latest_flow["delta_5s"]) if latest_flow else 0.0
 
-                        # 1. One-Direction Momentum (EMA 9 > EMA 20 > EMA 50 or reverse + clean ±10% tick burst)
+                        # 1. One-Direction Fast Momentum (EMA 9 > EMA 20 > EMA 50 or reverse)
                         one_dir_up = (e9[-1] > e20[-1] > e50[-1]) and (c_close > e9[-1]) and (e9[-1] >= e9[-2])
                         one_dir_dn = (e9[-1] < e20[-1] < e50[-1]) and (c_close < e9[-1]) and (e9[-1] <= e9[-2])
 
                         if one_dir_up:
-                            bouncing_up = (c_close >= c_open and d5_live >= 5.0) or (c_close > c_low + 0.25 and d5_live >= 10.0)
+                            bouncing_up = (c_close >= c_open and d5_live >= 3.0) or (c_close > c_low + 0.20 and d5_live >= 6.0)
                             if bouncing_up and rsi >= 50.0 and rsi <= 82.0:
                                 last_m1_eval = {"decision": "BUY", "regime": "1DIR_UP", "reason": "QUICK_1DIR_BUY", "sl_dist": cfg["sl_dist"]}
                             else:
                                 last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_UP", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% RSI:{rsi:.0f})"}
                         elif one_dir_dn:
-                            bouncing_dn = (c_close <= c_open and d5_live <= -5.0) or (c_close < c_high - 0.25 and d5_live <= -10.0)
+                            bouncing_dn = (c_close <= c_open and d5_live <= -3.0) or (c_close < c_high - 0.20 and d5_live <= -6.0)
                             if bouncing_dn and rsi <= 50.0 and rsi >= 18.0:
                                 last_m1_eval = {"decision": "SELL", "regime": "1DIR_DN", "reason": "QUICK_1DIR_SELL", "sl_dist": cfg["sl_dist"]}
                             else:
                                 last_m1_eval = {"decision": "STAND_ASIDE", "regime": "1DIR_DN", "reason": f"WAIT_TICK(Δ5:{d5_live:+.0f}% RSI:{rsi:.0f})"}
                         else:
-                            # 2. Sideways Range Bounce (15-bar high/low + clean tick turn)
+                            # 2. Sideways Range Quick Bounce (15-bar high/low)
                             rng_hi = max(highs[-16:-1])
                             rng_lo = min(lows[-16:-1])
                             rng_sp = max(0.50, rng_hi - rng_lo)
-                            near_sup = min(c_low, lows[-2]) <= (rng_lo + rng_sp * 0.25)
-                            near_res = max(c_high, highs[-2]) >= (rng_hi - rng_sp * 0.25)
-                            if near_sup and ((c_close >= c_open and d5_live >= 5.0) or d5_live >= 12.0):
+                            near_sup = min(c_low, lows[-2]) <= (rng_lo + rng_sp * 0.28)
+                            near_res = max(c_high, highs[-2]) >= (rng_hi - rng_sp * 0.28)
+                            if near_sup and ((c_close >= c_open and d5_live >= 3.0) or d5_live >= 8.0):
                                 last_m1_eval = {"decision": "BUY", "regime": "SIDEWAYS", "reason": "QUICK_SIDE_BUY", "sl_dist": cfg["sl_dist"]}
-                            elif near_res and ((c_close <= c_open and d5_live <= -5.0) or d5_live <= -12.0):
+                            elif near_res and ((c_close <= c_open and d5_live <= -3.0) or d5_live <= -8.0):
                                 last_m1_eval = {"decision": "SELL", "regime": "SIDEWAYS", "reason": "QUICK_SIDE_SELL", "sl_dist": cfg["sl_dist"]}
                             else:
                                 last_m1_eval = {"decision": "STAND_ASIDE", "regime": "SIDEWAYS", "reason": f"MID_RNG(${rng_lo:.1f}-${rng_hi:.1f})"}
