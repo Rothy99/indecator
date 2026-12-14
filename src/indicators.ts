@@ -2801,8 +2801,9 @@ export function resolveLockedChartSetup(params: {
     };
   }
 
-  // Rule 2: Minimum 4/5 confirmations required (1-3 confirmations -> LOW CONFIDENCE — WAIT)
-  if (confirmation5Count < 4) {
+  // Rule 2: Minimum 4/5 confirmations required (15M strictly requires 5/5 + Grade A+ to cut Gold 15M SLs!)
+  const minReqConf = timeframe === '15m' ? 5 : 4;
+  if (confirmation5Count < minReqConf) {
     return {
       setup: null,
       standAside: makeDecision(
@@ -2814,8 +2815,8 @@ export function resolveLockedChartSetup(params: {
     };
   }
 
-  // Rule 3: Minimum Grade A or A+ required (4/5+ with Grade B/C -> NO TRADE)
-  if (setupGrade !== 'A+' && setupGrade !== 'A') {
+  // Rule 3: Minimum Grade A or A+ required (15M strictly requires Grade A+ ONLY)
+  if (timeframe === '15m' ? setupGrade !== 'A+' : (setupGrade !== 'A+' && setupGrade !== 'A')) {
     return {
       setup: null,
       standAside: makeDecision(
@@ -4019,7 +4020,7 @@ export function analyzeGoldCandles(
   }
 
   // Strict Gold (XAUUSD) Risk Model: SL clamped strictly to 5-10 points ($5-$10), TP1 = 1:2 (+10..+20), TP2 = 1:3+ (+15..+30+)
-  let minSlDollars = timeframe === '1m' ? 3.0 : 5.0;
+  let minSlDollars = timeframe === '1m' ? 3.0 : timeframe === '15m' ? 6.5 : 5.0;
   let maxSlDollars = timeframe === '1m' ? 6.0 : 10.0;
 
   let spreadPips = 6.0;

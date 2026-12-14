@@ -82,7 +82,7 @@ if "--scalp-lot" in sys.argv:
         pass
 
 LANES = [
-    {"name": "SWING", "tfs": ["15m", "1h", "4h", "1d"], "lot": SWING_LOT_SIZE, "magic": MAGIC_SWING},
+    {"name": "SWING", "tfs": ["1h", "4h", "1d"], "lot": SWING_LOT_SIZE, "magic": MAGIC_SWING},
 ]
 # Keep MAGIC_SCALP_5M in ALL_MAGICS only so any already-open 5M ticket stays managed by BE until closed
 ALL_MAGICS = {MAGIC_SWING, MAGIC_SCALP_5M}
