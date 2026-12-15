@@ -1,0 +1,15 @@
+name: 24/7 Vercel Telegram Auto-Scanner
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping-vercel-telegram-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Vercel Telegram Auto-Scan
+        run: |
+          curl -fsS --max-time 30 "https://indecator-lke5.vercel.app/api/cron/telegram-scan"
+          echo ""

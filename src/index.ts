@@ -985,9 +985,10 @@ async function runAutonomousTelegramScanner() {
   try {
     const symbol: SupportedSymbol = 'XAUUSD';
     const uInfo = SYMBOL_CONFIGS[symbol];
-    const allowedTfs = (cfg.allowedTimeframes && cfg.allowedTimeframes.length > 0 ? cfg.allowedTimeframes : ['5m', '15m', '1h', '4h', '1d'])
+  const scanBase: SupportedTimeframe[] = ['15m', '1h', '4h', '1d'];
+    const allowedTfs = Array.from(new Set([...scanBase, ...(cfg.allowedTimeframes || [])]))
       .filter((t): t is SupportedTimeframe => ALL_TIMEFRAMES.includes(t as SupportedTimeframe));
-    const scanTfs: SupportedTimeframe[] = allowedTfs.length > 0 ? allowedTfs : ['15m', '1h'];
+    const scanTfs: SupportedTimeframe[] = allowedTfs.length > 0 ? allowedTfs : scanBase;
 
     for (const tf of scanTfs) {
       const { candles, source } = await getMarketCandles(symbol, tf);
@@ -1194,7 +1195,7 @@ async function runAutonomousTelegramScanner() {
   }
 }
 
-// Serverless-friendly HTTP endpoint for 24/7 external cron / Vercel Cron signal scanning
+// Serverless-friendly HTTP endpoint for 24/7 external cron / GitHub Actions signal scanning
 app.get('/api/cron/telegram-scan', async (c: any) => {
   await runAutonomousTelegramScanner();
   return c.json({
