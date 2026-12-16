@@ -43,43 +43,60 @@ POST_SL_PAUSE_2 = 12            # Short 12s reset after 2 consecutive SLs
 
 PROFILES = {
     "1": {
-        "name": "SAFE 1:2 BREAKOUT (0.01L | SL $1.30 | TP $2.60 | BREATHING TRAIL)",
+        "name": "SAFE 1:2 STOP BREAKOUT (0.01L | BUY/SELL STOP | SL $1.30 | TP $2.60)",
+        "order_style": "STOP",
         "lot": 0.01,
-        "bracket_dist": 0.55,   # Breakout beyond real 3-bar M1 high/low (no mid-chop fills!)
+        "bracket_dist": 0.55,
         "recenter_step": 0.20,
-        "sl_dist": 1.30,        # Gold-safe $1.30 SL (survives $0.20 spread + $0.80 M1 wicks!)
+        "sl_dist": 1.30,
         "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$2.60 @ 0.01L)
-        "be_trigger": 0.80,     # At +$0.80 gain -> lock BE + $0.25 (no premature +$0.19 exits!)
-        "be_lock": 0.25,
-        "trail_trigger": 1.30,  # Above +$1.30 (+1R) -> trail -$0.55 behind peak
+        "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60 (+$0.60 @ 0.01L)
+        "be_lock": 0.60,
+        "trail_trigger": 1.45,  # Above +$1.45 -> trail -$0.55 behind peak
         "trail_dist": 0.55,
         "dry_run": False,
     },
     "2": {
-        "name": "PRO 1:2 BREAKOUT (0.05L | SL $1.30 | TP $2.60 | BREATHING TRAIL)",
+        "name": "PRO 1:2 STOP BREAKOUT (0.05L | BUY/SELL STOP | SL $1.30 | TP $2.60)",
+        "order_style": "STOP",
         "lot": 0.05,
-        "bracket_dist": 0.55,   # Breakout beyond real 3-bar M1 high/low (no mid-chop fills!)
+        "bracket_dist": 0.55,
         "recenter_step": 0.20,
-        "sl_dist": 1.30,        # Gold-safe $1.30 SL (-$6.50 @ 0.05L) — stops 6-pip wick whipsaws!
-        "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$13.00 @ 0.05L) — AvgWin >= AvgLoss!
-        "be_trigger": 0.80,     # At +$0.80 gain -> lock BE + $0.25 (+$1.25 guaranteed)
-        "be_lock": 0.25,
-        "trail_trigger": 1.30,  # Above +$1.30 (+1R) -> trail -$0.55 behind peak (+$3.75 to +$13.00!)
+        "sl_dist": 1.30,        # Hard $1.30 SL (-$6.50 @ 0.05L)
+        "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$13.00 @ 0.05L)
+        "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60 (+$3.00 guaranteed instead of +$1.25!)
+        "be_lock": 0.60,
+        "trail_trigger": 1.45,  # Above +$1.45 -> trail -$0.55 behind peak
         "trail_dist": 0.55,
         "dry_run": False,
     },
     "3": {
         "name": "DRY-RUN SIMULATION (0.05L | NO REAL ORDERS | TEST LIVE SPREAD)",
+        "order_style": "STOP",
         "lot": 0.05,
         "bracket_dist": 0.55,
         "recenter_step": 0.20,
         "sl_dist": 1.30,
         "safety_tp": 2.60,
-        "be_trigger": 0.80,
-        "be_lock": 0.25,
-        "trail_trigger": 1.30,
+        "be_trigger": 1.10,
+        "be_lock": 0.60,
+        "trail_trigger": 1.45,
         "trail_dist": 0.55,
         "dry_run": True,
+    },
+    "4": {
+        "name": "PRO 1:2 LIMIT PULLBACK (0.05L | BUY/SELL LIMIT | SL $1.30 | TP $2.60)",
+        "order_style": "LIMIT", # Uses BUY LIMIT (dip) & SELL LIMIT (bounce) — zero negative slippage!
+        "lot": 0.05,
+        "bracket_dist": 0.45,
+        "recenter_step": 0.20,
+        "sl_dist": 1.30,        # Hard $1.30 SL (-$6.50 @ 0.05L)
+        "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$13.00 @ 0.05L)
+        "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60 (+$3.00 guaranteed!)
+        "be_lock": 0.60,
+        "trail_trigger": 1.45,  # Above +$1.45 -> trail -$0.55 behind peak
+        "trail_dist": 0.55,
+        "dry_run": False,
     },
 }
 
@@ -108,16 +125,19 @@ def select_profile():
         print("  INDECATOR POINTS SCALPER EA — BUY STOP + SELL STOP OCO + MICRO TRAILING STOP")
         print("  Strategy: Server-Side Breakout Bracket | Hard SL (No Martingale) | 0.10s Micro Trail")
         print("=" * 82)
-        print("  [1] SAFE TURBO (0.01 Lots — Same Video Speed, Small Risk)")
-        print("      * Bracket: ±$0.48 | Hard SL: $1.00 (-$1.00) | BE: +$0.28 (+$0.08) | Trail: -$0.20")
+        print("  [1] SAFE 1:2 STOP BREAKOUT (0.01L | BUY/SELL STOP | SL $1.30 / TP $2.60)")
+        print("      * BE: +$1.10 locks +$0.60 | Trail: -$0.55 above +$1.45")
         print("")
-        print("  [2] VIDEO EXACT TURBO (0.05 Lots — Full Video Speed & Sizing)")
-        print("      * Bracket: ±$0.48 | Hard SL: $1.00 (-$5.00) | BE: +$0.28 (+$0.08) | Trail: -$0.20")
+        print("  [2] PRO 1:2 STOP BREAKOUT (0.05L | BUY/SELL STOP | SL $1.30 / TP $2.60)")
+        print("      * BE: +$1.10 locks +$0.60 (+$3.00) | Trail: -$0.55 above +$1.45")
         print("")
-        print("  [3] DRY-RUN SIMULATION (0.05 Lots — Zero Real Risk, Test Live Exness Spread)")
+        print("  [3] DRY-RUN SIMULATION (0.05L — Zero Real Risk)")
+        print("")
+        print("  [4] PRO 1:2 LIMIT PULLBACK (0.05L | BUY LIMIT & SELL LIMIT | SL $1.30 / TP $2.60)")
+        print("      * Buys dips / Sells bounces (Zero negative slippage) | BE: +$1.10 locks +$0.60 (+$3.00)")
         print("=" * 82)
-        choice = input("  Select mode [1 / 2 / 3] (Press Enter for 1): ").strip() or "1"
-        cfg = dict(PROFILES.get(choice, PROFILES["1"]))
+        choice = input("  Select mode [1 / 2 / 3 / 4] (Press Enter for 4): ").strip() or "4"
+        cfg = dict(PROFILES.get(choice, PROFILES["4"]))
 
     if "--lot" in sys.argv:
         try:
@@ -363,17 +383,35 @@ def manage_stop_bracket(broker_sym, cfg, tick, info):
         cancel_all_bot_orders(broker_sym, cfg["dry_run"], f"dead chop avg_rng=${avg_rng:.2f}")
         return f"CHOP_SKIP(rng:${avg_rng:.2f})"
 
-    # Anchor Stop orders to actual 3-bar swing breakout (clamped between base_dist and $1.60 from live price)
-    raw_buy = max(tick.ask + base_dist, swing_hi + 0.15)
-    raw_sell = min(tick.bid - base_dist, swing_lo - 0.15)
-    buy_target = round(min(raw_buy, tick.ask + 1.60), digits)
-    sell_target = round(max(raw_sell, tick.bid - 1.60), digits)
+    is_limit_mode = cfg.get("order_style") == "LIMIT"
+    if is_limit_mode:
+        # BUY LIMIT below ask (at 3-bar pullback low), SELL LIMIT above bid (at 3-bar bounce high)
+        raw_buy = min(tick.ask - base_dist, swing_lo + 0.15)
+        raw_sell = max(tick.bid + base_dist, swing_hi - 0.15)
+        buy_target = round(max(raw_buy, tick.ask - 1.50), digits)
+        sell_target = round(min(raw_sell, tick.bid + 1.50), digits)
+        buy_otype = mt5.ORDER_TYPE_BUY_LIMIT
+        sell_otype = mt5.ORDER_TYPE_SELL_LIMIT
+        kind_lbl = "LIMIT"
+    else:
+        # BUY STOP above ask (breakout above 3-bar high), SELL STOP below bid (breakout below 3-bar low)
+        raw_buy = max(tick.ask + base_dist, swing_hi + 0.15)
+        raw_sell = min(tick.bid - base_dist, swing_lo - 0.15)
+        buy_target = round(min(raw_buy, tick.ask + 1.60), digits)
+        sell_target = round(max(raw_sell, tick.bid - 1.60), digits)
+        buy_otype = mt5.ORDER_TYPE_BUY_STOP
+        sell_otype = mt5.ORDER_TYPE_SELL_STOP
+        kind_lbl = "STOP"
 
     orders = get_bot_orders(broker_sym)
-    buy_ords = [o for o in orders if o.type == mt5.ORDER_TYPE_BUY_STOP]
-    sell_ords = [o for o in orders if o.type == mt5.ORDER_TYPE_SELL_STOP]
+    # Remove any pending orders of the opposite order_style (e.g. switching STOP <-> LIMIT)
+    for o in list(orders):
+        if o.type not in (buy_otype, sell_otype) and not cfg["dry_run"]:
+            mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
+    buy_ords = [o for o in orders if o.type == buy_otype]
+    sell_ords = [o for o in orders if o.type == sell_otype]
 
-    # One-direction filter: cancel counter-trend pending Stop during clear M1 trends!
+    # One-direction filter: cancel counter-trend pending order during clear M1 trends!
     allow_buy = bias in ("UP", "SIDE")
     allow_sell = bias in ("DN", "SIDE")
     if not allow_buy and buy_ords and not cfg["dry_run"]:
@@ -385,12 +423,12 @@ def manage_stop_bracket(broker_sym, cfg, tick, info):
             mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
         sell_ords = []
 
-    status_parts = [f"[{bias}]"]
+    status_parts = [f"[{bias}/{kind_lbl}]"]
     sides = []
     if allow_buy:
-        sides.append((True, mt5.ORDER_TYPE_BUY_STOP, buy_ords, buy_target, "B"))
+        sides.append((True, buy_otype, buy_ords, buy_target, "B"))
     if allow_sell:
-        sides.append((False, mt5.ORDER_TYPE_SELL_STOP, sell_ords, sell_target, "S"))
+        sides.append((False, sell_otype, sell_ords, sell_target, "S"))
 
     for is_buy, o_type, side_ords, entry_px, tag in sides:
         sl_px = round(entry_px - sl_dist if is_buy else entry_px + sl_dist, digits)
