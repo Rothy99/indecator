@@ -35,8 +35,9 @@ if sys.platform == "win32":
 
 SYMBOL = "XAUUSD"
 MAGIC_NUMBER = 992607
-FAST_LOOP_SEC = 0.05            # 20x/sec ultra-fast OCO cancel + micro trailing stop
-BRACKET_POLL_SEC = 0.20         # 5x/sec High-Analysis + 4-way bracket management
+FAST_LOOP_SEC = 0.10            # 10x/sec local tick read + instant OCO cancel + micro trailing stop
+BRACKET_POLL_SEC = 1.0          # 1x/sec broker-safe pending order sync (prevents Exness 10026 throttle)
+MIN_MODIFY_INTERVAL = 3.0       # Min 3s between TRADE_ACTION_MODIFY calls per order type
 MAX_SPREAD = 0.35               # Pause & pull orders if spread > $0.35
 DAILY_MAX_LOSS_PCT = 0.05       # 5% daily loss circuit breaker
 POST_SL_PAUSE_1 = 5             # 5s reset after 1 SL
@@ -48,7 +49,7 @@ PROFILES = {
         "name": "SAFE HIGH-ANALYSIS 4-WAY (0.01L | LIMIT+STOP | SL $1.30 | TP $2.60)",
         "lot": 0.01,
         "bracket_dist": 0.45,
-        "recenter_step": 0.20,
+        "recenter_step": 0.35,
         "sl_dist": 1.30,        # Hard $1.30 SL (-$1.30 @ 0.01L)
         "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$2.60 @ 0.01L)
         "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60
@@ -61,7 +62,7 @@ PROFILES = {
         "name": "PRO HIGH-ANALYSIS 4-WAY (0.05L | LIMIT+STOP | SL $1.30 | TP $2.60)",
         "lot": 0.05,
         "bracket_dist": 0.45,
-        "recenter_step": 0.20,
+        "recenter_step": 0.35,
         "sl_dist": 1.30,        # Hard $1.30 SL (-$6.50 @ 0.05L)
         "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$13.00 @ 0.05L)
         "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60 (+$3.00 guaranteed!)
@@ -74,7 +75,7 @@ PROFILES = {
         "name": "DRY-RUN SIMULATION (0.05L | HIGH-ANALYSIS 4-WAY | ZERO RISK)",
         "lot": 0.05,
         "bracket_dist": 0.45,
-        "recenter_step": 0.20,
+        "recenter_step": 0.35,
         "sl_dist": 1.30,
         "safety_tp": 2.60,
         "be_trigger": 1.10,
@@ -535,7 +536,7 @@ def manage_micro_trailing_stop(broker_sym, cfg):
     return True
 
 
-def manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct):
+def manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct, mod_times=None):
     """
     Snaps BUY LIMIT, SELL LIMIT, BUY STOP, SELL STOP directly to Institutional Heatmap Walls,
     ICT FVGs, and M1 Swing Breakouts with Confluence-Priority Staggering.
@@ -602,14 +603,18 @@ def manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct):
 
         if side_ords:
             o = side_ords[0]
-            if abs(entry_px - o.price_open) >= step and not cfg["dry_run"]:
-                mt5.order_send({
+            now_m = time.time()
+            last_m = (mod_times or {}).get(o_type, 0.0)
+            if abs(entry_px - o.price_open) >= step and (now_m - last_m >= MIN_MODIFY_INTERVAL) and not cfg["dry_run"]:
+                mod = mt5.order_send({
                     "action": mt5.TRADE_ACTION_MODIFY,
                     "order": o.ticket,
                     "price": entry_px,
                     "sl": sl_px,
                     "tp": tp_px,
                 })
+                if mod_times is not None and mod and mod.retcode == mt5.TRADE_RETCODE_DONE:
+                    mod_times[o_type] = now_m
         else:
             if cfg["dry_run"]:
                 continue
@@ -633,6 +638,8 @@ def manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct):
                     f"\n[ARMED {label}] #{res.order} {cfg['lot']:.2f}L @ ${entry_px:.2f} | "
                     f"SL ${sl_px:.2f} | TP ${tp_px:.2f} (1:2) | {regime} B:{sig['buy_score']}%/S:{sig['sell_score']}% [{sig['tags']}]"
                 )
+            elif res:
+                print(f"\n[ERR {label}] retcode={res.retcode} ({res.comment}) @ ${entry_px:.2f}")
 
     hm_b = int(round(sig["hm"]["buy_pct"]))
     return (
@@ -672,6 +679,7 @@ def main():
         "pause_until": 0.0,
     }
     tick_dirs = deque(maxlen=24)
+    mod_times = {}
     last_mid = None
     last_bracket_poll = 0.0
     last_print = 0.0
@@ -700,7 +708,9 @@ def main():
                     continue
 
                 spread = float(tick.ask - tick.bid)
-                algo_ok = bool(term.trade_allowed)
+                acc_now = mt5.account_info()
+                srv_algo_ok = bool(acc_now.trade_expert) if acc_now else True
+                algo_ok = bool(term.trade_allowed) and srv_algo_ok
                 pause_rem = max(0, int(guard["pause_until"] - now))
                 daily_pnl = calc_today_pnl(broker_sym)
                 daily_blocked = daily_pnl <= -(day_start_bal * DAILY_MAX_LOSS_PCT)
@@ -719,10 +729,12 @@ def main():
                 elif spread > MAX_SPREAD:
                     cancel_all_bot_orders(broker_sym, cfg["dry_run"], f"spread ${spread:.2f}")
                     bracket_status = f"SPREAD(${spread:.2f})"
+                elif not srv_algo_ok and not cfg["dry_run"]:
+                    bracket_status = "SERVER_ALGO_OFF(10026-Wait/Reconnect)"
                 elif not algo_ok and not cfg["dry_run"]:
                     bracket_status = "ALGO_OFF"
                 else:
-                    bracket_status = manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct)
+                    bracket_status = manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct, mod_times)
 
                 if now - last_print >= 0.50:
                     last_print = now
