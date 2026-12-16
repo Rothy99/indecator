@@ -35,53 +35,53 @@ if sys.platform == "win32":
 
 SYMBOL = "XAUUSD"
 MAGIC_NUMBER = 992607
-FAST_LOOP_SEC = 0.10            # 10x/sec local tick read + instant OCO cancel + micro trailing stop
-BRACKET_POLL_SEC = 1.0          # 1x/sec broker-safe pending order sync (prevents Exness 10026 throttle)
-MIN_MODIFY_INTERVAL = 3.0       # Min 3s between TRADE_ACTION_MODIFY calls per order type
+FAST_LOOP_SEC = 0.05            # 20x/sec local tick read + instant OCO cancel + micro trailing stop
+BRACKET_POLL_SEC = 0.50         # 2x/sec snappy broker-safe order sync (fast fills, no 10026 spam)
+MIN_MODIFY_INTERVAL = 1.5       # Min 1.5s between TRADE_ACTION_MODIFY calls per order type
 MAX_SPREAD = 0.35               # Pause & pull orders if spread > $0.35
 DAILY_MAX_LOSS_PCT = 0.05       # 5% daily loss circuit breaker
-POST_SL_PAUSE_1 = 5             # 5s reset after 1 SL
-POST_SL_PAUSE_2 = 20            # 20s reset after 2 consecutive SLs
+POST_SL_PAUSE_1 = 3             # Fast 3s reset after 1 SL
+POST_SL_PAUSE_2 = 10            # Short 10s reset after 2 consecutive SLs
 MIN_CONF_SCORE = 52             # Minimum directional confluence score to prioritize a side
 
 PROFILES = {
     "1": {
-        "name": "SAFE HIGH-ANALYSIS 4-WAY (0.01L | LIMIT+STOP | SL $1.30 | TP $2.60)",
+        "name": "QUICK SAFE 4-WAY (0.01L | LIMIT+STOP | SL $1.10 | TP $2.20 | FAST BE +$0.75)",
         "lot": 0.01,
-        "bracket_dist": 0.45,
-        "recenter_step": 0.35,
-        "sl_dist": 1.30,        # Hard $1.30 SL (-$1.30 @ 0.01L)
-        "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$2.60 @ 0.01L)
-        "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60
-        "be_lock": 0.60,
-        "trail_trigger": 1.45,  # Above +$1.45 -> trail -$0.55 behind peak
-        "trail_dist": 0.55,
+        "bracket_dist": 0.35,
+        "recenter_step": 0.25,
+        "sl_dist": 1.10,        # Quick Hard $1.10 SL (-$1.10 @ 0.01L)
+        "safety_tp": 2.20,      # Exact 1:2 R:R TP (+$2.20 @ 0.01L)
+        "be_trigger": 0.75,     # Fast BE at +$0.75 gain -> lock +$0.40
+        "be_lock": 0.40,
+        "trail_trigger": 1.05,  # Above +$1.05 -> quick trail -$0.35 behind peak
+        "trail_dist": 0.35,
         "dry_run": False,
     },
     "2": {
-        "name": "PRO HIGH-ANALYSIS 4-WAY (0.05L | LIMIT+STOP | SL $1.30 | TP $2.60)",
+        "name": "QUICK PRO 4-WAY (0.05L | LIMIT+STOP | SL $1.10 | TP $2.20 | FAST BE +$0.75)",
         "lot": 0.05,
-        "bracket_dist": 0.45,
-        "recenter_step": 0.35,
-        "sl_dist": 1.30,        # Hard $1.30 SL (-$6.50 @ 0.05L)
-        "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$13.00 @ 0.05L)
-        "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60 (+$3.00 guaranteed!)
-        "be_lock": 0.60,
-        "trail_trigger": 1.45,  # Above +$1.45 -> trail -$0.55 behind peak
-        "trail_dist": 0.55,
+        "bracket_dist": 0.35,
+        "recenter_step": 0.25,
+        "sl_dist": 1.10,        # Quick Hard $1.10 SL (-$5.50 @ 0.05L)
+        "safety_tp": 2.20,      # Exact 1:2 R:R TP (+$11.00 @ 0.05L)
+        "be_trigger": 0.75,     # Fast BE at +$0.75 gain -> lock +$0.40 (+$2.00 guaranteed!)
+        "be_lock": 0.40,
+        "trail_trigger": 1.05,  # Above +$1.05 -> quick trail -$0.35 behind peak
+        "trail_dist": 0.35,
         "dry_run": False,
     },
     "3": {
-        "name": "DRY-RUN SIMULATION (0.05L | HIGH-ANALYSIS 4-WAY | ZERO RISK)",
+        "name": "DRY-RUN SIMULATION (0.05L | QUICK 4-WAY | ZERO RISK)",
         "lot": 0.05,
-        "bracket_dist": 0.45,
-        "recenter_step": 0.35,
-        "sl_dist": 1.30,
-        "safety_tp": 2.60,
-        "be_trigger": 1.10,
-        "be_lock": 0.60,
-        "trail_trigger": 1.45,
-        "trail_dist": 0.55,
+        "bracket_dist": 0.35,
+        "recenter_step": 0.25,
+        "sl_dist": 1.10,
+        "safety_tp": 2.20,
+        "be_trigger": 0.75,
+        "be_lock": 0.40,
+        "trail_trigger": 1.05,
+        "trail_dist": 0.35,
         "dry_run": True,
     },
 }
@@ -114,9 +114,9 @@ def select_profile():
         print("  Engines : M5/M1 Trend + Heatmap Walls + ICT (Sweep/FVG/OB/P-D) + Tick Flow Delta")
         print("  Orders  : BUY LIMIT + SELL LIMIT + BUY STOP + SELL STOP | Exact 1:2 TP | 0.05s OCO")
         print("=" * 86)
-        print("  [1] SAFE HIGH-ANALYSIS 4-WAY  (0.01L | SL $1.30 / TP $2.60 | BE +$1.10->+$0.60)")
+        print("  [1] QUICK SAFE 4-WAY          (0.01L | SL $1.10 / TP $2.20 | BE +$0.75->+$0.40)")
         print("")
-        print("  [2] PRO HIGH-ANALYSIS 4-WAY   (0.05L | SL $1.30 / TP $2.60 | BE +$1.10->+$0.60) [REC]")
+        print("  [2] QUICK PRO 4-WAY           (0.05L | SL $1.10 / TP $2.20 | BE +$0.75->+$0.40) [REC]")
         print("")
         print("  [3] DRY-RUN SIMULATION        (0.05L | Live Signals, Zero Real Orders)")
         print("=" * 86)
@@ -545,7 +545,7 @@ def manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct, mod_t
     if not sig:
         return "WARMING_UP"
 
-    if sig["avg_rng_3"] < 0.60:
+    if sig["avg_rng_3"] < 0.45:
         cancel_all_bot_orders(broker_sym, cfg["dry_run"], f"dead chop rng=${sig['avg_rng_3']:.2f}")
         return f"CHOP_SKIP(rng:${sig['avg_rng_3']:.2f})"
 
@@ -554,35 +554,35 @@ def manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct, mod_t
         return "SPIKE_SHIELD"
 
     digits = info.digits
-    min_stop = max(0.35, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.15)
+    min_stop = max(0.30, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.12)
     base_dist = max(min_stop, float(cfg["bracket_dist"]))
     sl_dist = float(cfg["sl_dist"])
     tp_dist = float(cfg["safety_tp"])
     step = float(cfg["recenter_step"])
 
-    # Smart institutional anchors for LIMIT orders (FVG > Heatmap Wall > 3-bar Swing)
+    # Tight, quick institutional anchors (capped within $0.75 of live price for fast fills!)
     buy_anchor = sig["fvg_bull"] or sig["hm"]["buy_wall"] or (sig["swing_lo_3"] + 0.15)
     sell_anchor = sig["fvg_bear"] or sig["hm"]["sell_wall"] or (sig["swing_hi_3"] - 0.15)
     regime = sig["regime"]
 
     if regime == "BULL":
-        # Priority: BUY STOP (breakout UP) & BUY LIMIT (institutional Buy Wall / FVG dip)
-        bs_px = round(min(max(tick.ask + base_dist, sig["swing_hi_3"] + 0.15), tick.ask + 1.45), digits)
-        bl_px = round(max(min(tick.ask - base_dist, buy_anchor), tick.ask - 1.45), digits)
-        sl_lim_px = round(max(tick.bid + base_dist + 0.50, bs_px + 0.50), digits)
-        ss_px = round(min(tick.bid - base_dist - 0.50, bl_px - 0.50), digits)
+        # Priority: BUY STOP (+$0.35..$0.75) & BUY LIMIT (-$0.35..$0.75)
+        bs_px = round(min(max(tick.ask + base_dist, sig["swing_hi_3"] + 0.10), tick.ask + 0.75), digits)
+        bl_px = round(max(min(tick.ask - base_dist, buy_anchor), tick.ask - 0.75), digits)
+        sl_lim_px = round(max(tick.bid + base_dist + 0.35, bs_px + 0.35), digits)
+        ss_px = round(min(tick.bid - base_dist - 0.35, bl_px - 0.35), digits)
     elif regime == "BEAR":
-        # Priority: SELL STOP (breakout DN) & SELL LIMIT (institutional Sell Wall / FVG bounce)
-        ss_px = round(max(min(tick.bid - base_dist, sig["swing_lo_3"] - 0.15), tick.bid - 1.45), digits)
-        sl_lim_px = round(min(max(tick.bid + base_dist, sell_anchor), tick.bid + 1.45), digits)
-        bl_px = round(min(tick.ask - base_dist - 0.50, ss_px - 0.50), digits)
-        bs_px = round(max(tick.ask + base_dist + 0.50, sl_lim_px + 0.50), digits)
+        # Priority: SELL STOP (-$0.35..$0.75) & SELL LIMIT (+$0.35..$0.75)
+        ss_px = round(max(min(tick.bid - base_dist, sig["swing_lo_3"] - 0.10), tick.bid - 0.75), digits)
+        sl_lim_px = round(min(max(tick.bid + base_dist, sell_anchor), tick.bid + 0.75), digits)
+        bl_px = round(min(tick.ask - base_dist - 0.35, ss_px - 0.35), digits)
+        bs_px = round(max(tick.ask + base_dist + 0.35, sl_lim_px + 0.35), digits)
     else:
-        # Range: BUY LIMIT & SELL LIMIT sit at Heatmap/FVG edges; STOPs sit outside for breakouts
-        bl_px = round(max(min(tick.ask - base_dist, buy_anchor), tick.ask - 1.40), digits)
-        sl_lim_px = round(min(max(tick.bid + base_dist, sell_anchor), tick.bid + 1.40), digits)
-        bs_px = round(max(tick.ask + base_dist + 0.45, sl_lim_px + 0.45), digits)
-        ss_px = round(min(tick.bid - base_dist - 0.45, bl_px - 0.45), digits)
+        # Range: tight inner BUY/SELL LIMIT ($0.35..$0.70) + outer breakout STOPs (+$0.35)
+        bl_px = round(max(min(tick.ask - base_dist, buy_anchor), tick.ask - 0.70), digits)
+        sl_lim_px = round(min(max(tick.bid + base_dist, sell_anchor), tick.bid + 0.70), digits)
+        bs_px = round(max(tick.ask + base_dist + 0.35, sl_lim_px + 0.35), digits)
+        ss_px = round(min(tick.bid - base_dist - 0.35, bl_px - 0.35), digits)
 
     desired = [
         (True,  mt5.ORDER_TYPE_BUY_LIMIT,  bl_px,     "BL", "BUY LIMIT",  "PTS_BLMT"),
