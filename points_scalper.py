@@ -1,21 +1,21 @@
 """
-Indecator Points Scalper EA (XAUUSD M1 — BUY STOP + SELL STOP OCO Bracket + Micro Trailing Stop)
-================================================================================================
-Standalone MT5 breakout scalper inspired by the Points Scalper EA:
-  - Places BOTH a server-side BUY STOP (+bracket above ask) AND SELL STOP (-bracket below bid).
-  - Auto-trails both pending Stops smoothly to stay centered around live price.
-  - Instant OCO (One-Cancels-Other): the moment one side fills, the opposite Stop is cancelled.
-  - Hard Fixed Stop Loss ($1.00 / $1.10) — NO Martingale, NO Grid, Max 1 Open Position.
-  - 10x/sec (0.10s) Micro Trailing Stop:
-      * At +$0.35 gain -> moves SL to BE + $0.10 (instant risk-free win!)
-      * Above +$0.50   -> trails SL tightly $0.25 behind live price to bank breakout momentum!
-  - Smart Exness Guards: Spread guard ($0.35), 15s/60s Post-SL Cooldown, 5% Daily Max Loss cap.
+Indecator Unified Institutional Points Scalper EA (XAUUSD M1/M5)
+=================================================================
+Merged All-in-One High-Analysis Strategy + 4-Way OCO Execution Engine:
+  1. Multi-Timeframe Structure : M5 + M1 EMA 9/20 + MSS/CHoCH Trend Alignment
+  2. Local MT5 Liquidity Heatmap: 24-Bin M1 Volume Profile (POC, Buy Wall, Sell Wall, Buy/Sell Vol %)
+  3. ICT Institutional Patterns : Stop Hunt (Turtle Soup Sweep), FVG (BISI/SIBI), Order Block, Premium/Discount
+  4. Real-Time Tick Order Flow  : Rolling 24-tick Delta % (instant buyer/seller pressure)
+  5. High-Analysis 4-Way OCO    : Arms BUY LIMIT + SELL LIMIT + BUY STOP + SELL STOP snapped to
+                                  Heatmap Walls / FVG / Swing Breakouts with Trend-Priority Staggering.
+  6. 0.05s OCO + 1:2 Micro Trail: Instant OCO cancel on fill, OCO Unhedge guard, Hard $1.30 SL,
+                                  Exact $2.60 TP (1:2 R:R), BE +$1.10 -> +$0.60, Trail -$0.55 above +$1.45.
 
 Usage:
   python points_scalper.py              # Interactive menu ([1] 0.01L / [2] 0.05L / [3] Dry-Run)
-  python points_scalper.py --mode 1     # Live 0.01L
-  python points_scalper.py --mode 2     # Live 0.05L (Video Exact)
-  python points_scalper.py --dry-run    # Safe simulation on live Exness ticks
+  python points_scalper.py --mode 1     # Live 0.01L High-Analysis 4-Way
+  python points_scalper.py --mode 2     # Live 0.05L High-Analysis 4-Way (Recommended)
+  python points_scalper.py --dry-run    # Safe simulation on live MT5 ticks
 """
 
 import io
@@ -24,6 +24,7 @@ import sys
 import time
 import atexit
 import datetime
+from collections import deque
 import MetaTrader5 as mt5
 
 if sys.platform == "win32":
@@ -35,30 +36,29 @@ if sys.platform == "win32":
 SYMBOL = "XAUUSD"
 MAGIC_NUMBER = 992607
 FAST_LOOP_SEC = 0.05            # 20x/sec ultra-fast OCO cancel + micro trailing stop
-BRACKET_POLL_SEC = 0.15         # ~7x/sec fast bracket placement & re-centering
-MAX_SPREAD = 0.35               # Pause & pull bracket if spread > $0.35 (3.5 pips)
+BRACKET_POLL_SEC = 0.20         # 5x/sec High-Analysis + 4-way bracket management
+MAX_SPREAD = 0.35               # Pause & pull orders if spread > $0.35
 DAILY_MAX_LOSS_PCT = 0.05       # 5% daily loss circuit breaker
-POST_SL_PAUSE_1 = 3             # Fast 3s reset after 1 SL (video speed!)
-POST_SL_PAUSE_2 = 12            # Short 12s reset after 2 consecutive SLs
+POST_SL_PAUSE_1 = 5             # 5s reset after 1 SL
+POST_SL_PAUSE_2 = 20            # 20s reset after 2 consecutive SLs
+MIN_CONF_SCORE = 52             # Minimum directional confluence score to prioritize a side
 
 PROFILES = {
     "1": {
-        "name": "SAFE 1:2 STOP BREAKOUT (0.01L | BUY/SELL STOP | SL $1.30 | TP $2.60)",
-        "order_style": "STOP",
+        "name": "SAFE HIGH-ANALYSIS 4-WAY (0.01L | LIMIT+STOP | SL $1.30 | TP $2.60)",
         "lot": 0.01,
-        "bracket_dist": 0.55,
+        "bracket_dist": 0.45,
         "recenter_step": 0.20,
-        "sl_dist": 1.30,
+        "sl_dist": 1.30,        # Hard $1.30 SL (-$1.30 @ 0.01L)
         "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$2.60 @ 0.01L)
-        "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60 (+$0.60 @ 0.01L)
+        "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60
         "be_lock": 0.60,
         "trail_trigger": 1.45,  # Above +$1.45 -> trail -$0.55 behind peak
         "trail_dist": 0.55,
         "dry_run": False,
     },
     "2": {
-        "name": "PRO 1:2 FULL 4-WAY (0.05L | BUY/SELL LIMIT + BUY/SELL STOP | SL $1.30 | TP $2.60)",
-        "order_style": "BOTH",  # Arms ALL 4: BUY LIMIT, SELL LIMIT, BUY STOP, SELL STOP (Trend-Priority OCO)
+        "name": "PRO HIGH-ANALYSIS 4-WAY (0.05L | LIMIT+STOP | SL $1.30 | TP $2.60)",
         "lot": 0.05,
         "bracket_dist": 0.45,
         "recenter_step": 0.20,
@@ -71,10 +71,9 @@ PROFILES = {
         "dry_run": False,
     },
     "3": {
-        "name": "DRY-RUN SIMULATION (0.05L | NO REAL ORDERS | TEST LIVE SPREAD)",
-        "order_style": "STOP",
+        "name": "DRY-RUN SIMULATION (0.05L | HIGH-ANALYSIS 4-WAY | ZERO RISK)",
         "lot": 0.05,
-        "bracket_dist": 0.55,
+        "bracket_dist": 0.45,
         "recenter_step": 0.20,
         "sl_dist": 1.30,
         "safety_tp": 2.60,
@@ -83,20 +82,6 @@ PROFILES = {
         "trail_trigger": 1.45,
         "trail_dist": 0.55,
         "dry_run": True,
-    },
-    "4": {
-        "name": "PRO 1:2 LIMIT PULLBACK (0.05L | BUY/SELL LIMIT | SL $1.30 | TP $2.60)",
-        "order_style": "LIMIT", # Uses BUY LIMIT (dip) & SELL LIMIT (bounce) — zero negative slippage!
-        "lot": 0.05,
-        "bracket_dist": 0.45,
-        "recenter_step": 0.20,
-        "sl_dist": 1.30,        # Hard $1.30 SL (-$6.50 @ 0.05L)
-        "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$13.00 @ 0.05L)
-        "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60 (+$3.00 guaranteed!)
-        "be_lock": 0.60,
-        "trail_trigger": 1.45,  # Above +$1.45 -> trail -$0.55 behind peak
-        "trail_dist": 0.55,
-        "dry_run": False,
     },
 }
 
@@ -113,30 +98,28 @@ def select_profile():
             raw = sys.argv[sys.argv.index("--mode") + 1].strip()
             if raw in PROFILES:
                 mode_arg = raw
+            elif raw == "4":
+                mode_arg = "2"  # Legacy --mode 4 maps cleanly to merged Mode 2
         except Exception:
             pass
 
     if mode_arg in PROFILES:
         cfg = dict(PROFILES[mode_arg])
     elif not sys.stdin or not sys.stdin.isatty():
-        cfg = dict(PROFILES["1"])
+        cfg = dict(PROFILES["2"])
     else:
-        print("=" * 82)
-        print("  INDECATOR POINTS SCALPER EA — BUY STOP + SELL STOP OCO + MICRO TRAILING STOP")
-        print("  Strategy: Server-Side Breakout Bracket | Hard SL (No Martingale) | 0.10s Micro Trail")
-        print("=" * 82)
-        print("  [1] SAFE 1:2 STOP BREAKOUT (0.01L | BUY/SELL STOP | SL $1.30 / TP $2.60)")
-        print("      * BE: +$1.10 locks +$0.60 | Trail: -$0.55 above +$1.45")
+        print("=" * 86)
+        print("  INDECATOR UNIFIED INSTITUTIONAL SCALPER — HIGH ANALYSIS + 4-WAY OCO")
+        print("  Engines : M5/M1 Trend + Heatmap Walls + ICT (Sweep/FVG/OB/P-D) + Tick Flow Delta")
+        print("  Orders  : BUY LIMIT + SELL LIMIT + BUY STOP + SELL STOP | Exact 1:2 TP | 0.05s OCO")
+        print("=" * 86)
+        print("  [1] SAFE HIGH-ANALYSIS 4-WAY  (0.01L | SL $1.30 / TP $2.60 | BE +$1.10->+$0.60)")
         print("")
-        print("  [2] PRO 1:2 FULL 4-WAY (0.05L | BUY/SELL LIMIT + BUY/SELL STOP | SL $1.30 / TP $2.60)")
-        print("      * Arms ALL 4 orders (Trend-Priority OCO) | BE: +$1.10 locks +$0.60 (+$3.00)")
+        print("  [2] PRO HIGH-ANALYSIS 4-WAY   (0.05L | SL $1.30 / TP $2.60 | BE +$1.10->+$0.60) [REC]")
         print("")
-        print("  [3] DRY-RUN SIMULATION (0.05L — Zero Real Risk)")
-        print("")
-        print("  [4] PRO 1:2 LIMIT PULLBACK (0.05L | BUY LIMIT & SELL LIMIT | SL $1.30 / TP $2.60)")
-        print("      * Buys dips / Sells bounces (Zero negative slippage) | BE: +$1.10 locks +$0.60 (+$3.00)")
-        print("=" * 82)
-        choice = input("  Select mode [1 / 2 / 3 / 4] (Press Enter for 2): ").strip() or "2"
+        print("  [3] DRY-RUN SIMULATION        (0.05L | Live Signals, Zero Real Orders)")
+        print("=" * 86)
+        choice = input("  Select mode [1 / 2 / 3] (Press Enter for 2): ").strip() or "2"
         cfg = dict(PROFILES.get(choice, PROFILES["2"]))
 
     if "--lot" in sys.argv:
@@ -261,19 +244,230 @@ def check_closed_deal_guard(broker_sym, guard):
             print(f"\n[SL HIT] #{d.ticket} PnL={net:+.2f} | Loss #{guard['consec_losses']} -> Pause {pause}s")
         else:
             guard["consec_losses"] = 0
-            print(f"\n[WIN CLOSED] #{d.ticket} PnL={net:+.2f} | Ready for next bracket")
+            print(f"\n[WIN CLOSED] #{d.ticket} PnL={net:+.2f} | Ready for next High-Analysis setup")
+
+
+def _ema(vals, p):
+    if len(vals) < p:
+        return sum(vals) / max(1, len(vals))
+    k = 2.0 / (p + 1.0)
+    e = sum(vals[:p]) / p
+    for v in vals[p:]:
+        e = v * k + e * (1.0 - k)
+    return e
+
+
+def compute_local_heatmap(rates_m1, cur_price, bins=24):
+    """24-Bin Local MT5 M1 Liquidity Heatmap: returns POC, buy_wall, sell_wall, buy_vol_pct."""
+    hi = max(float(r["high"]) for r in rates_m1)
+    lo = min(float(r["low"]) for r in rates_m1)
+    span = max(hi - lo, 0.50)
+    step = span / bins
+    buy_bins = [0.0] * bins
+    sell_bins = [0.0] * bins
+    tot_buy = 0.0
+    tot_sell = 0.0
+
+    for r in rates_m1:
+        o, h, l, c = float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"])
+        v = max(1.0, float(r["tick_volume"]))
+        rng = max(h - l, 0.01)
+        buy_ratio = max(0.15, min(0.85, (c - l) / rng))
+        bv = v * buy_ratio
+        sv = v * (1.0 - buy_ratio)
+        tot_buy += bv
+        tot_sell += sv
+        mid = (h + l + c) / 3.0
+        idx = max(0, min(bins - 1, int((mid - lo) / step)))
+        buy_bins[idx] += bv
+        sell_bins[idx] += sv
+
+    tot_bins = [buy_bins[i] + sell_bins[i] for i in range(bins)]
+    poc_idx = max(range(bins), key=lambda i: tot_bins[i])
+    poc_px = lo + (poc_idx + 0.5) * step
+
+    # Strongest Buy Wall below cur_price (within $2.50) & Sell Wall above cur_price (within $2.50)
+    buy_wall = None
+    best_bv = 0.0
+    sell_wall = None
+    best_sv = 0.0
+    for i in range(bins):
+        px = lo + (i + 0.5) * step
+        if cur_price - 2.50 <= px <= cur_price - 0.30 and buy_bins[i] > best_bv:
+            best_bv = buy_bins[i]
+            buy_wall = px
+        if cur_price + 0.30 <= px <= cur_price + 2.50 and sell_bins[i] > best_sv:
+            best_sv = sell_bins[i]
+            sell_wall = px
+
+    buy_pct = (tot_buy / max(1.0, tot_buy + tot_sell)) * 100.0
+    return {
+        "poc": poc_px,
+        "buy_wall": buy_wall,
+        "sell_wall": sell_wall,
+        "buy_pct": buy_pct,
+        "sell_pct": 100.0 - buy_pct,
+    }
+
+
+def analyze_market_confluence(broker_sym, tick, flow_delta_pct):
+    """
+    Unified Institutional High-Analysis Engine (100% local MT5 M1 + M5 + Heatmap + ICT + Tick Flow).
+    Returns dict with regime, buy_score, sell_score, zones (buy_wall, sell_wall, fvg_bull, fvg_bear),
+    swing_hi, swing_lo, avg_rng, exhaustion flag, and compact HUD tags.
+    """
+    rates_m1 = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 65)
+    rates_m5 = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M5, 0, 30)
+    if rates_m1 is None or len(rates_m1) < 25 or rates_m5 is None or len(rates_m5) < 22:
+        return None
+
+    cur_px = (float(tick.bid) + float(tick.ask)) * 0.5
+    m1_closes = [float(r["close"]) for r in rates_m1]
+    m5_closes = [float(r["close"]) for r in rates_m5]
+
+    # 1. M5 + M1 Trend Alignment
+    m1_e9, m1_e20 = _ema(m1_closes, 9), _ema(m1_closes, 20)
+    m5_e9, m5_e20 = _ema(m5_closes, 9), _ema(m5_closes, 20)
+    m1_bias = "UP" if m1_e9 > m1_e20 + 0.30 else ("DN" if m1_e9 < m1_e20 - 0.30 else "SIDE")
+    m5_bias = "UP" if m5_e9 > m5_e20 + 0.55 else ("DN" if m5_e9 < m5_e20 - 0.55 else "SIDE")
+
+    # Volatility / Dead Chop / Exhaustion Check
+    last3 = rates_m1[-4:-1]
+    last10 = rates_m1[-11:-1]
+    swing_hi_3 = max(float(r["high"]) for r in last3)
+    swing_lo_3 = min(float(r["low"]) for r in last3)
+    avg_rng_3 = sum(float(r["high"]) - float(r["low"]) for r in last3) / 3.0
+    avg_rng_10 = sum(float(r["high"]) - float(r["low"]) for r in last10) / 10.0
+    cur_bar_rng = float(rates_m1[-1]["high"]) - float(rates_m1[-1]["low"])
+    is_exhaustion = avg_rng_10 > 0.30 and cur_bar_rng > avg_rng_10 * 3.2
+
+    # 2. Local MT5 M1 Liquidity Heatmap
+    hm = compute_local_heatmap(rates_m1[-60:], cur_px, bins=24)
+
+    # 3. ICT Institutional Patterns:
+    #    (a) Premium / Discount (20-bar M1 dealing range)
+    r20 = rates_m1[-21:-1]
+    hi20 = max(float(r["high"]) for r in r20)
+    lo20 = min(float(r["low"]) for r in r20)
+    pd_pct = ((cur_px - lo20) / max(0.20, hi20 - lo20)) * 100.0
+    pd_zone = "DISC" if pd_pct <= 42.0 else ("PREM" if pd_pct >= 58.0 else "EQ")
+
+    #    (b) Stop Hunt / Liquidity Sweep (Turtle Soup) on last 2 closed bars vs prior 8 bars
+    prior8 = rates_m1[-11:-3]
+    p8_hi = max(float(r["high"]) for r in prior8)
+    p8_lo = min(float(r["low"]) for r in prior8)
+    b1, b2 = rates_m1[-2], rates_m1[-3]
+    bull_sweep = (float(b1["low"]) < p8_lo and float(b1["close"]) > p8_lo) or (float(b2["low"]) < p8_lo and float(b2["close"]) > p8_lo)
+    bear_sweep = (float(b1["high"]) > p8_hi and float(b1["close"]) < p8_hi) or (float(b2["high"]) > p8_hi and float(b2["close"]) < p8_hi)
+
+    #    (c) Active FVG (BISI / SIBI) within $1.80 of current price
+    fvg_bull = None
+    fvg_bear = None
+    for idx in range(len(rates_m1) - 2, len(rates_m1) - 10, -1):
+        c_prev, c_next = rates_m1[idx - 2], rates_m1[idx]
+        if float(c_prev["high"]) < float(c_next["low"]) - 0.10:
+            top = float(c_next["low"])
+            if cur_px - 1.80 <= top <= cur_px - 0.20 and fvg_bull is None:
+                fvg_bull = top
+        if float(c_prev["low"]) > float(c_next["high"]) + 0.10:
+            bot = float(c_next["high"])
+            if cur_px + 0.20 <= bot <= cur_px + 1.80 and fvg_bear is None:
+                fvg_bear = bot
+
+    #    (d) MSS / CHoCH micro-breakout check
+    mss_bull = float(rates_m1[-2]["close"]) > max(float(r["high"]) for r in rates_m1[-6:-2])
+    mss_bear = float(rates_m1[-2]["close"]) < min(float(r["low"]) for r in rates_m1[-6:-2])
+
+    # 4. Confluence Scoring (0 - 100)
+    buy_score = 30
+    sell_score = 30
+    tags = []
+
+    if m5_bias == "UP":
+        buy_score += 18
+    elif m5_bias == "DN":
+        sell_score += 18
+    if m1_bias == "UP":
+        buy_score += 16
+    elif m1_bias == "DN":
+        sell_score += 16
+
+    if hm["buy_pct"] >= 53.0:
+        buy_score += 12
+    elif hm["sell_pct"] >= 53.0:
+        sell_score += 12
+    if hm["buy_wall"] is not None:
+        buy_score += 8
+    if hm["sell_wall"] is not None:
+        sell_score += 8
+
+    if pd_zone == "DISC":
+        buy_score += 10
+    elif pd_zone == "PREM":
+        sell_score += 10
+
+    if bull_sweep:
+        buy_score += 14
+        tags.append("SWP+")
+    if bear_sweep:
+        sell_score += 14
+        tags.append("SWP-")
+    if fvg_bull is not None:
+        buy_score += 8
+        tags.append("FVG+")
+    if fvg_bear is not None:
+        sell_score += 8
+        tags.append("FVG-")
+    if mss_bull:
+        buy_score += 10
+        tags.append("MSS+")
+    if mss_bear:
+        sell_score += 10
+        tags.append("MSS-")
+
+    if flow_delta_pct >= 18.0:
+        buy_score += 10
+    elif flow_delta_pct <= -18.0:
+        sell_score += 10
+
+    buy_score = min(100, buy_score)
+    sell_score = min(100, sell_score)
+
+    if buy_score >= MIN_CONF_SCORE and buy_score >= sell_score + 10:
+        regime = "BULL"
+    elif sell_score >= MIN_CONF_SCORE and sell_score >= buy_score + 10:
+        regime = "BEAR"
+    else:
+        regime = "RANGE"
+
+    return {
+        "regime": regime,
+        "m5_bias": m5_bias,
+        "m1_bias": m1_bias,
+        "buy_score": buy_score,
+        "sell_score": sell_score,
+        "pd_zone": pd_zone,
+        "hm": hm,
+        "fvg_bull": fvg_bull,
+        "fvg_bear": fvg_bear,
+        "swing_hi_3": swing_hi_3,
+        "swing_lo_3": swing_lo_3,
+        "avg_rng_3": avg_rng_3,
+        "is_exhaustion": is_exhaustion,
+        "tags": "+".join(tags[:3]) if tags else "CLEAN",
+    }
 
 
 def manage_micro_trailing_stop(broker_sym, cfg):
-    """0.10s Micro Trailing Stop: locks BE+$0.10 at +$0.35, then trails -$0.25 behind live price."""
+    """0.05s OCO Cancel + OCO Unhedge + 1:2 BE & Micro Trailing Stop."""
     positions = get_bot_positions(broker_sym)
     if not positions:
         return False
 
-    # Instant OCO: the moment ANY position is open, immediately cancel any remaining pending Stop orders!
+    # Instant OCO: the moment ANY position fills, cancel the remaining pending orders!
     cancel_all_bot_orders(broker_sym, dry_run=cfg["dry_run"], reason="OCO filled")
 
-    # Anti-Double-Trigger Guard: if a fast 50ms spike triggered BOTH BUY & SELL simultaneously, immediately close the losing leg!
+    # Anti-Double-Trigger Guard: if a fast spike fills both sides, immediately close the weaker leg!
     if len(positions) >= 2 and not cfg["dry_run"]:
         has_buy = any(p.type == mt5.POSITION_TYPE_BUY for p in positions)
         has_sell = any(p.type == mt5.POSITION_TYPE_SELL for p in positions)
@@ -296,7 +490,7 @@ def manage_micro_trailing_stop(broker_sym, cfg):
                     "type_time": mt5.ORDER_TIME_GTC,
                     "type_filling": get_filling_mode(broker_sym),
                 })
-                print(f"\n[OCO UNHEDGE] Closed simultaneous opposing leg #{worst.ticket} ({worst.profit:+.2f}) to keep 1 clean direction")
+                print(f"\n[OCO UNHEDGE] Closed opposing leg #{worst.ticket} ({worst.profit:+.2f}) -> 1 clean trade")
                 positions = get_bot_positions(broker_sym)
 
     info = mt5.symbol_info(broker_sym)
@@ -341,102 +535,64 @@ def manage_micro_trailing_stop(broker_sym, cfg):
     return True
 
 
-def get_m1_structure(broker_sym):
-    """Returns (bias: UP/DN/SIDE, swing_hi_3, swing_lo_3, avg_rng_3) from live M1 bars."""
-    rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 35)
-    if rates is None or len(rates) < 25:
-        return "SIDE", 0.0, 0.0, 1.0
-    closes = [float(r["close"]) for r in rates]
-    def _ema(vals, p):
-        k = 2.0 / (p + 1.0)
-        e = sum(vals[:p]) / p
-        for v in vals[p:]:
-            e = v * k + e * (1.0 - k)
-        return e
-    e9 = _ema(closes, 9)
-    e20 = _ema(closes, 20)
-    bias = "UP" if e9 > e20 + 0.35 else ("DN" if e9 < e20 - 0.35 else "SIDE")
-    last3 = rates[-4:-1]
-    swing_hi = max(float(r["high"]) for r in last3)
-    swing_lo = min(float(r["low"]) for r in last3)
-    avg_rng = sum(float(r["high"]) - float(r["low"]) for r in last3) / 3.0
-    return bias, swing_hi, swing_lo, avg_rng
-
-
-def manage_stop_bracket(broker_sym, cfg, tick, info):
+def manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct):
     """
-    Manages pending Stop / Limit / Full 4-Way (BUY/SELL LIMIT + BUY/SELL STOP) orders:
-      - Dead chop (avg 3-bar range < $0.65): pulls orders & waits.
-      - order_style == 'BOTH' (Mode 2): arms ALL 4 orders simultaneously with Trend-Priority staggering:
-          * UP trend   -> BUY STOP (inner above) & BUY LIMIT (inner below) trigger first; SELL LIMIT/STOP sit +$0.50 outside.
-          * DN trend   -> SELL STOP (inner below) & SELL LIMIT (inner above) trigger first; BUY LIMIT/STOP sit +$0.50 outside.
-          * SIDE range -> BUY/SELL LIMIT sit inner; BUY/SELL STOP sit +$0.45 outside for range breakouts.
-      - order_style == 'STOP' (Mode 1/3): 1-direction trend-filtered BUY STOP / SELL STOP.
-      - order_style == 'LIMIT' (Mode 4): 1-direction trend-filtered BUY LIMIT / SELL LIMIT.
+    Snaps BUY LIMIT, SELL LIMIT, BUY STOP, SELL STOP directly to Institutional Heatmap Walls,
+    ICT FVGs, and M1 Swing Breakouts with Confluence-Priority Staggering.
     """
+    sig = analyze_market_confluence(broker_sym, tick, flow_delta_pct)
+    if not sig:
+        return "WARMING_UP"
+
+    if sig["avg_rng_3"] < 0.60:
+        cancel_all_bot_orders(broker_sym, cfg["dry_run"], f"dead chop rng=${sig['avg_rng_3']:.2f}")
+        return f"CHOP_SKIP(rng:${sig['avg_rng_3']:.2f})"
+
+    if sig["is_exhaustion"]:
+        cancel_all_bot_orders(broker_sym, cfg["dry_run"], "parabolic spike shield")
+        return "SPIKE_SHIELD"
+
     digits = info.digits
     min_stop = max(0.35, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.15)
     base_dist = max(min_stop, float(cfg["bracket_dist"]))
     sl_dist = float(cfg["sl_dist"])
     tp_dist = float(cfg["safety_tp"])
     step = float(cfg["recenter_step"])
-    style = cfg.get("order_style", "STOP")
 
-    bias, swing_hi, swing_lo, avg_rng = get_m1_structure(broker_sym)
-    if avg_rng < 0.65:
-        cancel_all_bot_orders(broker_sym, cfg["dry_run"], f"dead chop avg_rng=${avg_rng:.2f}")
-        return f"CHOP_SKIP(rng:${avg_rng:.2f})"
+    # Smart institutional anchors for LIMIT orders (FVG > Heatmap Wall > 3-bar Swing)
+    buy_anchor = sig["fvg_bull"] or sig["hm"]["buy_wall"] or (sig["swing_lo_3"] + 0.15)
+    sell_anchor = sig["fvg_bear"] or sig["hm"]["sell_wall"] or (sig["swing_hi_3"] - 0.15)
+    regime = sig["regime"]
+
+    if regime == "BULL":
+        # Priority: BUY STOP (breakout UP) & BUY LIMIT (institutional Buy Wall / FVG dip)
+        bs_px = round(min(max(tick.ask + base_dist, sig["swing_hi_3"] + 0.15), tick.ask + 1.45), digits)
+        bl_px = round(max(min(tick.ask - base_dist, buy_anchor), tick.ask - 1.45), digits)
+        sl_lim_px = round(max(tick.bid + base_dist + 0.50, bs_px + 0.50), digits)
+        ss_px = round(min(tick.bid - base_dist - 0.50, bl_px - 0.50), digits)
+    elif regime == "BEAR":
+        # Priority: SELL STOP (breakout DN) & SELL LIMIT (institutional Sell Wall / FVG bounce)
+        ss_px = round(max(min(tick.bid - base_dist, sig["swing_lo_3"] - 0.15), tick.bid - 1.45), digits)
+        sl_lim_px = round(min(max(tick.bid + base_dist, sell_anchor), tick.bid + 1.45), digits)
+        bl_px = round(min(tick.ask - base_dist - 0.50, ss_px - 0.50), digits)
+        bs_px = round(max(tick.ask + base_dist + 0.50, sl_lim_px + 0.50), digits)
+    else:
+        # Range: BUY LIMIT & SELL LIMIT sit at Heatmap/FVG edges; STOPs sit outside for breakouts
+        bl_px = round(max(min(tick.ask - base_dist, buy_anchor), tick.ask - 1.40), digits)
+        sl_lim_px = round(min(max(tick.bid + base_dist, sell_anchor), tick.bid + 1.40), digits)
+        bs_px = round(max(tick.ask + base_dist + 0.45, sl_lim_px + 0.45), digits)
+        ss_px = round(min(tick.bid - base_dist - 0.45, bl_px - 0.45), digits)
+
+    desired = [
+        (True,  mt5.ORDER_TYPE_BUY_LIMIT,  bl_px,     "BL", "BUY LIMIT",  "PTS_BLMT"),
+        (False, mt5.ORDER_TYPE_SELL_LIMIT, sl_lim_px, "SL", "SELL LIMIT", "PTS_SLMT"),
+        (True,  mt5.ORDER_TYPE_BUY_STOP,   bs_px,     "BS", "BUY STOP",   "PTS_BSTOP"),
+        (False, mt5.ORDER_TYPE_SELL_STOP,  ss_px,     "SS", "SELL STOP",  "PTS_SSTOP"),
+    ]
 
     orders = get_bot_orders(broker_sym)
-    desired = []  # list of (is_buy, o_type, entry_px, short_tag, label, comment)
-
-    if style == "BOTH":
-        if bias == "UP":
-            bs_px = round(min(max(tick.ask + base_dist, swing_hi + 0.15), tick.ask + 1.50), digits)
-            bl_px = round(max(min(tick.ask - base_dist, swing_lo + 0.15), tick.ask - 1.40), digits)
-            sl_lim_px = round(max(tick.bid + base_dist + 0.45, bs_px + 0.45), digits)
-            ss_px = round(min(tick.bid - base_dist - 0.45, bl_px - 0.45), digits)
-        elif bias == "DN":
-            ss_px = round(max(min(tick.bid - base_dist, swing_lo - 0.15), tick.bid - 1.50), digits)
-            sl_lim_px = round(min(max(tick.bid + base_dist, swing_hi - 0.15), tick.bid + 1.40), digits)
-            bl_px = round(min(tick.ask - base_dist - 0.45, ss_px - 0.45), digits)
-            bs_px = round(max(tick.ask + base_dist + 0.45, sl_lim_px + 0.45), digits)
-        else:
-            bl_px = round(max(min(tick.ask - base_dist, swing_lo + 0.15), tick.ask - 1.40), digits)
-            sl_lim_px = round(min(max(tick.bid + base_dist, swing_hi - 0.15), tick.bid + 1.40), digits)
-            bs_px = round(max(tick.ask + base_dist + 0.45, sl_lim_px + 0.45), digits)
-            ss_px = round(min(tick.bid - base_dist - 0.45, bl_px - 0.45), digits)
-
-        desired = [
-            (True,  mt5.ORDER_TYPE_BUY_LIMIT,  bl_px,     "BL", "BUY LIMIT",  "PTS_BLMT"),
-            (False, mt5.ORDER_TYPE_SELL_LIMIT, sl_lim_px, "SL", "SELL LIMIT", "PTS_SLMT"),
-            (True,  mt5.ORDER_TYPE_BUY_STOP,   bs_px,     "BS", "BUY STOP",   "PTS_BSTOP"),
-            (False, mt5.ORDER_TYPE_SELL_STOP,  ss_px,     "SS", "SELL STOP",  "PTS_SSTOP"),
-        ]
-    elif style == "LIMIT":
-        bl_px = round(max(min(tick.ask - base_dist, swing_lo + 0.15), tick.ask - 1.50), digits)
-        sl_lim_px = round(min(max(tick.bid + base_dist, swing_hi - 0.15), tick.bid + 1.50), digits)
-        if bias in ("UP", "SIDE"):
-            desired.append((True, mt5.ORDER_TYPE_BUY_LIMIT, bl_px, "BL", "BUY LIMIT", "PTS_BLMT"))
-        if bias in ("DN", "SIDE"):
-            desired.append((False, mt5.ORDER_TYPE_SELL_LIMIT, sl_lim_px, "SL", "SELL LIMIT", "PTS_SLMT"))
-    else:
-        bs_px = round(min(max(tick.ask + base_dist, swing_hi + 0.15), tick.ask + 1.60), digits)
-        ss_px = round(max(min(tick.bid - base_dist, swing_lo - 0.15), tick.bid - 1.60), digits)
-        if bias in ("UP", "SIDE"):
-            desired.append((True, mt5.ORDER_TYPE_BUY_STOP, bs_px, "BS", "BUY STOP", "PTS_BSTOP"))
-        if bias in ("DN", "SIDE"):
-            desired.append((False, mt5.ORDER_TYPE_SELL_STOP, ss_px, "SS", "SELL STOP", "PTS_SSTOP"))
-
-    allowed_types = {d[1] for d in desired}
-    for o in list(orders):
-        if o.type not in allowed_types and not cfg["dry_run"]:
-            mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
-
-    status_parts = [f"[{bias}/{style}]"]
     for is_buy, o_type, entry_px, tag, label, comment in desired:
         side_ords = [o for o in orders if o.type == o_type]
-        # Clean up any duplicate orders of the same type
         for dup in side_ords[1:]:
             if not cfg["dry_run"]:
                 mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": dup.ticket})
@@ -447,20 +603,15 @@ def manage_stop_bracket(broker_sym, cfg, tick, info):
         if side_ords:
             o = side_ords[0]
             if abs(entry_px - o.price_open) >= step and not cfg["dry_run"]:
-                mod = mt5.order_send({
+                mt5.order_send({
                     "action": mt5.TRADE_ACTION_MODIFY,
                     "order": o.ticket,
                     "price": entry_px,
                     "sl": sl_px,
                     "tp": tp_px,
                 })
-                if mod and mod.retcode == mt5.TRADE_RETCODE_DONE:
-                    status_parts.append(f"{tag}:${entry_px:.2f}")
-                    continue
-            status_parts.append(f"{tag}:${o.price_open:.2f}")
         else:
             if cfg["dry_run"]:
-                status_parts.append(f"{tag}(SIM):${entry_px:.2f}")
                 continue
             req = {
                 "action": mt5.TRADE_ACTION_PENDING,
@@ -478,12 +629,16 @@ def manage_stop_bracket(broker_sym, cfg, tick, info):
             }
             res = mt5.order_send(req)
             if res and res.retcode == mt5.TRADE_RETCODE_DONE:
-                print(f"\n[ARMED {label}] #{res.order} {cfg['lot']:.2f}L @ ${entry_px:.2f} | SL ${sl_px:.2f} | TP ${tp_px:.2f} (1:2)")
-                status_parts.append(f"{tag}:${entry_px:.2f}")
-            else:
-                status_parts.append(f"{tag}:ERR")
+                print(
+                    f"\n[ARMED {label}] #{res.order} {cfg['lot']:.2f}L @ ${entry_px:.2f} | "
+                    f"SL ${sl_px:.2f} | TP ${tp_px:.2f} (1:2) | {regime} B:{sig['buy_score']}%/S:{sig['sell_score']}% [{sig['tags']}]"
+                )
 
-    return " ".join(status_parts)
+    hm_b = int(round(sig["hm"]["buy_pct"]))
+    return (
+        f"{regime}(B{sig['buy_score']}/S{sig['sell_score']}) "
+        f"M5:{sig['m5_bias']}/M1:{sig['m1_bias']} HM:{hm_b}%B {sig['pd_zone']} [{sig['tags']}] Δ{flow_delta_pct:+.0f}%"
+    )
 
 
 def main():
@@ -499,14 +654,14 @@ def main():
     broker_sym = resolve_broker_symbol(SYMBOL)
     day_start_bal = float(acc.balance)
 
-    print("\n" + "=" * 82)
-    print(f"  INDECATOR POINTS SCALPER EA — {cfg['name']}")
-    style_lbl = "BUY/SELL LIMIT + BUY/SELL STOP (4-Way OCO)" if cfg.get("order_style") == "BOTH" else ("BUY/SELL LIMIT (Pullback OCO)" if cfg.get("order_style") == "LIMIT" else "BUY/SELL STOP (Breakout OCO)")
-    print(f"  Bracket  : {style_lbl} | Base +/-${cfg['bracket_dist']:.2f}")
-    print(f"  Exit     : Hard SL ${cfg['sl_dist']:.2f} | BE @ +${cfg['be_trigger']:.2f} (+${cfg['be_lock']:.2f}) | Micro Trail -${cfg['trail_dist']:.2f} @ +${cfg['trail_trigger']:.2f}")
-    print(f"  Guards   : Spread <= ${MAX_SPREAD:.2f} | Post-SL Pause ({POST_SL_PAUSE_1}s/{POST_SL_PAUSE_2}s) | Daily Loss Cap {int(DAILY_MAX_LOSS_PCT*100)}%")
+    print("\n" + "=" * 86)
+    print(f"  INDECATOR UNIFIED INSTITUTIONAL SCALPER — {cfg['name']}")
+    print(f"  Analysis : M5+M1 Trend | 24-Bin Heatmap Walls | ICT (Sweep/FVG/P-D) | Live Tick Δ%")
+    print(f"  Orders   : BUY LIMIT + SELL LIMIT + BUY STOP + SELL STOP (4-Way Priority OCO)")
+    print(f"  Exit     : Hard SL ${cfg['sl_dist']:.2f} | TP ${cfg['safety_tp']:.2f} (1:2) | BE +${cfg['be_trigger']:.2f}->+${cfg['be_lock']:.2f} | Trail -${cfg['trail_dist']:.2f}")
+    print(f"  Guards   : Spread <= ${MAX_SPREAD:.2f} | Spike Shield | Chop Skip | Daily Loss Cap {int(DAILY_MAX_LOSS_PCT*100)}%")
     print(f"  Mode     : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if cfg['dry_run'] else 'LIVE MT5 EXECUTION'}")
-    print("=" * 82)
+    print("=" * 86)
     print(f"[OK] MT5 Connected : {acc.company} | Account #{acc.login} ({acc.server}) | Balance: {acc.balance:.2f} {acc.currency}")
     print(f"[OK] Symbol        : {SYMBOL} -> {broker_sym} | Magic: {MAGIC_NUMBER}\n")
 
@@ -516,6 +671,8 @@ def main():
         "consec_losses": 0,
         "pause_until": 0.0,
     }
+    tick_dirs = deque(maxlen=24)
+    last_mid = None
     last_bracket_poll = 0.0
     last_print = 0.0
     bracket_status = "INIT"
@@ -523,12 +680,19 @@ def main():
     try:
         while True:
             now = time.time()
+            tick_fast = mt5.symbol_info_tick(broker_sym)
+            if tick_fast:
+                mid = (float(tick_fast.bid) + float(tick_fast.ask)) * 0.5
+                if last_mid is not None and abs(mid - last_mid) >= 0.005:
+                    tick_dirs.append(1 if mid > last_mid else -1)
+                last_mid = mid
+
             has_open = manage_micro_trailing_stop(broker_sym, cfg)
             check_closed_deal_guard(broker_sym, guard)
 
             if now - last_bracket_poll >= BRACKET_POLL_SEC:
                 last_bracket_poll = now
-                tick = mt5.symbol_info_tick(broker_sym)
+                tick = tick_fast or mt5.symbol_info_tick(broker_sym)
                 info = mt5.symbol_info(broker_sym)
                 term = mt5.terminal_info()
                 if not tick or not info or not term:
@@ -540,6 +704,7 @@ def main():
                 pause_rem = max(0, int(guard["pause_until"] - now))
                 daily_pnl = calc_today_pnl(broker_sym)
                 daily_blocked = daily_pnl <= -(day_start_bal * DAILY_MAX_LOSS_PCT)
+                flow_delta_pct = (sum(tick_dirs) / len(tick_dirs) * 100.0) if tick_dirs else 0.0
 
                 if has_open:
                     pos = get_bot_positions(broker_sym)
@@ -557,20 +722,20 @@ def main():
                 elif not algo_ok and not cfg["dry_run"]:
                     bracket_status = "ALGO_OFF"
                 else:
-                    bracket_status = manage_stop_bracket(broker_sym, cfg, tick, info)
+                    bracket_status = manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct)
 
                 if now - last_print >= 0.50:
                     last_print = now
                     algo_tag = "DRY-RUN" if cfg["dry_run"] else ("ALGO ON" if algo_ok else "ALGO OFF")
                     print(
-                        f"\r[{time.strftime('%H:%M:%S')}] {broker_sym} ${tick.bid:.2f} (sp:${spread:.2f}) | {bracket_status} | Day:{daily_pnl:+.2f} | [{algo_tag}]      ",
+                        f"\r[{time.strftime('%H:%M:%S')}] {broker_sym} ${tick.bid:.2f} | {bracket_status} | Day:{daily_pnl:+.2f} | [{algo_tag}]    ",
                         end="",
                         flush=True,
                     )
 
             time.sleep(FAST_LOOP_SEC)
     except KeyboardInterrupt:
-        print("\n\n[STOPPING] Removing unfilled pending Stop orders (open position SL stays active)...")
+        print("\n\n[STOPPING] Removing unfilled pending orders (open position SL stays active)...")
         cancel_all_bot_orders(broker_sym, cfg["dry_run"], "user stop")
     finally:
         mt5.shutdown()
