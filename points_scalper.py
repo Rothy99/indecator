@@ -57,14 +57,14 @@ PROFILES = {
         "dry_run": False,
     },
     "2": {
-        "name": "PRO 1:2 STOP BREAKOUT (0.05L | BUY/SELL STOP | SL $1.30 | TP $2.60)",
-        "order_style": "STOP",
+        "name": "PRO 1:2 FULL 4-WAY (0.05L | BUY/SELL LIMIT + BUY/SELL STOP | SL $1.30 | TP $2.60)",
+        "order_style": "BOTH",  # Arms ALL 4: BUY LIMIT, SELL LIMIT, BUY STOP, SELL STOP (Trend-Priority OCO)
         "lot": 0.05,
-        "bracket_dist": 0.55,
+        "bracket_dist": 0.45,
         "recenter_step": 0.20,
         "sl_dist": 1.30,        # Hard $1.30 SL (-$6.50 @ 0.05L)
         "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$13.00 @ 0.05L)
-        "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60 (+$3.00 guaranteed instead of +$1.25!)
+        "be_trigger": 1.10,     # At +$1.10 gain -> lock +$0.60 (+$3.00 guaranteed!)
         "be_lock": 0.60,
         "trail_trigger": 1.45,  # Above +$1.45 -> trail -$0.55 behind peak
         "trail_dist": 0.55,
@@ -128,16 +128,16 @@ def select_profile():
         print("  [1] SAFE 1:2 STOP BREAKOUT (0.01L | BUY/SELL STOP | SL $1.30 / TP $2.60)")
         print("      * BE: +$1.10 locks +$0.60 | Trail: -$0.55 above +$1.45")
         print("")
-        print("  [2] PRO 1:2 STOP BREAKOUT (0.05L | BUY/SELL STOP | SL $1.30 / TP $2.60)")
-        print("      * BE: +$1.10 locks +$0.60 (+$3.00) | Trail: -$0.55 above +$1.45")
+        print("  [2] PRO 1:2 FULL 4-WAY (0.05L | BUY/SELL LIMIT + BUY/SELL STOP | SL $1.30 / TP $2.60)")
+        print("      * Arms ALL 4 orders (Trend-Priority OCO) | BE: +$1.10 locks +$0.60 (+$3.00)")
         print("")
         print("  [3] DRY-RUN SIMULATION (0.05L — Zero Real Risk)")
         print("")
         print("  [4] PRO 1:2 LIMIT PULLBACK (0.05L | BUY LIMIT & SELL LIMIT | SL $1.30 / TP $2.60)")
         print("      * Buys dips / Sells bounces (Zero negative slippage) | BE: +$1.10 locks +$0.60 (+$3.00)")
         print("=" * 82)
-        choice = input("  Select mode [1 / 2 / 3 / 4] (Press Enter for 4): ").strip() or "4"
-        cfg = dict(PROFILES.get(choice, PROFILES["4"]))
+        choice = input("  Select mode [1 / 2 / 3 / 4] (Press Enter for 2): ").strip() or "2"
+        cfg = dict(PROFILES.get(choice, PROFILES["2"]))
 
     if "--lot" in sys.argv:
         try:
@@ -365,11 +365,14 @@ def get_m1_structure(broker_sym):
 
 def manage_stop_bracket(broker_sym, cfg, tick, info):
     """
-    Places Stop orders beyond real 3-bar M1 swing high/low:
-      - Dead chop (avg 3-bar range < $0.85): pulls bracket & waits (stops buying tops of $1 chop boxes!).
-      - Clear UP trend: arms ONLY BUY STOP beyond 3-bar high (cancels counter-trend SELL STOP).
-      - Clear DN trend: arms ONLY SELL STOP beyond 3-bar low (cancels counter-trend BUY STOP).
-      - Sideways expansion: arms BOTH BUY STOP & SELL STOP beyond 3-bar high/low.
+    Manages pending Stop / Limit / Full 4-Way (BUY/SELL LIMIT + BUY/SELL STOP) orders:
+      - Dead chop (avg 3-bar range < $0.65): pulls orders & waits.
+      - order_style == 'BOTH' (Mode 2): arms ALL 4 orders simultaneously with Trend-Priority staggering:
+          * UP trend   -> BUY STOP (inner above) & BUY LIMIT (inner below) trigger first; SELL LIMIT/STOP sit +$0.50 outside.
+          * DN trend   -> SELL STOP (inner below) & SELL LIMIT (inner above) trigger first; BUY LIMIT/STOP sit +$0.50 outside.
+          * SIDE range -> BUY/SELL LIMIT sit inner; BUY/SELL STOP sit +$0.45 outside for range breakouts.
+      - order_style == 'STOP' (Mode 1/3): 1-direction trend-filtered BUY STOP / SELL STOP.
+      - order_style == 'LIMIT' (Mode 4): 1-direction trend-filtered BUY LIMIT / SELL LIMIT.
     """
     digits = info.digits
     min_stop = max(0.35, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.15)
@@ -377,66 +380,72 @@ def manage_stop_bracket(broker_sym, cfg, tick, info):
     sl_dist = float(cfg["sl_dist"])
     tp_dist = float(cfg["safety_tp"])
     step = float(cfg["recenter_step"])
+    style = cfg.get("order_style", "STOP")
 
     bias, swing_hi, swing_lo, avg_rng = get_m1_structure(broker_sym)
-    if avg_rng < 0.85:
+    if avg_rng < 0.65:
         cancel_all_bot_orders(broker_sym, cfg["dry_run"], f"dead chop avg_rng=${avg_rng:.2f}")
         return f"CHOP_SKIP(rng:${avg_rng:.2f})"
 
-    is_limit_mode = cfg.get("order_style") == "LIMIT"
-    if is_limit_mode:
-        # BUY LIMIT below ask (at 3-bar pullback low), SELL LIMIT above bid (at 3-bar bounce high)
-        raw_buy = min(tick.ask - base_dist, swing_lo + 0.15)
-        raw_sell = max(tick.bid + base_dist, swing_hi - 0.15)
-        buy_target = round(max(raw_buy, tick.ask - 1.50), digits)
-        sell_target = round(min(raw_sell, tick.bid + 1.50), digits)
-        buy_otype = mt5.ORDER_TYPE_BUY_LIMIT
-        sell_otype = mt5.ORDER_TYPE_SELL_LIMIT
-        kind_lbl = "LIMIT"
-    else:
-        # BUY STOP above ask (breakout above 3-bar high), SELL STOP below bid (breakout below 3-bar low)
-        raw_buy = max(tick.ask + base_dist, swing_hi + 0.15)
-        raw_sell = min(tick.bid - base_dist, swing_lo - 0.15)
-        buy_target = round(min(raw_buy, tick.ask + 1.60), digits)
-        sell_target = round(max(raw_sell, tick.bid - 1.60), digits)
-        buy_otype = mt5.ORDER_TYPE_BUY_STOP
-        sell_otype = mt5.ORDER_TYPE_SELL_STOP
-        kind_lbl = "STOP"
-
     orders = get_bot_orders(broker_sym)
-    # Remove any pending orders of the opposite order_style (e.g. switching STOP <-> LIMIT)
+    desired = []  # list of (is_buy, o_type, entry_px, short_tag, label, comment)
+
+    if style == "BOTH":
+        if bias == "UP":
+            bs_px = round(min(max(tick.ask + base_dist, swing_hi + 0.15), tick.ask + 1.50), digits)
+            bl_px = round(max(min(tick.ask - base_dist, swing_lo + 0.15), tick.ask - 1.40), digits)
+            sl_lim_px = round(max(tick.bid + base_dist + 0.45, bs_px + 0.45), digits)
+            ss_px = round(min(tick.bid - base_dist - 0.45, bl_px - 0.45), digits)
+        elif bias == "DN":
+            ss_px = round(max(min(tick.bid - base_dist, swing_lo - 0.15), tick.bid - 1.50), digits)
+            sl_lim_px = round(min(max(tick.bid + base_dist, swing_hi - 0.15), tick.bid + 1.40), digits)
+            bl_px = round(min(tick.ask - base_dist - 0.45, ss_px - 0.45), digits)
+            bs_px = round(max(tick.ask + base_dist + 0.45, sl_lim_px + 0.45), digits)
+        else:
+            bl_px = round(max(min(tick.ask - base_dist, swing_lo + 0.15), tick.ask - 1.40), digits)
+            sl_lim_px = round(min(max(tick.bid + base_dist, swing_hi - 0.15), tick.bid + 1.40), digits)
+            bs_px = round(max(tick.ask + base_dist + 0.45, sl_lim_px + 0.45), digits)
+            ss_px = round(min(tick.bid - base_dist - 0.45, bl_px - 0.45), digits)
+
+        desired = [
+            (True,  mt5.ORDER_TYPE_BUY_LIMIT,  bl_px,     "BL", "BUY LIMIT",  "PTS_BLMT"),
+            (False, mt5.ORDER_TYPE_SELL_LIMIT, sl_lim_px, "SL", "SELL LIMIT", "PTS_SLMT"),
+            (True,  mt5.ORDER_TYPE_BUY_STOP,   bs_px,     "BS", "BUY STOP",   "PTS_BSTOP"),
+            (False, mt5.ORDER_TYPE_SELL_STOP,  ss_px,     "SS", "SELL STOP",  "PTS_SSTOP"),
+        ]
+    elif style == "LIMIT":
+        bl_px = round(max(min(tick.ask - base_dist, swing_lo + 0.15), tick.ask - 1.50), digits)
+        sl_lim_px = round(min(max(tick.bid + base_dist, swing_hi - 0.15), tick.bid + 1.50), digits)
+        if bias in ("UP", "SIDE"):
+            desired.append((True, mt5.ORDER_TYPE_BUY_LIMIT, bl_px, "BL", "BUY LIMIT", "PTS_BLMT"))
+        if bias in ("DN", "SIDE"):
+            desired.append((False, mt5.ORDER_TYPE_SELL_LIMIT, sl_lim_px, "SL", "SELL LIMIT", "PTS_SLMT"))
+    else:
+        bs_px = round(min(max(tick.ask + base_dist, swing_hi + 0.15), tick.ask + 1.60), digits)
+        ss_px = round(max(min(tick.bid - base_dist, swing_lo - 0.15), tick.bid - 1.60), digits)
+        if bias in ("UP", "SIDE"):
+            desired.append((True, mt5.ORDER_TYPE_BUY_STOP, bs_px, "BS", "BUY STOP", "PTS_BSTOP"))
+        if bias in ("DN", "SIDE"):
+            desired.append((False, mt5.ORDER_TYPE_SELL_STOP, ss_px, "SS", "SELL STOP", "PTS_SSTOP"))
+
+    allowed_types = {d[1] for d in desired}
     for o in list(orders):
-        if o.type not in (buy_otype, sell_otype) and not cfg["dry_run"]:
+        if o.type not in allowed_types and not cfg["dry_run"]:
             mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
-    buy_ords = [o for o in orders if o.type == buy_otype]
-    sell_ords = [o for o in orders if o.type == sell_otype]
 
-    # One-direction filter: cancel counter-trend pending order during clear M1 trends!
-    allow_buy = bias in ("UP", "SIDE")
-    allow_sell = bias in ("DN", "SIDE")
-    if not allow_buy and buy_ords and not cfg["dry_run"]:
-        for o in buy_ords:
-            mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
-        buy_ords = []
-    if not allow_sell and sell_ords and not cfg["dry_run"]:
-        for o in sell_ords:
-            mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
-        sell_ords = []
+    status_parts = [f"[{bias}/{style}]"]
+    for is_buy, o_type, entry_px, tag, label, comment in desired:
+        side_ords = [o for o in orders if o.type == o_type]
+        # Clean up any duplicate orders of the same type
+        for dup in side_ords[1:]:
+            if not cfg["dry_run"]:
+                mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": dup.ticket})
 
-    status_parts = [f"[{bias}/{kind_lbl}]"]
-    sides = []
-    if allow_buy:
-        sides.append((True, buy_otype, buy_ords, buy_target, "B"))
-    if allow_sell:
-        sides.append((False, sell_otype, sell_ords, sell_target, "S"))
-
-    for is_buy, o_type, side_ords, entry_px, tag in sides:
         sl_px = round(entry_px - sl_dist if is_buy else entry_px + sl_dist, digits)
         tp_px = round(entry_px + tp_dist if is_buy else entry_px - tp_dist, digits)
 
         if side_ords:
             o = side_ords[0]
-            # Re-center Stop if price drifted away by >= recenter_step
             if abs(entry_px - o.price_open) >= step and not cfg["dry_run"]:
                 mod = mt5.order_send({
                     "action": mt5.TRADE_ACTION_MODIFY,
@@ -463,18 +472,18 @@ def manage_stop_bracket(broker_sym, cfg, tick, info):
                 "tp": tp_px,
                 "deviation": 25,
                 "magic": MAGIC_NUMBER,
-                "comment": f"PTS_{'B' if is_buy else 'S'}STOP",
+                "comment": comment,
                 "type_time": mt5.ORDER_TIME_GTC,
                 "type_filling": mt5.ORDER_FILLING_RETURN,
             }
             res = mt5.order_send(req)
             if res and res.retcode == mt5.TRADE_RETCODE_DONE:
-                print(f"\n[ARMED {'BUY' if is_buy else 'SELL'} STOP] #{res.order} {cfg['lot']:.2f}L @ ${entry_px:.2f} | SL ${sl_px:.2f} (-${sl_dist:.2f})")
+                print(f"\n[ARMED {label}] #{res.order} {cfg['lot']:.2f}L @ ${entry_px:.2f} | SL ${sl_px:.2f} | TP ${tp_px:.2f} (1:2)")
                 status_parts.append(f"{tag}:${entry_px:.2f}")
             else:
                 status_parts.append(f"{tag}:ERR")
 
-    return " / ".join(status_parts)
+    return " ".join(status_parts)
 
 
 def main():
@@ -492,7 +501,8 @@ def main():
 
     print("\n" + "=" * 82)
     print(f"  INDECATOR POINTS SCALPER EA — {cfg['name']}")
-    print(f"  Bracket  : BUY STOP +${cfg['bracket_dist']:.2f} / SELL STOP -${cfg['bracket_dist']:.2f} (Instant OCO Cancel)")
+    style_lbl = "BUY/SELL LIMIT + BUY/SELL STOP (4-Way OCO)" if cfg.get("order_style") == "BOTH" else ("BUY/SELL LIMIT (Pullback OCO)" if cfg.get("order_style") == "LIMIT" else "BUY/SELL STOP (Breakout OCO)")
+    print(f"  Bracket  : {style_lbl} | Base +/-${cfg['bracket_dist']:.2f}")
     print(f"  Exit     : Hard SL ${cfg['sl_dist']:.2f} | BE @ +${cfg['be_trigger']:.2f} (+${cfg['be_lock']:.2f}) | Micro Trail -${cfg['trail_dist']:.2f} @ +${cfg['trail_trigger']:.2f}")
     print(f"  Guards   : Spread <= ${MAX_SPREAD:.2f} | Post-SL Pause ({POST_SL_PAUSE_1}s/{POST_SL_PAUSE_2}s) | Daily Loss Cap {int(DAILY_MAX_LOSS_PCT*100)}%")
     print(f"  Mode     : {'DRY-RUN SIMULATION (NO REAL ORDERS)' if cfg['dry_run'] else 'LIVE MT5 EXECUTION'}")
