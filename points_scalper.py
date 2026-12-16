@@ -43,42 +43,42 @@ POST_SL_PAUSE_2 = 12            # Short 12s reset after 2 consecutive SLs
 
 PROFILES = {
     "1": {
-        "name": "SAFE TURBO (0.01L | SL $0.85 | FAST TREND BRACKET ±$0.32/$0.38)",
+        "name": "SAFE 1:2 BREAKOUT (0.01L | SL $1.30 | TP $2.60 | BREATHING TRAIL)",
         "lot": 0.01,
-        "bracket_dist": 0.38,   # Fast ±$0.38 sideways / ±$0.32 with-trend (blocks counter-trend fakeouts!)
-        "recenter_step": 0.12,  # Hugs price tightly every $0.12
-        "sl_dist": 0.85,        # Tighter $0.85 SL (-$0.85 @ 0.01L) improves AvgWin/AvgLoss ratio!
-        "safety_tp": 8.00,
-        "be_trigger": 0.26,     # At +$0.26 gain -> lock BE + $0.08
-        "be_lock": 0.08,
-        "trail_trigger": 0.38,  # Above +$0.38 -> trail SL -$0.20 behind live price
-        "trail_dist": 0.20,
+        "bracket_dist": 0.55,   # Breakout beyond real 3-bar M1 high/low (no mid-chop fills!)
+        "recenter_step": 0.20,
+        "sl_dist": 1.30,        # Gold-safe $1.30 SL (survives $0.20 spread + $0.80 M1 wicks!)
+        "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$2.60 @ 0.01L)
+        "be_trigger": 0.80,     # At +$0.80 gain -> lock BE + $0.25 (no premature +$0.19 exits!)
+        "be_lock": 0.25,
+        "trail_trigger": 1.30,  # Above +$1.30 (+1R) -> trail -$0.55 behind peak
+        "trail_dist": 0.55,
         "dry_run": False,
     },
     "2": {
-        "name": "VIDEO EXACT TURBO (0.05L | SL $0.85 | FAST TREND BRACKET ±$0.32/$0.38)",
+        "name": "PRO 1:2 BREAKOUT (0.05L | SL $1.30 | TP $2.60 | BREATHING TRAIL)",
         "lot": 0.05,
-        "bracket_dist": 0.38,   # Fast ±$0.38 sideways / ±$0.32 with-trend (pushes counter-trend to $0.85!)
-        "recenter_step": 0.12,  # Hugs price tightly every $0.12
-        "sl_dist": 0.85,        # Tighter $0.85 SL (-$4.25 @ 0.05L) cuts AvgLoss cleanly!
-        "safety_tp": 8.00,
-        "be_trigger": 0.26,     # At +$0.26 gain -> lock BE + $0.08
-        "be_lock": 0.08,
-        "trail_trigger": 0.38,  # Above +$0.38 -> trail SL -$0.20 behind live price
-        "trail_dist": 0.20,
+        "bracket_dist": 0.55,   # Breakout beyond real 3-bar M1 high/low (no mid-chop fills!)
+        "recenter_step": 0.20,
+        "sl_dist": 1.30,        # Gold-safe $1.30 SL (-$6.50 @ 0.05L) — stops 6-pip wick whipsaws!
+        "safety_tp": 2.60,      # Exact 1:2 R:R TP (+$13.00 @ 0.05L) — AvgWin >= AvgLoss!
+        "be_trigger": 0.80,     # At +$0.80 gain -> lock BE + $0.25 (+$1.25 guaranteed)
+        "be_lock": 0.25,
+        "trail_trigger": 1.30,  # Above +$1.30 (+1R) -> trail -$0.55 behind peak (+$3.75 to +$13.00!)
+        "trail_dist": 0.55,
         "dry_run": False,
     },
     "3": {
         "name": "DRY-RUN SIMULATION (0.05L | NO REAL ORDERS | TEST LIVE SPREAD)",
         "lot": 0.05,
-        "bracket_dist": 0.38,
-        "recenter_step": 0.12,
-        "sl_dist": 0.85,
-        "safety_tp": 8.00,
-        "be_trigger": 0.26,
-        "be_lock": 0.08,
-        "trail_trigger": 0.38,
-        "trail_dist": 0.20,
+        "bracket_dist": 0.55,
+        "recenter_step": 0.20,
+        "sl_dist": 1.30,
+        "safety_tp": 2.60,
+        "be_trigger": 0.80,
+        "be_lock": 0.25,
+        "trail_trigger": 1.30,
+        "trail_dist": 0.55,
         "dry_run": True,
     },
 }
@@ -321,11 +321,11 @@ def manage_micro_trailing_stop(broker_sym, cfg):
     return True
 
 
-def get_m1_ema_bias(broker_sym):
-    """Fast M1 EMA9 vs EMA20 bias: 'UP', 'DN', or 'SIDE' so bracket triggers fast WITH trend and avoids counter-trend fakeouts."""
+def get_m1_structure(broker_sym):
+    """Returns (bias: UP/DN/SIDE, swing_hi_3, swing_lo_3, avg_rng_3) from live M1 bars."""
     rates = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_M1, 0, 35)
     if rates is None or len(rates) < 25:
-        return "SIDE"
+        return "SIDE", 0.0, 0.0, 1.0
     closes = [float(r["close"]) for r in rates]
     def _ema(vals, p):
         k = 2.0 / (p + 1.0)
@@ -335,42 +335,64 @@ def get_m1_ema_bias(broker_sym):
         return e
     e9 = _ema(closes, 9)
     e20 = _ema(closes, 20)
-    if e9 > e20 + 0.35:
-        return "UP"
-    if e9 < e20 - 0.35:
-        return "DN"
-    return "SIDE"
+    bias = "UP" if e9 > e20 + 0.35 else ("DN" if e9 < e20 - 0.35 else "SIDE")
+    last3 = rates[-4:-1]
+    swing_hi = max(float(r["high"]) for r in last3)
+    swing_lo = min(float(r["low"]) for r in last3)
+    avg_rng = sum(float(r["high"]) - float(r["low"]) for r in last3) / 3.0
+    return bias, swing_hi, swing_lo, avg_rng
 
 
 def manage_stop_bracket(broker_sym, cfg, tick, info):
-    """Places & smoothly re-centers BOTH BUY STOP and SELL STOP with Trend-Biased asymmetric distance for speed + accuracy."""
+    """
+    Places Stop orders beyond real 3-bar M1 swing high/low:
+      - Dead chop (avg 3-bar range < $0.85): pulls bracket & waits (stops buying tops of $1 chop boxes!).
+      - Clear UP trend: arms ONLY BUY STOP beyond 3-bar high (cancels counter-trend SELL STOP).
+      - Clear DN trend: arms ONLY SELL STOP beyond 3-bar low (cancels counter-trend BUY STOP).
+      - Sideways expansion: arms BOTH BUY STOP & SELL STOP beyond 3-bar high/low.
+    """
     digits = info.digits
-    min_stop = max(0.25, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.10)
+    min_stop = max(0.35, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.15)
     base_dist = max(min_stop, float(cfg["bracket_dist"]))
     sl_dist = float(cfg["sl_dist"])
     tp_dist = float(cfg["safety_tp"])
     step = float(cfg["recenter_step"])
 
-    bias = get_m1_ema_bias(broker_sym)
-    if bias == "UP":
-        buy_dist, sell_dist = max(min_stop, 0.32), 0.85
-    elif bias == "DN":
-        buy_dist, sell_dist = 0.85, max(min_stop, 0.32)
-    else:
-        buy_dist = sell_dist = base_dist
+    bias, swing_hi, swing_lo, avg_rng = get_m1_structure(broker_sym)
+    if avg_rng < 0.85:
+        cancel_all_bot_orders(broker_sym, cfg["dry_run"], f"dead chop avg_rng=${avg_rng:.2f}")
+        return f"CHOP_SKIP(rng:${avg_rng:.2f})"
 
-    buy_target = round(tick.ask + buy_dist, digits)
-    sell_target = round(tick.bid - sell_dist, digits)
+    # Anchor Stop orders to actual 3-bar swing breakout (clamped between base_dist and $1.60 from live price)
+    raw_buy = max(tick.ask + base_dist, swing_hi + 0.15)
+    raw_sell = min(tick.bid - base_dist, swing_lo - 0.15)
+    buy_target = round(min(raw_buy, tick.ask + 1.60), digits)
+    sell_target = round(max(raw_sell, tick.bid - 1.60), digits)
 
     orders = get_bot_orders(broker_sym)
     buy_ords = [o for o in orders if o.type == mt5.ORDER_TYPE_BUY_STOP]
     sell_ords = [o for o in orders if o.type == mt5.ORDER_TYPE_SELL_STOP]
 
-    status_parts = []
-    for is_buy, o_type, side_ords, entry_px, tag in (
-        (True, mt5.ORDER_TYPE_BUY_STOP, buy_ords, buy_target, "B"),
-        (False, mt5.ORDER_TYPE_SELL_STOP, sell_ords, sell_target, "S"),
-    ):
+    # One-direction filter: cancel counter-trend pending Stop during clear M1 trends!
+    allow_buy = bias in ("UP", "SIDE")
+    allow_sell = bias in ("DN", "SIDE")
+    if not allow_buy and buy_ords and not cfg["dry_run"]:
+        for o in buy_ords:
+            mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
+        buy_ords = []
+    if not allow_sell and sell_ords and not cfg["dry_run"]:
+        for o in sell_ords:
+            mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
+        sell_ords = []
+
+    status_parts = [f"[{bias}]"]
+    sides = []
+    if allow_buy:
+        sides.append((True, mt5.ORDER_TYPE_BUY_STOP, buy_ords, buy_target, "B"))
+    if allow_sell:
+        sides.append((False, mt5.ORDER_TYPE_SELL_STOP, sell_ords, sell_target, "S"))
+
+    for is_buy, o_type, side_ords, entry_px, tag in sides:
         sl_px = round(entry_px - sl_dist if is_buy else entry_px + sl_dist, digits)
         tp_px = round(entry_px + tp_dist if is_buy else entry_px - tp_dist, digits)
 
