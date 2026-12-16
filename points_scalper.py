@@ -43,42 +43,42 @@ POST_SL_PAUSE_2 = 12            # Short 12s reset after 2 consecutive SLs
 
 PROFILES = {
     "1": {
-        "name": "SAFE START (0.01L | SL $1.10 | BRACKET ±$0.65 | MICRO TRAIL)",
+        "name": "SAFE TURBO (0.01L | SL $1.00 | BRACKET ±$0.48 | 20x/s MICRO TRAIL)",
         "lot": 0.01,
-        "bracket_dist": 0.65,   # BUY STOP +$0.65 above ask / SELL STOP -$0.65 below bid
-        "recenter_step": 0.22,  # Re-center pending stop if price drifts >= $0.22 away
-        "sl_dist": 1.10,        # Hard $1.10 SL (absorbs $0.20 Exness spread cleanly)
-        "safety_tp": 8.00,      # Wide safety TP (micro trailing stop closes most winners)
-        "be_trigger": 0.35,     # At +$0.35 gain -> move SL to Entry + $0.10
-        "be_lock": 0.10,
-        "trail_trigger": 0.50,  # Above +$0.50 -> trail SL $0.25 behind live price
-        "trail_dist": 0.25,
+        "bracket_dist": 0.48,   # ±$0.48 ($0.96 width) — fast triggers without simultaneous 2-side whipsaw!
+        "recenter_step": 0.15,  # Smoothly hugs price every $0.15 drift
+        "sl_dist": 1.00,        # Hard $1.00 SL (-$1.00 @ 0.01L)
+        "safety_tp": 8.00,
+        "be_trigger": 0.28,     # At +$0.28 gain -> lock BE + $0.08
+        "be_lock": 0.08,
+        "trail_trigger": 0.40,  # Above +$0.40 -> trail SL -$0.20 behind live price
+        "trail_dist": 0.20,
         "dry_run": False,
     },
     "2": {
-        "name": "VIDEO EXACT TURBO (0.05L | SL $1.00 | BRACKET ±$0.35 | 20x/s MICRO TRAIL)",
+        "name": "VIDEO EXACT TURBO (0.05L | SL $1.00 | BRACKET ±$0.48 | 20x/s MICRO TRAIL)",
         "lot": 0.05,
-        "bracket_dist": 0.35,   # Ultra-tight ±$0.35 breakout bracket (fires fast like video!)
-        "recenter_step": 0.12,  # Hugs price every $0.12 drift
+        "bracket_dist": 0.48,   # ±$0.48 ($0.96 width) — fast triggers without simultaneous 2-side whipsaw!
+        "recenter_step": 0.15,  # Smoothly hugs price every $0.15 drift
         "sl_dist": 1.00,        # Exact -$5.00 SL @ 0.05L (matches video!)
         "safety_tp": 8.00,
-        "be_trigger": 0.22,     # Instant BE +$0.06 at +$0.22 gain
-        "be_lock": 0.06,
-        "trail_trigger": 0.32,  # Tight -$0.18 micro trail above +$0.32
-        "trail_dist": 0.18,
+        "be_trigger": 0.28,     # At +$0.28 gain -> lock BE + $0.08
+        "be_lock": 0.08,
+        "trail_trigger": 0.40,  # Above +$0.40 -> trail SL -$0.20 behind live price
+        "trail_dist": 0.20,
         "dry_run": False,
     },
     "3": {
         "name": "DRY-RUN SIMULATION (0.05L | NO REAL ORDERS | TEST LIVE SPREAD)",
         "lot": 0.05,
-        "bracket_dist": 0.65,
-        "recenter_step": 0.22,
-        "sl_dist": 1.10,
+        "bracket_dist": 0.48,
+        "recenter_step": 0.15,
+        "sl_dist": 1.00,
         "safety_tp": 8.00,
-        "be_trigger": 0.35,
-        "be_lock": 0.10,
-        "trail_trigger": 0.50,
-        "trail_dist": 0.25,
+        "be_trigger": 0.28,
+        "be_lock": 0.08,
+        "trail_trigger": 0.40,
+        "trail_dist": 0.20,
         "dry_run": True,
     },
 }
@@ -108,11 +108,11 @@ def select_profile():
         print("  INDECATOR POINTS SCALPER EA — BUY STOP + SELL STOP OCO + MICRO TRAILING STOP")
         print("  Strategy: Server-Side Breakout Bracket | Hard SL (No Martingale) | 0.10s Micro Trail")
         print("=" * 82)
-        print("  [1] SAFE START (Recommended — 0.01 Lots)")
-        print("      * Bracket: ±$0.65 | Hard SL: $1.10 | BE: +$0.35 (+$0.10) | Micro Trail: -$0.25")
+        print("  [1] SAFE TURBO (0.01 Lots — Same Video Speed, Small Risk)")
+        print("      * Bracket: ±$0.48 | Hard SL: $1.00 (-$1.00) | BE: +$0.28 (+$0.08) | Trail: -$0.20")
         print("")
-        print("  [2] VIDEO EXACT (0.05 Lots — Higher Risk/Reward)")
-        print("      * Bracket: ±$0.60 | Hard SL: $1.00 (-$5.00) | BE: +$0.32 (+$0.10) | Trail: -$0.22")
+        print("  [2] VIDEO EXACT TURBO (0.05 Lots — Full Video Speed & Sizing)")
+        print("      * Bracket: ±$0.48 | Hard SL: $1.00 (-$5.00) | BE: +$0.28 (+$0.08) | Trail: -$0.20")
         print("")
         print("  [3] DRY-RUN SIMULATION (0.05 Lots — Zero Real Risk, Test Live Exness Spread)")
         print("=" * 82)
@@ -252,6 +252,32 @@ def manage_micro_trailing_stop(broker_sym, cfg):
 
     # Instant OCO: the moment ANY position is open, immediately cancel any remaining pending Stop orders!
     cancel_all_bot_orders(broker_sym, dry_run=cfg["dry_run"], reason="OCO filled")
+
+    # Anti-Double-Trigger Guard: if a fast 50ms spike triggered BOTH BUY & SELL simultaneously, immediately close the losing leg!
+    if len(positions) >= 2 and not cfg["dry_run"]:
+        has_buy = any(p.type == mt5.POSITION_TYPE_BUY for p in positions)
+        has_sell = any(p.type == mt5.POSITION_TYPE_SELL for p in positions)
+        if has_buy and has_sell:
+            tick_now = mt5.symbol_info_tick(broker_sym)
+            if tick_now:
+                worst = min(positions, key=lambda x: x.profit)
+                close_type = mt5.ORDER_TYPE_SELL if worst.type == mt5.POSITION_TYPE_BUY else mt5.ORDER_TYPE_BUY
+                close_px = tick_now.bid if worst.type == mt5.POSITION_TYPE_BUY else tick_now.ask
+                mt5.order_send({
+                    "action": mt5.TRADE_ACTION_DEAL,
+                    "symbol": broker_sym,
+                    "position": worst.ticket,
+                    "volume": worst.volume,
+                    "type": close_type,
+                    "price": close_px,
+                    "deviation": 30,
+                    "magic": MAGIC_NUMBER,
+                    "comment": "OCO_UNHEDGE",
+                    "type_time": mt5.ORDER_TIME_GTC,
+                    "type_filling": get_filling_mode(broker_sym),
+                })
+                print(f"\n[OCO UNHEDGE] Closed simultaneous opposing leg #{worst.ticket} ({worst.profit:+.2f}) to keep 1 clean direction")
+                positions = get_bot_positions(broker_sym)
 
     info = mt5.symbol_info(broker_sym)
     tick = mt5.symbol_info_tick(broker_sym)
