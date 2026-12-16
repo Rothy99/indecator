@@ -43,6 +43,7 @@ DAILY_MAX_LOSS_PCT = 0.05       # 5% daily loss circuit breaker
 POST_SL_PAUSE_1 = 3             # Fast 3s reset after 1 SL
 POST_SL_PAUSE_2 = 10            # Short 10s reset after 2 consecutive SLs
 MIN_CONF_SCORE = 52             # Minimum directional confluence score to prioritize a side
+MARKET_JOIN_SCORE = 60          # Score >= 60% + matching tick flow -> INSTANT MARKET JOIN!
 
 PROFILES = {
     "1": {
@@ -536,10 +537,51 @@ def manage_micro_trailing_stop(broker_sym, cfg):
     return True
 
 
+def execute_market_entry(broker_sym, is_buy, cfg, tick, info, sig, flow_delta_pct):
+    """Instant Market Execution (TRADE_ACTION_DEAL) when High-Analysis Confluence + Tick Flow align."""
+    cancel_all_bot_orders(broker_sym, dry_run=cfg["dry_run"], reason="instant market join")
+    digits = info.digits
+    entry_px = float(tick.ask if is_buy else tick.bid)
+    sl_px = round(entry_px - float(cfg["sl_dist"]) if is_buy else entry_px + float(cfg["sl_dist"]), digits)
+    tp_px = round(entry_px + float(cfg["safety_tp"]) if is_buy else entry_px - float(cfg["safety_tp"]), digits)
+    side_lbl = "BUY" if is_buy else "SELL"
+
+    if cfg["dry_run"]:
+        print(f"\n[SIM MARKET {side_lbl}] {cfg['lot']:.2f}L @ ${entry_px:.2f} | SL ${sl_px:.2f} | TP ${tp_px:.2f} (1:2) | {sig['regime']} [{sig['tags']}] Δ{flow_delta_pct:+.0f}%")
+        return True
+
+    req = {
+        "action": mt5.TRADE_ACTION_DEAL,
+        "symbol": broker_sym,
+        "volume": float(cfg["lot"]),
+        "type": mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL,
+        "price": entry_px,
+        "sl": sl_px,
+        "tp": tp_px,
+        "deviation": 30,
+        "magic": MAGIC_NUMBER,
+        "comment": f"PTS_MKT_{'B' if is_buy else 'S'}",
+        "type_time": mt5.ORDER_TIME_GTC,
+        "type_filling": get_filling_mode(broker_sym),
+    }
+    res = mt5.order_send(req)
+    if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+        print(
+            f"\n[MARKET {side_lbl} JOINED] #{res.order} {cfg['lot']:.2f}L @ ${entry_px:.2f} | "
+            f"SL ${sl_px:.2f} (-${cfg['sl_dist']:.2f}) | TP ${tp_px:.2f} (1:2) | "
+            f"{sig['regime']} B:{sig['buy_score']}%/S:{sig['sell_score']}% [{sig['tags']}] Δ{flow_delta_pct:+.0f}%"
+        )
+        return True
+    if res:
+        print(f"\n[ERR MARKET {side_lbl}] retcode={res.retcode} ({res.comment})")
+    return False
+
+
 def manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct, mod_times=None):
     """
-    Snaps BUY LIMIT, SELL LIMIT, BUY STOP, SELL STOP directly to Institutional Heatmap Walls,
-    ICT FVGs, and M1 Swing Breakouts with Confluence-Priority Staggering.
+    1. INSTANT MARKET JOIN: If High-Analysis Score >= 60% AND live tick flow confirms direction ->
+       joins IMMEDIATELY at market (zero waiting, zero pending-order modify spam!).
+    2. SMART 4-WAY BACKUP: Otherwise arms BUY/SELL LIMIT + BUY/SELL STOP snapped to Heatmap/FVG.
     """
     sig = analyze_market_confluence(broker_sym, tick, flow_delta_pct)
     if not sig:
@@ -552,6 +594,14 @@ def manage_high_analysis_4way(broker_sym, cfg, tick, info, flow_delta_pct, mod_t
     if sig["is_exhaustion"]:
         cancel_all_bot_orders(broker_sym, cfg["dry_run"], "parabolic spike shield")
         return "SPIKE_SHIELD"
+
+    # --- PRIORITY 1: INSTANT MARKET JOIN ON HIGH-CONFLUENCE IMPULSE ---
+    if sig["regime"] == "BULL" and sig["buy_score"] >= MARKET_JOIN_SCORE and flow_delta_pct >= 8.0:
+        if execute_market_entry(broker_sym, True, cfg, tick, info, sig, flow_delta_pct):
+            return f"MKT_BUY(B{sig['buy_score']}% Δ{flow_delta_pct:+.0f}%)"
+    elif sig["regime"] == "BEAR" and sig["sell_score"] >= MARKET_JOIN_SCORE and flow_delta_pct <= -8.0:
+        if execute_market_entry(broker_sym, False, cfg, tick, info, sig, flow_delta_pct):
+            return f"MKT_SELL(S{sig['sell_score']}% Δ{flow_delta_pct:+.0f}%)"
 
     digits = info.digits
     min_stop = max(0.30, float(info.trade_stops_level or 0) * float(info.point or 0.001) + 0.12)
