@@ -2072,7 +2072,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         const cls = isAct
           ? 'px-2.5 py-1 rounded bg-amber-400 text-slate-950 font-black shadow-sm'
           : 'px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold';
-        return '<button onclick="switchTimeframe(\'' + t + '\')" class="' + cls + '">' + t.toUpperCase() + '</button>';
+        return '<button onclick="switchTimeframe(\\'' + t + '\\')" class="' + cls + '">' + t.toUpperCase() + '</button>';
       }).join('') + '</div>';
     }
 
@@ -2115,7 +2115,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           const dc7 = d.ictChecklist7 || { passedCount: 0, totalCount: 7 };
           const dir = d.direction || 'NONE';
           const dirCls = dir === 'LONG' ? 'text-emerald-300' : (dir === 'SHORT' ? 'text-rose-300' : 'text-slate-400');
-          return '<button onclick="switchTimeframe(\'' + tf + '\')" class="text-left rounded-lg border ' + (tf === activeTf ? 'border-amber-400 bg-amber-400/10' : 'border-slate-800 bg-slate-950/80 hover:border-slate-700') + ' p-2.5 transition">'
+          return '<button onclick="switchTimeframe(\\'' + tf + '\\')" class="text-left rounded-lg border ' + (tf === activeTf ? 'border-amber-400 bg-amber-400/10' : 'border-slate-800 bg-slate-950/80 hover:border-slate-700') + ' p-2.5 transition">'
             + '<div class="flex items-center justify-between mono text-[11px] font-black"><span class="text-white">' + tf.toUpperCase() + '</span><span class="' + dirCls + '">' + dir + '</span></div>'
             + '<div class="text-[10px] mono text-amber-300 font-bold mt-1">' + dc7.passedCount + '/' + dc7.totalCount + ' ICT Confluence</div>'
             + '<div class="text-[10px] text-slate-400 truncate mt-0.5">' + ((d.ictStructure && d.ictStructure.marketStructure) || 'Analyzing...') + '</div>'
@@ -2165,7 +2165,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           const dsm = d.smartMoney || {};
           const struct = (d.ictStructure && d.ictStructure.marketStructure) || 'TRANSITION';
           const sCls = struct.includes('UPTREND') ? 'text-emerald-300' : (struct.includes('DOWNTREND') ? 'text-rose-300' : 'text-amber-300');
-          return '<button onclick="switchTimeframe(\'' + tf + '\')" class="text-left rounded-lg border ' + (tf === activeTf ? 'border-amber-400 bg-amber-400/10' : 'border-slate-800 bg-slate-950/80 hover:border-slate-700') + ' p-2.5 transition">'
+          return '<button onclick="switchTimeframe(\\'' + tf + '\\')" class="text-left rounded-lg border ' + (tf === activeTf ? 'border-amber-400 bg-amber-400/10' : 'border-slate-800 bg-slate-950/80 hover:border-slate-700') + ' p-2.5 transition">'
             + '<div class="flex items-center justify-between mono text-[11px] font-black"><span class="text-white">' + tf.toUpperCase() + '</span><span class="' + sCls + '">' + (struct.includes('UP') ? 'BULL BOS' : (struct.includes('DOWN') ? 'BEAR BOS' : 'RANGE')) + '</span></div>'
             + '<div class="text-[10px] mono text-slate-300 mt-1">OB:' + (dsm.orderBlocks ? dsm.orderBlocks.length : 0) + ' • FVG:' + (dsm.fvgs ? dsm.fvgs.length : 0) + ' • SWP:' + (dsm.sweeps ? dsm.sweeps.length : 0) + '</div>'
             + '<div class="text-[10px] text-slate-400 truncate mt-0.5">' + ((d.liquidityLevels && d.liquidityLevels.sweptLevel) || 'No recent sweep') + '</div>'
@@ -2226,7 +2226,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           const sp = Number(dhm.sellVolumePct || (100 - bp));
           const bDom = bp >= 52;
           const sDom = sp >= 52;
-          return '<button onclick="switchTimeframe(\'' + tf + '\')" class="text-left rounded-lg border ' + (tf === activeTf ? 'border-amber-400 bg-amber-400/10' : 'border-slate-800 bg-slate-950/80 hover:border-slate-700') + ' p-2.5 transition">'
+          return '<button onclick="switchTimeframe(\\'' + tf + '\\')" class="text-left rounded-lg border ' + (tf === activeTf ? 'border-amber-400 bg-amber-400/10' : 'border-slate-800 bg-slate-950/80 hover:border-slate-700') + ' p-2.5 transition">'
             + '<div class="flex items-center justify-between mono text-[11px] font-black"><span class="text-white">' + tf.toUpperCase() + '</span><span class="' + (bDom ? 'text-emerald-300' : (sDom ? 'text-rose-300' : 'text-slate-400')) + '">' + bp.toFixed(0) + '% B</span></div>'
             + '<div class="w-full h-1.5 rounded-full bg-rose-500/50 overflow-hidden mt-1.5"><div class="h-full bg-emerald-400" style="width:' + bp.toFixed(0) + '%"></div></div>'
             + '<div class="text-[10px] text-slate-400 mono mt-1 truncate">POC: ' + _fmtPx(dhm.pocPrice) + '</div>'
@@ -2288,7 +2288,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           if (!d) return '';
           const pBull = Number(d.price) > Number(d.ema50) && Number(d.ema50) > Number(d.ema200);
           const pBear = Number(d.price) < Number(d.ema50) && Number(d.ema50) < Number(d.ema200);
-          return '<button onclick="switchTimeframe(\'' + tf + '\')" class="text-left rounded-lg border ' + (tf === activeTf ? 'border-amber-400 bg-amber-400/10' : 'border-slate-800 bg-slate-950/80 hover:border-slate-700') + ' p-2.5 transition">'
+          return '<button onclick="switchTimeframe(\\'' + tf + '\\')" class="text-left rounded-lg border ' + (tf === activeTf ? 'border-amber-400 bg-amber-400/10' : 'border-slate-800 bg-slate-950/80 hover:border-slate-700') + ' p-2.5 transition">'
             + '<div class="flex items-center justify-between mono text-[11px] font-black"><span class="text-white">' + tf.toUpperCase() + '</span><span class="' + (pBull ? 'text-emerald-300' : (pBear ? 'text-rose-300' : 'text-amber-300')) + '">' + (pBull ? 'EMA UP' : (pBear ? 'EMA DN' : 'MIXED')) + '</span></div>'
             + '<div class="text-[10px] mono text-slate-300 mt-1">RSI: ' + Number(d.rsi14 || 50).toFixed(1) + ' • WR: ' + Number(d.winRate || 0).toFixed(0) + '%</div>'
             + '<div class="text-[10px] text-slate-400 truncate mt-0.5">' + ((d.currentCandlePattern && d.currentCandlePattern.name) || 'Neutral Bar') + '</div>'
