@@ -874,14 +874,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <span>Institutional Strategy Analysis Hub</span>
           </h2>
           <p class="text-[11px] text-slate-400 mt-0.5">
-            Dedicated live strategy tabs across 1M · 5M · 15M · 1H · 4H · 1D — ICT, SMC, Order Flow, Liquidity Heatmap &amp; Price Action.
+            Dedicated live strategy tabs across 1M · 5M · 15M · 1H · 4H · 1D — ICT + SNR, SMC, Order Flow, Liquidity Heatmap &amp; Price Action.
           </p>
         </div>
 
         <div class="flex items-center gap-2 flex-wrap w-full sm:w-auto">
           <div class="flex items-center overflow-x-auto flex-nowrap scrollbar-none gap-0.5 p-0.5 rounded-lg bg-slate-950/80 border border-slate-800 text-xs w-full sm:w-auto">
             <button id="btnViewIct" onclick="setMtfView('ict')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-black bg-amber-400 text-slate-950 transition shadow-sm">
-              🎯 ICT
+              🎯 ICT + SNR
             </button>
             <button id="btnViewSmc" onclick="setMtfView('smc')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-slate-400 hover:text-white transition">
               🏛️ SMC
@@ -2085,18 +2085,39 @@ TELEGRAM_MIN_SCORE=90</pre>
       const px = Number(r.price || 0);
       const tfBar = _buildTfPillsHtml(activeTf);
 
-      // 1. 🎯 ICT STRATEGY TAB
+      // 1. 🎯 ICT + SNR (SUPPORT & RESISTANCE) STRATEGY TAB
       const ictEl = document.getElementById('tabIctContainer');
       if (ictEl) {
         const c7 = r.ictChecklist7 || { passedCount: 0, totalCount: 7, gradeLabel: 'SCANNING', items: [] };
         const ict = r.ictStructure || {};
         const liq = r.liquidityLevels || {};
+        const hm = r.volumeHeatmap || {};
         const hi = Number(ict.lastSwingHigh || liq.majorResistance || 0);
         const lo = Number(ict.lastSwingLow || liq.majorSupport || 0);
         const eq = (hi > lo && hi > 0) ? (hi + lo) / 2 : 0;
         const pdPct = (hi > lo && px > 0) ? Math.max(0, Math.min(100, ((px - lo) / (hi - lo)) * 100)) : 50;
         const pdLabel = pdPct >= 55 ? 'PREMIUM (SELL ZONE)' : (pdPct <= 45 ? 'DISCOUNT (BUY ZONE)' : 'EQUILIBRIUM (50%)');
         const pdCls = pdPct >= 55 ? 'text-rose-300 bg-rose-500/15 border-rose-500/35' : (pdPct <= 45 ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/35' : 'text-amber-300 bg-amber-500/15 border-amber-500/35');
+
+        const majRes = Number(liq.majorResistance || hi || 0);
+        const majSup = Number(liq.majorSupport || lo || 0);
+        const distRes = (majRes > 0 && px > 0) ? (majRes - px) : null;
+        const distSup = (majSup > 0 && px > 0) ? (px - majSup) : null;
+        const nearSup = distSup !== null && distSup >= -1.5 && distSup <= 4.0;
+        const nearRes = distRes !== null && distRes >= -1.5 && distRes <= 4.0;
+        const snrVerdict = (nearSup && pdPct <= 50)
+          ? '🟢 AT KEY SUPPORT + DISCOUNT (ICT+SNR BUY ZONE)'
+          : ((nearRes && pdPct >= 50)
+            ? '🔴 AT KEY RESISTANCE + PREMIUM (ICT+SNR SELL ZONE)'
+            : (pdPct <= 45 ? '🟢 DISCOUNT — WATCH SUPPORT RETEST' : (pdPct >= 55 ? '🔴 PREMIUM — WATCH RESISTANCE RETEST' : '🟡 MID-RANGE — WAIT FOR SNR + ICT POI')));
+        const snrVerdictCls = snrVerdict.includes('BUY') ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/35' : (snrVerdict.includes('SELL') ? 'text-rose-300 bg-rose-500/15 border-rose-500/35' : 'text-amber-300 bg-amber-500/15 border-amber-500/35');
+
+        const _distTxt = (lvl) => {
+          const n = Number(lvl || 0);
+          if (!n || !px) return '--';
+          const d = n - px;
+          return (d >= 0 ? '+$' : '-$') + Math.abs(d).toFixed(2);
+        };
 
         const itemsHtml = (c7.items || []).map((it, idx) => {
           const ok = !!it.passed;
@@ -2113,34 +2134,37 @@ TELEGRAM_MIN_SCORE=90</pre>
           const d = mtf.timeframes[tf];
           if (!d) return '';
           const dc7 = d.ictChecklist7 || { passedCount: 0, totalCount: 7 };
+          const dLiq = d.liquidityLevels || {};
           const dir = d.direction || 'NONE';
           const dirCls = dir === 'LONG' ? 'text-emerald-300' : (dir === 'SHORT' ? 'text-rose-300' : 'text-slate-400');
           return '<button onclick="switchTimeframe(\\'' + tf + '\\')" class="text-left rounded-lg border ' + (tf === activeTf ? 'border-amber-400 bg-amber-400/10' : 'border-slate-800 bg-slate-950/80 hover:border-slate-700') + ' p-2.5 transition">'
             + '<div class="flex items-center justify-between mono text-[11px] font-black"><span class="text-white">' + tf.toUpperCase() + '</span><span class="' + dirCls + '">' + dir + '</span></div>'
             + '<div class="text-[10px] mono text-amber-300 font-bold mt-1">' + dc7.passedCount + '/' + dc7.totalCount + ' ICT Confluence</div>'
-            + '<div class="text-[10px] text-slate-400 truncate mt-0.5">' + ((d.ictStructure && d.ictStructure.marketStructure) || 'Analyzing...') + '</div>'
+            + '<div class="text-[10px] text-slate-400 mono truncate mt-0.5">R:' + _fmtPx(dLiq.majorResistance) + ' / S:' + _fmtPx(dLiq.majorSupport) + '</div>'
             + '</button>';
         }).join('');
 
         ictEl.innerHTML = ''
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
-          + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[10px] mono uppercase">🎯 ICT INSTITUTIONAL STRATEGY</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + pdCls + '">' + pdLabel + ' (' + pdPct.toFixed(0) + '%)</span></div>'
+          + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[10px] mono uppercase">🎯 ICT + SNR (SUPPORT &amp; RESISTANCE)</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + pdCls + '">' + pdLabel + ' (' + pdPct.toFixed(0) + '%)</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + snrVerdictCls + '">' + snrVerdict + '</span></div>'
           + tfBar + '</div>'
           + '<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="text-[10px] font-black text-amber-300 uppercase mono">⚖️ ICT Premium / Discount Dealing Range</div>'
-          + '<div class="grid grid-cols-3 gap-1.5 mono text-center text-[11px]">'
-          + '<div class="p-2 rounded bg-rose-500/10 border border-rose-500/25"><div class="text-[9px] text-rose-300">HIGH (100%)</div><div class="font-black text-white">' + _fmtPx(hi) + '</div></div>'
-          + '<div class="p-2 rounded bg-amber-500/10 border border-amber-500/25"><div class="text-[9px] text-amber-300">EQ (50%)</div><div class="font-black text-white">' + _fmtPx(eq) + '</div></div>'
-          + '<div class="p-2 rounded bg-emerald-500/10 border border-emerald-500/25"><div class="text-[9px] text-emerald-300">LOW (0%)</div><div class="font-black text-white">' + _fmtPx(lo) + '</div></div>'
+          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2.5">'
+          + '<div class="text-[10px] font-black text-amber-300 uppercase mono">🧱 Key SNR (Support &amp; Resistance) Ladder</div>'
+          + '<div class="space-y-1.5 mono text-[11px]">'
+          + '<div class="flex items-center justify-between px-2 py-1.5 rounded bg-rose-500/15 border border-rose-500/30"><span class="text-rose-300 font-bold">R1 Major Supply</span><span class="text-white font-black">' + _fmtPx(majRes) + ' <span class="text-[10px] text-rose-300">(' + _distTxt(majRes) + ')</span></span></div>'
+          + '<div class="flex items-center justify-between px-2 py-1.5 rounded bg-rose-500/10 border border-rose-500/20"><span class="text-rose-200">PDH / Asian Hi</span><span class="text-slate-200 font-bold">' + _fmtPx(liq.pdh) + ' / ' + _fmtPx(liq.asianHigh) + '</span></div>'
+          + '<div class="flex items-center justify-between px-2 py-1.5 rounded bg-amber-500/15 border border-amber-500/35"><span class="text-amber-300 font-bold">EQ (50%) / POC</span><span class="text-amber-200 font-black">' + _fmtPx(eq) + ' / ' + _fmtPx(hm.pocPrice) + '</span></div>'
+          + '<div class="flex items-center justify-between px-2 py-1.5 rounded bg-emerald-500/10 border border-emerald-500/20"><span class="text-emerald-200">PDL / Asian Lo</span><span class="text-slate-200 font-bold">' + _fmtPx(liq.pdl) + ' / ' + _fmtPx(liq.asianLow) + '</span></div>'
+          + '<div class="flex items-center justify-between px-2 py-1.5 rounded bg-emerald-500/15 border border-emerald-500/30"><span class="text-emerald-300 font-bold">S1 Major Demand</span><span class="text-white font-black">' + _fmtPx(majSup) + ' <span class="text-[10px] text-emerald-300">(' + _distTxt(majSup) + ')</span></span></div>'
           + '</div>'
           + '<div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full ' + (pdPct >= 55 ? 'bg-rose-400' : (pdPct <= 45 ? 'bg-emerald-400' : 'bg-amber-400')) + '" style="width:' + pdPct.toFixed(0) + '%"></div></div>'
-          + '<div class="text-[10px] text-slate-400 mono">Active FVG: <span class="text-white font-bold">' + (ict.activeFvgZone ? (ict.activeFvgZone.type + ' ' + _fmtPx(ict.activeFvgZone.bottom) + '–' + _fmtPx(ict.activeFvgZone.top)) : 'None') + '</span></div>'
-          + '<div class="text-[10px] text-slate-400 mono">Active OB: <span class="text-white font-bold">' + (ict.activeOrderBlock ? (ict.activeOrderBlock.type + ' ' + _fmtPx(ict.activeOrderBlock.bottom) + '–' + _fmtPx(ict.activeOrderBlock.top)) : 'None') + '</span></div>'
+          + '<div class="text-[10px] text-slate-400 mono">FVG: <span class="text-white font-bold">' + (ict.activeFvgZone ? (ict.activeFvgZone.type + ' ' + _fmtPx(ict.activeFvgZone.bottom) + '–' + _fmtPx(ict.activeFvgZone.top)) : 'None') + '</span></div>'
+          + '<div class="text-[10px] text-slate-400 mono">OB: <span class="text-white font-bold">' + (ict.activeOrderBlock ? (ict.activeOrderBlock.type + ' ' + _fmtPx(ict.activeOrderBlock.bottom) + '–' + _fmtPx(ict.activeOrderBlock.top)) : 'None') + '</span> • Sweep: <span class="text-amber-300 font-bold">' + (liq.sweptLevel || 'Watching') + '</span></div>'
           + '</div>'
           + '<div class="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-amber-300 uppercase mono">✅ 7-Element ICT Institutional Checklist</span><span class="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-black mono">' + c7.gradeLabel + '</span></div>'
-          + '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' + (itemsHtml || '<div class="text-xs text-slate-500">Waiting for ICT data...</div>') + '</div>'
+          + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-amber-300 uppercase mono">✅ 7-Element ICT + SNR Institutional Checklist</span><span class="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-black mono">' + c7.gradeLabel + '</span></div>'
+          + '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' + (itemsHtml || '<div class="text-xs text-slate-500">Waiting for ICT + SNR data...</div>') + '</div>'
           + '</div></div>'
           + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">' + mtfIctHtml + '</div>';
       }
