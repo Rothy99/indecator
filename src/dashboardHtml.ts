@@ -988,6 +988,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
         </div>
 
+        <!-- Dedicated Heatmap Strategy Entry Card -->
+        <div id="hmTabEntryCard"></div>
+
         <!-- 3-Column Summary Cards: Prediction | Buyer vs Seller Volume | Key Liquidity Walls -->
         <div id="hmTabSummaryCards" class="grid grid-cols-1 lg:grid-cols-3 gap-3">
           <div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs text-slate-400 mono">Loading heatmap summary...</div>
@@ -2061,6 +2064,58 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
     }
 
+    window.__stratEntries = {};
+
+    function copyStrategyEntry(key) {
+      const s = window.__stratEntries[key];
+      if (!s) return;
+      const txt = '[' + s.strat + ' | ' + s.tf.toUpperCase() + '] ' + s.dir + ' (' + s.orderType + ') | Entry: ' + _fmtPx(s.entry) + ' | SL: ' + _fmtPx(s.sl) + ' | TP1 (1:2): ' + _fmtPx(s.tp1) + ' | TP2 (1:3): ' + _fmtPx(s.tp2) + ' | ' + s.reason;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).catch(() => {});
+      }
+      if (typeof showToast === 'function') showToast('📋 Copied ' + s.strat + ' Entry');
+    }
+
+    function _tfRiskByTf(tf, px) {
+      const map = { '1m': 1.5, '5m': 2.8, '15m': 4.8, '1h': 7.5, '4h': 11.0, '1d': 16.0 };
+      const base = map[tf] || 4.8;
+      return px > 50000 ? base * 15 : (px < 100 ? base * 0.05 : base);
+    }
+
+    function _buildStrategyEntryCard(key, stratName, tf, px, dir, orderType, entry, sl, tp1, tp2, confPct, reason) {
+      const isLong = dir === 'LONG';
+      const isShort = dir === 'SHORT';
+      const isWait = !isLong && !isShort;
+      const risk = (entry && sl) ? Math.abs(entry - sl) : 0;
+      const dist = (entry && px) ? (entry - px) : 0;
+      window.__stratEntries[key] = { strat: stratName, tf, dir, orderType, entry, sl, tp1, tp2, reason };
+
+      const borderCls = isLong ? 'border-emerald-500/45 bg-emerald-950/25' : (isShort ? 'border-rose-500/45 bg-rose-950/25' : 'border-amber-500/35 bg-slate-950/90');
+      const dirBadgeCls = isLong ? 'bg-emerald-400 text-slate-950' : (isShort ? 'bg-rose-400 text-slate-950' : 'bg-amber-400 text-slate-950');
+      const dirTxt = isLong ? '🟢 BUY / LONG' : (isShort ? '🔴 SELL / SHORT' : '🟡 WATCHING');
+
+      return '<div class="rounded-xl border ' + borderCls + ' p-3 space-y-2.5">'
+        + '<div class="flex flex-wrap items-center justify-between gap-2">'
+        + '<div class="flex items-center gap-2 flex-wrap">'
+        + '<span class="px-2 py-0.5 rounded font-black text-[10px] mono uppercase ' + dirBadgeCls + '">' + dirTxt + '</span>'
+        + '<span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-black mono text-amber-300">' + orderType + '</span>'
+        + '<span class="text-xs font-black text-white">' + stratName + ' Entry (' + tf.toUpperCase() + ')</span>'
+        + '<span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-black mono text-slate-200">' + Math.round(confPct) + '% CONF</span>'
+        + '</div>'
+        + '<button onclick="copyStrategyEntry(\\'' + key + '\\')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-white text-[10px] font-black mono transition">📋 Copy Entry</button>'
+        + '</div>'
+        + (isWait
+          ? '<div class="text-xs text-slate-300 mono">⏳ ' + reason + '</div>'
+          : '<div class="grid grid-cols-2 lg:grid-cols-4 gap-2 mono">'
+            + '<div class="p-2 rounded-lg bg-amber-400/10 border border-amber-400/35"><div class="text-[9px] text-amber-300 font-bold">📍 ENTRY (' + (dist >= 0 ? '+$' : '-$') + Math.abs(dist).toFixed(2) + ')</div><div class="text-sm font-black text-amber-200">' + _fmtPx(entry) + '</div></div>'
+            + '<div class="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30"><div class="text-[9px] text-rose-300 font-bold">🛑 STOP LOSS (-$' + risk.toFixed(2) + ')</div><div class="text-sm font-black text-rose-200">' + _fmtPx(sl) + '</div></div>'
+            + '<div class="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30"><div class="text-[9px] text-emerald-300 font-bold">🎯 TP1 (1:2 • +$' + (risk * 2).toFixed(2) + ')</div><div class="text-sm font-black text-emerald-200">' + _fmtPx(tp1) + '</div></div>'
+            + '<div class="p-2 rounded-lg bg-sky-500/10 border border-sky-500/30"><div class="text-[9px] text-sky-300 font-bold">🚀 TP2 (1:3 • +$' + (risk * 3).toFixed(2) + ')</div><div class="text-sm font-black text-sky-200">' + _fmtPx(tp2) + '</div></div>'
+            + '</div>'
+            + '<div class="text-[10px] text-slate-400 mono">💡 ' + reason + '</div>')
+        + '</div>';
+    }
+
     function _fmtPx(v) {
       return (v != null && isFinite(Number(v)) && Number(v) > 0) ? ('$' + Number(v).toFixed(2)) : '--';
     }
@@ -2144,10 +2199,51 @@ TELEGRAM_MIN_SCORE=90</pre>
             + '</button>';
         }).join('');
 
+        // Dedicated ICT + SNR Entry Calculation
+        const ictRisk = _tfRiskByTf(activeTf, px);
+        const structUp = (ict.marketStructure || '').includes('UPTREND');
+        const structDn = (ict.marketStructure || '').includes('DOWNTREND');
+        const ictDir = (r.direction === 'LONG' || (pdPct <= 50 && (nearSup || structUp))) ? 'LONG'
+          : ((r.direction === 'SHORT' || (pdPct >= 50 && (nearRes || structDn))) ? 'SHORT' : (pdPct <= 48 ? 'LONG' : 'SHORT'));
+        let ictEntry = px;
+        let ictOrderType = ictDir === 'LONG' ? 'BUY LIMIT (ICT+SNR)' : 'SELL LIMIT (ICT+SNR)';
+        if (ictDir === 'LONG') {
+          if (r.direction === 'LONG' && r.entryTiming && r.entryTiming.lifecycle && r.entryTiming.lifecycle.entryPrice) {
+            ictEntry = Number(r.entryTiming.lifecycle.entryPrice);
+          } else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BULLISH FVG') {
+            ictEntry = (Number(ict.activeFvgZone.top) + Number(ict.activeFvgZone.bottom)) / 2;
+          } else if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB') {
+            ictEntry = Number(ict.activeOrderBlock.top);
+          } else if (majSup > 0 && majSup < px) {
+            ictEntry = Math.max(majSup + 0.25, px - ictRisk * 0.75);
+          }
+          if (Math.abs(ictEntry - px) <= 0.40) ictOrderType = 'BUY MARKET (IN ZONE)';
+        } else {
+          if (r.direction === 'SHORT' && r.entryTiming && r.entryTiming.lifecycle && r.entryTiming.lifecycle.entryPrice) {
+            ictEntry = Number(r.entryTiming.lifecycle.entryPrice);
+          } else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BEARISH FVG') {
+            ictEntry = (Number(ict.activeFvgZone.top) + Number(ict.activeFvgZone.bottom)) / 2;
+          } else if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB') {
+            ictEntry = Number(ict.activeOrderBlock.bottom);
+          } else if (majRes > 0 && majRes > px) {
+            ictEntry = Math.min(majRes - 0.25, px + ictRisk * 0.75);
+          }
+          if (Math.abs(ictEntry - px) <= 0.40) ictOrderType = 'SELL MARKET (IN ZONE)';
+        }
+        const ictSl = ictDir === 'LONG' ? (ictEntry - ictRisk) : (ictEntry + ictRisk);
+        const ictTp1 = ictDir === 'LONG' ? (ictEntry + ictRisk * 2) : (ictEntry - ictRisk * 2);
+        const ictTp2 = ictDir === 'LONG' ? (ictEntry + ictRisk * 3) : (ictEntry - ictRisk * 3);
+        const ictConf = Math.min(96, Math.max(55, Math.round((c7.passedCount / 7) * 100)));
+        const ictEntryCard = _buildStrategyEntryCard(
+          'ict', '🎯 ICT + SNR', activeTf, px, ictDir, ictOrderType, ictEntry, ictSl, ictTp1, ictTp2, ictConf,
+          c7.passedCount + '/7 ICT Checklist • ' + pdLabel + ' • SNR Support ' + _fmtPx(majSup) + ' / Resistance ' + _fmtPx(majRes)
+        );
+
         ictEl.innerHTML = ''
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
           + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[10px] mono uppercase">🎯 ICT + SNR (SUPPORT &amp; RESISTANCE)</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + pdCls + '">' + pdLabel + ' (' + pdPct.toFixed(0) + '%)</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + snrVerdictCls + '">' + snrVerdict + '</span></div>'
           + tfBar + '</div>'
+          + ictEntryCard
           + '<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">'
           + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2.5">'
           + '<div class="text-[10px] font-black text-amber-300 uppercase mono">🧱 Key SNR (Support &amp; Resistance) Ladder</div>'
@@ -2196,10 +2292,38 @@ TELEGRAM_MIN_SCORE=90</pre>
             + '</button>';
         }).join('');
 
+        // Dedicated SMC (BOS / OB / FVG / Sweep) Entry Calculation
+        const smcRisk = _tfRiskByTf(activeTf, px);
+        const smcBull = (ict.marketStructure || '').includes('UPTREND') || (cisd && cisd.direction === 'BULLISH') || (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB');
+        const smcBear = (ict.marketStructure || '').includes('DOWNTREND') || (cisd && cisd.direction === 'BEARISH') || (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB');
+        const smcDir = smcBull && !smcBear ? 'LONG' : (smcBear && !smcBull ? 'SHORT' : (r.direction === 'LONG' ? 'LONG' : 'SHORT'));
+        let smcEntry = px;
+        let smcType = smcDir === 'LONG' ? 'BUY LIMIT (OB/FVG)' : 'SELL LIMIT (OB/FVG)';
+        if (smcDir === 'LONG') {
+          if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB') smcEntry = (Number(ict.activeOrderBlock.top) + Number(ict.activeOrderBlock.bottom)) / 2;
+          else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BULLISH FVG') smcEntry = Number(ict.activeFvgZone.top);
+          else smcEntry = Math.max(Number(liq.majorSupport || px - smcRisk), px - smcRisk * 0.55);
+          if (Math.abs(smcEntry - px) <= 0.40) smcType = 'BUY MARKET (SMC BOS)';
+        } else {
+          if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB') smcEntry = (Number(ict.activeOrderBlock.top) + Number(ict.activeOrderBlock.bottom)) / 2;
+          else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BEARISH FVG') smcEntry = Number(ict.activeFvgZone.bottom);
+          else smcEntry = Math.min(Number(liq.majorResistance || px + smcRisk), px + smcRisk * 0.55);
+          if (Math.abs(smcEntry - px) <= 0.40) smcType = 'SELL MARKET (SMC BOS)';
+        }
+        const smcSl = smcDir === 'LONG' ? (smcEntry - smcRisk) : (smcEntry + smcRisk);
+        const smcTp1 = smcDir === 'LONG' ? (smcEntry + smcRisk * 2) : (smcEntry - smcRisk * 2);
+        const smcTp2 = smcDir === 'LONG' ? (smcEntry + smcRisk * 3) : (smcEntry - smcRisk * 3);
+        const smcConf = Math.min(95, 58 + (bos && bos.confirmed ? 14 : 0) + (obCount > 0 ? 10 : 0) + (fvgCount > 0 ? 8 : 0) + (sweepCount > 0 ? 5 : 0));
+        const smcEntryCard = _buildStrategyEntryCard(
+          'smc', '🏛️ SMC (Smart Money)', activeTf, px, smcDir, smcType, smcEntry, smcSl, smcTp1, smcTp2, smcConf,
+          (ict.marketStructure || 'SMC Structure') + ' • OB:' + obCount + ' • FVG:' + fvgCount + ' • ' + (liq.sweptLevel || 'Targeting BSL/SSL Liquidity')
+        );
+
         smcEl.innerHTML = ''
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
           + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-sky-400 text-slate-950 font-black text-[10px] mono uppercase">🏛️ SMART MONEY CONCEPTS (SMC)</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span></div>'
           + tfBar + '</div>'
+          + smcEntryCard
           + '<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">'
           + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
           + '<div class="text-[10px] font-black text-sky-300 uppercase mono">📐 Market Structure (BOS / CHoCH / CISD)</div>'
@@ -2235,57 +2359,94 @@ TELEGRAM_MIN_SCORE=90</pre>
       const ofEl = document.getElementById('tabOrderflowContainer');
       if (ofEl) {
         const hm = r.volumeHeatmap || {};
-        const buyPct = Number(hm.buyVolumePct || 50);
-        const sellPct = Number(hm.sellVolumePct || (100 - buyPct));
-        const netDelta = Number(hm.netDeltaVolume || 0);
+        const buyPct = Number(hm.buyerPressurePct != null ? hm.buyerPressurePct : (hm.buyVolumePct || 50));
+        const sellPct = Number(hm.sellerPressurePct != null ? hm.sellerPressurePct : (100 - buyPct));
+        const buyVol = Number(hm.recentBuyVolume != null ? hm.recentBuyVolume : (hm.totalBuyVolume || 0));
+        const sellVol = Number(hm.recentSellVolume != null ? hm.recentSellVolume : (hm.totalSellVolume || 0));
+        const netDelta = Number(hm.recentNetDeltaVolume != null ? hm.recentNetDeltaVolume : (hm.netDeltaVolume != null ? hm.netDeltaVolume : (buyVol - sellVol)));
+        const pocVal = Number(hm.poc != null ? hm.poc : (hm.pocPrice || 0));
+        const vahVal = Number(hm.vah != null ? hm.vah : (hm.vahPrice || 0));
+        const valVal = Number(hm.val != null ? hm.val : (hm.valPrice || 0));
         const pred = hm.prediction || {};
-        const predDir = pred.direction || 'NEUTRAL';
+        const predDir = pred.bias || pred.direction || 'NEUTRAL';
+        const predConf = Number(pred.confidencePct != null ? pred.confidencePct : (pred.confidence || 50));
         const predCls = predDir === 'BULLISH' ? 'text-emerald-300' : (predDir === 'BEARISH' ? 'text-rose-300' : 'text-amber-300');
 
         const mtfOfHtml = order.map((tf) => {
           const d = mtf.timeframes[tf];
           if (!d) return '';
           const dhm = d.volumeHeatmap || {};
-          const bp = Number(dhm.buyVolumePct || 50);
-          const sp = Number(dhm.sellVolumePct || (100 - bp));
+          const bp = Number(dhm.buyerPressurePct != null ? dhm.buyerPressurePct : (dhm.buyVolumePct || 50));
+          const sp = Number(dhm.sellerPressurePct != null ? dhm.sellerPressurePct : (100 - bp));
+          const dpoc = Number(dhm.poc != null ? dhm.poc : (dhm.pocPrice || 0));
           const bDom = bp >= 52;
           const sDom = sp >= 52;
           return '<button onclick="switchTimeframe(\\'' + tf + '\\')" class="text-left rounded-lg border ' + (tf === activeTf ? 'border-amber-400 bg-amber-400/10' : 'border-slate-800 bg-slate-950/80 hover:border-slate-700') + ' p-2.5 transition">'
             + '<div class="flex items-center justify-between mono text-[11px] font-black"><span class="text-white">' + tf.toUpperCase() + '</span><span class="' + (bDom ? 'text-emerald-300' : (sDom ? 'text-rose-300' : 'text-slate-400')) + '">' + bp.toFixed(0) + '% B</span></div>'
             + '<div class="w-full h-1.5 rounded-full bg-rose-500/50 overflow-hidden mt-1.5"><div class="h-full bg-emerald-400" style="width:' + bp.toFixed(0) + '%"></div></div>'
-            + '<div class="text-[10px] text-slate-400 mono mt-1 truncate">POC: ' + _fmtPx(dhm.pocPrice) + '</div>'
+            + '<div class="text-[10px] text-slate-400 mono mt-1 truncate">POC: ' + _fmtPx(dpoc) + '</div>'
             + '</button>';
         }).join('');
+
+        // Dedicated Order Flow (Volume Delta + POC/Wall + Prediction) Entry Calculation
+        const ofRisk = _tfRiskByTf(activeTf, px);
+        const ofDir = (predDir === 'BULLISH' || (predDir === 'NEUTRAL' && buyPct >= 50)) ? 'LONG' : 'SHORT';
+        let ofEntry = px;
+        let ofType = ofDir === 'LONG' ? 'BUY LIMIT (BUY WALL / POC)' : 'SELL LIMIT (SELL WALL / POC)';
+        if (ofDir === 'LONG') {
+          if (hm.nearestBuyWall && Number(hm.nearestBuyWall.price) > 0 && Number(hm.nearestBuyWall.price) < px) {
+            ofEntry = Math.max(Number(hm.nearestBuyWall.price), px - ofRisk * 0.75);
+          } else if (pocVal > 0 && pocVal < px) {
+            ofEntry = Math.max(pocVal, px - ofRisk * 0.60);
+          }
+          if (Math.abs(ofEntry - px) <= 0.45 && buyPct >= 54) ofType = 'BUY MARKET (DELTA SURGE)';
+        } else {
+          if (hm.nearestSellWall && Number(hm.nearestSellWall.price) > 0 && Number(hm.nearestSellWall.price) > px) {
+            ofEntry = Math.min(Number(hm.nearestSellWall.price), px + ofRisk * 0.75);
+          } else if (pocVal > 0 && pocVal > px) {
+            ofEntry = Math.min(pocVal, px + ofRisk * 0.60);
+          }
+          if (Math.abs(ofEntry - px) <= 0.45 && sellPct >= 54) ofType = 'SELL MARKET (DELTA SURGE)';
+        }
+        const ofSl = ofDir === 'LONG' ? (ofEntry - ofRisk) : (ofEntry + ofRisk);
+        const ofTp1 = ofDir === 'LONG' ? (ofEntry + ofRisk * 2) : (ofEntry - ofRisk * 2);
+        const ofTp2 = ofDir === 'LONG' ? (ofEntry + ofRisk * 3) : (ofEntry - ofRisk * 3);
+        const ofConf = Math.min(95, Math.max(55, predConf));
+        const ofEntryCard = _buildStrategyEntryCard(
+          'orderflow', '🌊 Order Flow', activeTf, px, ofDir, ofType, ofEntry, ofSl, ofTp1, ofTp2, ofConf,
+          'Buy ' + buyPct.toFixed(1) + '% vs Sell ' + sellPct.toFixed(1) + '% • POC ' + _fmtPx(pocVal) + ' • Pred Target ' + _fmtPx(pred.targetPrice)
+        );
 
         ofEl.innerHTML = ''
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
           + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-emerald-400 text-slate-950 font-black text-[10px] mono uppercase">🌊 INSTITUTIONAL ORDER FLOW &amp; VOLUME DELTA</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span></div>'
           + tfBar + '</div>'
+          + ofEntryCard
           + '<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">'
           + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-emerald-300 uppercase mono">⚖️ Buyer vs Seller Volume</span><span class="text-[10px] font-black mono text-white">' + (hm.volumeVerdict || 'BALANCED') + '</span></div>'
+          + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-emerald-300 uppercase mono">⚖️ Buyer vs Seller Volume</span><span class="text-[10px] font-black mono text-white">' + (hm.dominantSide || hm.volumeVerdict || 'BALANCED') + '</span></div>'
           + '<div class="flex items-center justify-between mono text-xs font-black"><span class="text-emerald-300">BUY ' + buyPct.toFixed(1) + '%</span><span class="text-rose-300">SELL ' + sellPct.toFixed(1) + '%</span></div>'
           + '<div class="w-full h-3 rounded-full bg-rose-500/60 overflow-hidden"><div class="h-full bg-emerald-400 transition-all" style="width:' + buyPct.toFixed(1) + '%"></div></div>'
           + '<div class="grid grid-cols-3 gap-1.5 mono text-[10px] text-center">'
-          + '<div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-slate-400">BUY VOL</div><div class="font-black text-emerald-300">' + Math.round(Number(hm.totalBuyVolume || 0)).toLocaleString() + '</div></div>'
-          + '<div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-slate-400">SELL VOL</div><div class="font-black text-rose-300">' + Math.round(Number(hm.totalSellVolume || 0)).toLocaleString() + '</div></div>'
+          + '<div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-slate-400">BUY VOL</div><div class="font-black text-emerald-300">' + Math.round(buyVol).toLocaleString() + '</div></div>'
+          + '<div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-slate-400">SELL VOL</div><div class="font-black text-rose-300">' + Math.round(sellVol).toLocaleString() + '</div></div>'
           + '<div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-slate-400">NET Δ</div><div class="font-black ' + (netDelta >= 0 ? 'text-emerald-300' : 'text-rose-300') + '">' + (netDelta >= 0 ? '+' : '') + Math.round(netDelta).toLocaleString() + '</div></div>'
           + '</div></div>'
           + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
           + '<div class="text-[10px] font-black text-amber-300 uppercase mono">🎯 Value Area &amp; Liquidity Walls</div>'
           + '<div class="grid grid-cols-3 gap-1.5 mono text-center text-[11px]">'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">VAH</div><div class="font-black text-white">' + _fmtPx(hm.vahPrice) + '</div></div>'
-          + '<div class="p-2 rounded bg-amber-500/15 border border-amber-500/35"><div class="text-[9px] text-amber-300">POC</div><div class="font-black text-amber-300">' + _fmtPx(hm.pocPrice) + '</div></div>'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">VAL</div><div class="font-black text-white">' + _fmtPx(hm.valPrice) + '</div></div>'
+          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">VAH</div><div class="font-black text-white">' + _fmtPx(vahVal) + '</div></div>'
+          + '<div class="p-2 rounded bg-amber-500/15 border border-amber-500/35"><div class="text-[9px] text-amber-300">POC</div><div class="font-black text-amber-300">' + _fmtPx(pocVal) + '</div></div>'
+          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">VAL</div><div class="font-black text-white">' + _fmtPx(valVal) + '</div></div>'
           + '</div>'
           + '<div class="text-[10px] mono text-slate-400">Sell Wall: <span class="text-rose-300 font-bold">' + (hm.nearestSellWall ? _fmtPx(hm.nearestSellWall.price) : '--') + '</span> • Buy Wall: <span class="text-emerald-300 font-bold">' + (hm.nearestBuyWall ? _fmtPx(hm.nearestBuyWall.price) : '--') + '</span></div>'
           + '<div class="text-[10px] mono text-slate-400">Magnet: <span class="text-amber-300 font-bold">' + (hm.magnetDirection || 'BALANCED') + '</span></div>'
           + '</div>'
           + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
           + '<div class="text-[10px] font-black text-purple-300 uppercase mono">🔮 Live Next-Move Prediction</div>'
-          + '<div class="flex items-center justify-between"><span class="text-sm font-black mono ' + predCls + '">' + predDir + '</span><span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-black mono text-white">' + (pred.confidence || 50) + '% CONF</span></div>'
+          + '<div class="flex items-center justify-between"><span class="text-sm font-black mono ' + predCls + '">' + predDir + '</span><span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-black mono text-white">' + predConf + '% CONF</span></div>'
           + '<div class="text-[11px] mono text-slate-300">Target: <span class="text-amber-300 font-black">' + _fmtPx(pred.targetPrice) + '</span></div>'
-          + '<div class="text-[10px] text-slate-400 leading-relaxed">' + (pred.summary || hm.clearAnalysis || 'Analyzing institutional order-flow balance...') + '</div>'
+          + '<div class="text-[10px] text-slate-400 leading-relaxed">' + (pred.detail || pred.headline || pred.summary || hm.clearAnalysis || 'Analyzing institutional order-flow balance...') + '</div>'
           + '</div></div>'
           + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">' + mtfOfHtml + '</div>';
       }
@@ -2319,10 +2480,32 @@ TELEGRAM_MIN_SCORE=90</pre>
             + '</button>';
         }).join('');
 
+        // Dedicated Price Action & EMA 50/200 Entry Calculation
+        const paRisk = _tfRiskByTf(activeTf, px);
+        const paDir = (px >= ema50 && ema50 >= ema200) ? 'LONG' : ((px <= ema50 && ema50 <= ema200) ? 'SHORT' : (rsi >= 50 ? 'LONG' : 'SHORT'));
+        let paEntry = px;
+        let paType = paDir === 'LONG' ? 'BUY LIMIT (EMA 50 PULLBACK)' : 'SELL LIMIT (EMA 50 PULLBACK)';
+        if (paDir === 'LONG') {
+          if (ema50 > 0 && ema50 < px) paEntry = Math.max(ema50, px - paRisk * 0.70);
+          if (curPat.bias === 'BULLISH' || Math.abs(paEntry - px) <= 0.45) paType = 'BUY MARKET (' + (curPat.name || 'EMA TREND') + ')';
+        } else {
+          if (ema50 > 0 && ema50 > px) paEntry = Math.min(ema50, px + paRisk * 0.70);
+          if (curPat.bias === 'BEARISH' || Math.abs(paEntry - px) <= 0.45) paType = 'SELL MARKET (' + (curPat.name || 'EMA TREND') + ')';
+        }
+        const paSl = paDir === 'LONG' ? (paEntry - paRisk) : (paEntry + paRisk);
+        const paTp1 = paDir === 'LONG' ? (paEntry + paRisk * 2) : (paEntry - paRisk * 2);
+        const paTp2 = paDir === 'LONG' ? (paEntry + paRisk * 3) : (paEntry - paRisk * 3);
+        const paConf = Math.min(95, Math.max(55, Math.round(((c5.passedCount || 2) / 5) * 90)));
+        const paEntryCard = _buildStrategyEntryCard(
+          'priceaction', '📈 Price Action & EMA', activeTf, px, paDir, paType, paEntry, paSl, paTp1, paTp2, paConf,
+          emaBias + ' • RSI ' + rsi.toFixed(1) + ' • Candle: ' + (curPat.name || 'Standard') + ' • ' + (c5.passedCount || 0) + '/5 Gates'
+        );
+
         paEl.innerHTML = ''
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
           + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-purple-400 text-slate-950 font-black text-[10px] mono uppercase">📈 PRICE ACTION, EMA &amp; CANDLESTICK PATTERNS</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span></div>'
           + tfBar + '</div>'
+          + paEntryCard
           + '<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">'
           + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
           + '<div class="text-[10px] font-black text-purple-300 uppercase mono">📊 50 &amp; 200 EMA Trend + RSI(14)</div>'
@@ -2379,6 +2562,27 @@ TELEGRAM_MIN_SCORE=90</pre>
         const rNet = Number(hm.recentNetDeltaVolume || (rBuy - rSell));
         const sw = hm.nearestSellWall;
         const bw = hm.nearestBuyWall;
+        const hmEntryEl = document.getElementById('hmTabEntryCard');
+        if (hmEntryEl && activeData) {
+          const hpx = Number(activeData.price || 0);
+          const hRisk = _tfRiskByTf(activeTf, hpx);
+          const hDir = isBull ? 'LONG' : (isBear ? 'SHORT' : (bPct >= 50 ? 'LONG' : 'SHORT'));
+          let hEntry = hpx;
+          let hType = hDir === 'LONG' ? 'BUY LIMIT (LIQUIDITY WALL)' : 'SELL LIMIT (LIQUIDITY WALL)';
+          if (hDir === 'LONG' && bw && Number(bw.price) > 0 && Number(bw.price) < hpx) {
+            hEntry = Math.max(Number(bw.price), hpx - hRisk * 0.75);
+          } else if (hDir === 'SHORT' && sw && Number(sw.price) > 0 && Number(sw.price) > hpx) {
+            hEntry = Math.min(Number(sw.price), hpx + hRisk * 0.75);
+          }
+          if (Math.abs(hEntry - hpx) <= 0.45) hType = hDir === 'LONG' ? 'BUY MARKET (HEATMAP MAGNET)' : 'SELL MARKET (HEATMAP MAGNET)';
+          const hSl = hDir === 'LONG' ? (hEntry - hRisk) : (hEntry + hRisk);
+          const hTp1 = hDir === 'LONG' ? (hEntry + hRisk * 2) : (hEntry - hRisk * 2);
+          const hTp2 = hDir === 'LONG' ? (hEntry + hRisk * 3) : (hEntry - hRisk * 3);
+          hmEntryEl.innerHTML = _buildStrategyEntryCard(
+            'heatmap', '🔥 Liquidity Heatmap', activeTf, hpx, hDir, hType, hEntry, hSl, hTp1, hTp2, Number(pred.confidencePct || 65),
+            (pred.headline || 'Liquidity Wall Strategy') + ' • Target Magnet: ' + _fmtPx(pred.targetPrice)
+          );
+        }
 
         cardsEl.innerHTML = \`
           <!-- Card 1: Prediction -->
