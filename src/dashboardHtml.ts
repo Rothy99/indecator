@@ -883,6 +883,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <button id="btnViewActivated" onclick="setMtfView('activated')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-emerald-300 hover:text-white transition">
               ⚡ Activated
             </button>
+            <button id="btnViewEntryTable" onclick="setMtfView('entrytable')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-amber-300 hover:text-white transition">
+              📋 Entry Table
+            </button>
             <button id="btnViewIct" onclick="setMtfView('ict')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-black bg-amber-400 text-slate-950 transition shadow-sm">
               🎯 ICT + SNR
             </button>
@@ -910,6 +913,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       <!-- STRATEGY TAB 0: ⚡ ACTIVATED ENTRIES ONLY (ALL STRATEGIES & 1M–1D) -->
       <div id="tabActivatedContainer" class="space-y-3.5 hidden">
         <div class="text-xs text-slate-400 mono py-3">Scanning all strategies for activated entries...</div>
+      </div>
+
+      <!-- STRATEGY TAB 0B: 📋 CLEAN ENTRY TABLE BY STRATEGY ONLY -->
+      <div id="tabEntryTableContainer" class="space-y-3 hidden">
+        <div class="text-xs text-slate-400 mono py-3">Loading clean strategy entry table...</div>
       </div>
 
       <!-- STRATEGY TAB 1: 🎯 ICT (7-Element Institutional Checklist + Premium/Discount + Killzones) -->
@@ -2025,19 +2033,20 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     try {
       const savedMode = localStorage.getItem('indecator_view_mode');
-      if (savedMode && ['activated', 'ict', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(savedMode)) {
+      if (savedMode && ['activated', 'entrytable', 'ict', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(savedMode)) {
         mtfViewMode = savedMode;
       }
     } catch {}
 
     function setMtfView(mode) {
-      if (!['activated', 'ict', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(mode)) {
+      if (!['activated', 'entrytable', 'ict', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(mode)) {
         mode = 'ict';
       }
       mtfViewMode = mode;
       try { localStorage.setItem('indecator_view_mode', mode); } catch {}
       const tabPanes = {
         activated: document.getElementById('tabActivatedContainer'),
+        entrytable: document.getElementById('tabEntryTableContainer'),
         ict: document.getElementById('tabIctContainer'),
         smc: document.getElementById('tabSmcContainer'),
         orderflow: document.getElementById('tabOrderflowContainer'),
@@ -2047,6 +2056,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       };
       const tabBtns = {
         activated: document.getElementById('btnViewActivated'),
+        entrytable: document.getElementById('btnViewEntryTable'),
         ict: document.getElementById('btnViewIct'),
         smc: document.getElementById('btnViewSmc'),
         orderflow: document.getElementById('btnViewOrderflow'),
@@ -2071,7 +2081,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       if (window.__lastMtfPayload) {
         if (mode === 'heatmap') renderHeatmapTab(window.__lastMtfPayload);
-        else if (['activated', 'ict', 'smc', 'orderflow', 'priceaction'].includes(mode)) renderStrategyTabs(window.__lastMtfPayload);
+        else if (['activated', 'entrytable', 'ict', 'smc', 'orderflow', 'priceaction'].includes(mode)) renderStrategyTabs(window.__lastMtfPayload);
       }
     }
 
@@ -2579,11 +2589,104 @@ TELEGRAM_MIN_SCORE=90</pre>
       }).join('') + '</div>';
     }
 
+    window.__entryTableStrat = 'ALL';
+    window.__entryTableTfs = 'HTF';
+    window.__entryTableState = 'ALL';
+
+    function setEntryTableFilter(kind, val) {
+      if (kind === 'strat') window.__entryTableStrat = val;
+      if (kind === 'tf') window.__entryTableTfs = val;
+      if (kind === 'state') window.__entryTableState = val;
+      if (window.__lastMtfPayload) renderEntryTableTab(window.__lastMtfPayload);
+    }
+
+    function renderEntryTableTab(mtf) {
+      const el = document.getElementById('tabEntryTableContainer');
+      if (!el || !mtf || !mtf.timeframes) return;
+      const tfs = window.__entryTableTfs === 'ALL' ? ['1m', '5m', '15m', '1h', '4h', '1d'] : ['1h', '4h', '1d'];
+      const defs = [
+        ['ict', '🎯 ICT + SNR', 'bg-amber-400/15 text-amber-300 border-amber-400/35'],
+        ['smc', '🏛️ SMC', 'bg-sky-400/15 text-sky-300 border-sky-400/35'],
+        ['orderflow', '🌊 Order Flow', 'bg-emerald-400/15 text-emerald-300 border-emerald-400/35'],
+        ['heatmap', '🔥 Heatmap', 'bg-orange-400/15 text-orange-300 border-orange-400/35'],
+        ['priceaction', '📈 Price Action', 'bg-purple-400/15 text-purple-300 border-purple-400/35'],
+      ];
+
+      const items = [];
+      defs.forEach(([key, label, badgeCls]) => {
+        if (window.__entryTableStrat !== 'ALL' && window.__entryTableStrat !== key) return;
+        tfs.forEach((tf) => {
+          const d = mtf.timeframes[tf];
+          const e = _computeStrategyEntry(key, tf, d);
+          if (!e) return;
+          const rowKey = key + '_' + tf;
+          const st = _resolveStrategyActivation(rowKey, d, e, label, tf);
+          const isAct = st.state === 'ACTIVE' || st.state === 'TP1_HIT' || st.state === 'TP2_HIT';
+          if (window.__entryTableState === 'ACTIVE' && !isAct) return;
+          if (window.__entryTableState === 'WAIT' && st.state !== 'WAITING') return;
+          window.__stratEntries[rowKey] = { strat: label, tf, dir: e.dir, orderType: st.orderType || e.orderType, entry: st.entry, sl: st.sl, tp1: st.tp1, tp2: st.tp2, reason: e.reason };
+          items.push({ key, label, badgeCls, tf, rowKey, e, st, isAct });
+        });
+      });
+
+      const stratPills = [['ALL', 'ALL'], ...defs.map(([k, l]) => [k, l])].map(([k, l]) => {
+        const act = window.__entryTableStrat === k;
+        return '<button onclick="setEntryTableFilter(\\'strat\\',\\'' + k + '\\')" class="px-2 py-1 rounded text-[10px] font-black mono transition ' + (act ? 'bg-amber-400 text-slate-950' : 'bg-slate-900 border border-slate-700 text-slate-300 hover:text-white') + '">' + l + '</button>';
+      }).join('');
+
+      const tfPills = [['HTF', '1H · 4H · 1D'], ['ALL', 'ALL (1M–1D)']].map(([k, l]) => {
+        const act = window.__entryTableTfs === k;
+        return '<button onclick="setEntryTableFilter(\\'tf\\',\\'' + k + '\\')" class="px-2 py-1 rounded text-[10px] font-black mono transition ' + (act ? 'bg-sky-400 text-slate-950' : 'bg-slate-900 border border-slate-700 text-slate-300 hover:text-white') + '">' + l + '</button>';
+      }).join('');
+
+      const stPills = [['ALL', 'All Status'], ['ACTIVE', '⚡ Active'], ['WAIT', '⏳ Wait']].map(([k, l]) => {
+        const act = window.__entryTableState === k;
+        return '<button onclick="setEntryTableFilter(\\'state\\',\\'' + k + '\\')" class="px-2 py-1 rounded text-[10px] font-black mono transition ' + (act ? 'bg-emerald-400 text-slate-950' : 'bg-slate-900 border border-slate-700 text-slate-300 hover:text-white') + '">' + l + '</button>';
+      }).join('');
+
+      const rowsHtml = items.length === 0
+        ? '<tr><td colspan="10" class="py-6 text-center text-slate-400 mono text-xs">No entries match this filter.</td></tr>'
+        : items.map(({ label, badgeCls, tf, rowKey, e, st, isAct }) => {
+            const isLong = e.dir === 'LONG';
+            const pCls = st.pnl >= 0 ? 'text-emerald-300' : 'text-rose-300';
+            let statusHtml = '<div class="flex items-center gap-1"><span class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 font-black text-[9px]">⏳ WAIT</span><span class="text-[9px] text-slate-400">$' + st.waitDist.toFixed(2) + '</span></div>';
+            if (st.state === 'ACTIVE') statusHtml = '<div class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span><span class="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-black text-[9px]">⚡ ACTIVE</span><span class="font-black text-[10px] ' + pCls + '">' + (st.pnl >= 0 ? '+$' : '-$') + Math.abs(st.pnl).toFixed(2) + '</span></div>';
+            else if (st.state === 'TP1_HIT') statusHtml = '<span class="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 font-black text-[9px]">🎯 TP1</span>';
+            else if (st.state === 'TP2_HIT') statusHtml = '<span class="px-1.5 py-0.5 rounded bg-sky-400 text-slate-950 font-black text-[9px]">🚀 TP2</span>';
+            else if (st.state === 'SL_HIT') statusHtml = '<span class="px-1.5 py-0.5 rounded bg-rose-500/25 border border-rose-500/40 text-rose-300 font-black text-[9px]">🛑 SL</span>';
+
+            return '<tr onclick="switchTimeframe(\\'' + tf + '\\')" class="cursor-pointer transition ' + (isAct ? 'bg-emerald-500/5 border-l-2 border-l-emerald-400 hover:bg-emerald-500/10' : 'hover:bg-slate-900/80') + '">'
+              + '<td class="py-2 px-2.5"><span class="px-1.5 py-0.5 rounded border text-[10px] font-black ' + badgeCls + '">' + label + '</span></td>'
+              + '<td class="py-2 px-2.5 font-black text-white">' + tf.toUpperCase() + '</td>'
+              + '<td class="py-2 px-2.5">' + statusHtml + '</td>'
+              + '<td class="py-2 px-2.5"><span class="px-1.5 py-0.5 rounded font-black text-[10px] ' + (isLong ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : 'bg-rose-500/20 text-rose-300 border border-rose-500/35') + '">' + (isLong ? '🟢 BUY' : '🔴 SELL') + '</span> <span class="text-[10px] text-slate-300 ml-1">' + (st.orderType || e.orderType) + '</span></td>'
+              + '<td class="py-2 px-2.5 font-black text-amber-300">' + _fmtPx(st.entry) + '</td>'
+              + '<td class="py-2 px-2.5 font-bold text-rose-300">' + _fmtPx(st.sl) + '</td>'
+              + '<td class="py-2 px-2.5 font-bold text-emerald-300">' + _fmtPx(st.tp1) + '</td>'
+              + '<td class="py-2 px-2.5 font-bold text-sky-300">' + _fmtPx(st.tp2) + '</td>'
+              + '<td class="py-2 px-2.5 font-black text-white">' + Math.round(e.conf) + '%</td>'
+              + '<td class="py-2 px-2.5 text-right"><button onclick="event.stopPropagation(); copyStrategyEntry(\\'' + rowKey + '\\')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-white text-[10px] font-black transition">📋 Copy</button></td>'
+              + '</tr>';
+          }).join('');
+
+      el.innerHTML = ''
+        + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
+        + '<div class="flex items-center gap-1.5 flex-wrap">' + stratPills + '</div>'
+        + '<div class="flex items-center gap-1.5 flex-wrap">' + tfPills + '<span class="text-slate-700">|</span>' + stPills + '</div>'
+        + '</div>'
+        + '<div class="rounded-xl border border-slate-800 bg-slate-950/90 overflow-x-auto">'
+        + '<table class="w-full text-left border-collapse text-xs mono min-w-[860px]">'
+        + '<thead><tr class="border-b border-slate-800 text-[10px] uppercase text-slate-400 bg-slate-950/80">'
+        + '<th class="py-2 px-2.5">Strategy</th><th class="py-2 px-2.5">TF</th><th class="py-2 px-2.5 text-emerald-300">⚡ Status / P&amp;L</th><th class="py-2 px-2.5">Signal &amp; Type</th><th class="py-2 px-2.5 text-amber-300">📍 Entry</th><th class="py-2 px-2.5 text-rose-300">🛑 SL</th><th class="py-2 px-2.5 text-emerald-300">🎯 TP1 (1:2)</th><th class="py-2 px-2.5 text-sky-300">🚀 TP2 (1:3)</th><th class="py-2 px-2.5">Conf</th><th class="py-2 px-2.5 text-right">Copy</th>'
+        + '</tr></thead><tbody class="divide-y divide-slate-800/70">' + rowsHtml + '</tbody></table></div>';
+    }
+
     function renderStrategyTabs(mtf) {
       if (!mtf || !mtf.timeframes) return;
       window.__lastMtfPayload = mtf;
       _updateStrategyTabBadges(mtf);
       renderActivatedTab(mtf);
+      renderEntryTableTab(mtf);
       const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
       const activeTf = mtf.timeframes[currentTf] ? currentTf : '15m';
       const r = mtf.timeframes[activeTf] || {};
@@ -8966,7 +9069,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         togglePriceLines();
       } else if (key === 'T') {
         e.preventDefault();
-        const modes = ['activated', 'ict', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'];
+        const modes = ['activated', 'entrytable', 'ict', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'];
         const nextIdx = (modes.indexOf(mtfViewMode) + 1) % modes.length;
         setMtfView(modes[nextIdx]);
         showToast('📑 Tab: ' + modes[nextIdx].toUpperCase());
