@@ -2309,9 +2309,23 @@ TELEGRAM_MIN_SCORE=90</pre>
     window.__stratActiveMap = {};
     window.__stratTgPushed = {};
 
-    function _pushStrategyActiveToTelegram(rowKey, stratName, tf, e, act) {
-      if (!act || e.conf < 65) return;
+    function _pushStrategyActiveToTelegram(rowKey, stratName, tf, d, e, act) {
+      if (!act || !d) return;
       if (!['1h', '4h', '1d'].includes(String(tf || '').toLowerCase())) return;
+      const c5p = Number((d.confirmation5 && d.confirmation5.passedCount) || 0);
+      const grade = String(d.setupGrade || d.grade || '').toUpperCase();
+      if (c5p < 5 || grade !== 'A+') return;
+      const ict = d.ictStructure || {};
+      const liq = d.liquidityLevels || {};
+      const hm = d.volumeHeatmap || {};
+      const hi = Number(ict.lastSwingHigh || liq.majorResistance || 0);
+      const lo = Number(ict.lastSwingLow || liq.majorSupport || 0);
+      const pdPct = hi > lo ? Math.max(0, Math.min(100, ((e.px - lo) / (hi - lo)) * 100)) : 50;
+      const bPct = Number(hm.buyerPressurePct != null ? hm.buyerPressurePct : 50);
+      const sPct = 100 - bPct;
+      if (act.dir === 'LONG' && (pdPct > 68 || sPct >= 62)) return;
+      if (act.dir === 'SHORT' && (pdPct < 32 || bPct >= 62)) return;
+
       const pushKey = rowKey + '_' + act.dir;
       const last = window.__stratTgPushed[pushKey] || 0;
       if (Date.now() - last < 30 * 60 * 1000) return;
@@ -2324,12 +2338,13 @@ TELEGRAM_MIN_SCORE=90</pre>
           symbol: typeof currentSymbol !== 'undefined' ? currentSymbol : 'XAUUSD',
           timeframe: tf,
           direction: act.dir,
-          orderType: e.orderType,
+          orderType: act.orderType || e.orderType,
           entry: act.entry,
           stopLoss: act.sl,
           tp1: act.tp1,
           tp2: act.tp2,
-          confidence: e.conf,
+          confidence: 100,
+          confirmed100: true,
           reason: e.reason,
         }),
       }).catch(() => {});
@@ -2351,7 +2366,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         const filledTag = isMarket ? e.orderType : (e.dir === 'LONG' ? 'BUY FILLED (LIMIT)' : 'SELL FILLED (LIMIT)');
         act = { dir: e.dir, entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2, orderType: filledTag, at: Date.now() };
         window.__stratActiveMap[rowKey] = act;
-        if (stratName && tf) _pushStrategyActiveToTelegram(rowKey, stratName, tf, e, act);
+        if (stratName && tf) _pushStrategyActiveToTelegram(rowKey, stratName, tf, d, e, act);
       }
 
       if (!act) {
