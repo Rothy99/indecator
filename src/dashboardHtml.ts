@@ -2243,38 +2243,128 @@ TELEGRAM_MIN_SCORE=90</pre>
       return { px, dir, orderType, entry, sl, tp1, tp2, risk, conf, reason };
     }
 
+    window.__stratActiveMap = {};
+
+    function _resolveStrategyActivation(rowKey, d, e) {
+      const px = e.px;
+      const prev = window.__stratActiveMap[rowKey];
+      const isMarket = (e.orderType || '').includes('MARKET');
+      const touched = (e.dir === 'LONG' && px <= e.entry + 0.35) || (e.dir === 'SHORT' && px >= e.entry - 0.35);
+      const backendAct = !!(d && d.entryTiming && d.entryTiming.lifecycle && d.entryTiming.lifecycle.isActivated && d.direction === e.dir);
+
+      let act = prev;
+      if (act && act.dir !== e.dir) {
+        delete window.__stratActiveMap[rowKey];
+        act = null;
+      }
+      if (!act && (isMarket || touched || backendAct)) {
+        act = { dir: e.dir, entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2, at: Date.now() };
+        window.__stratActiveMap[rowKey] = act;
+      }
+
+      if (!act) {
+        return { state: 'WAITING', pnl: 0, waitDist: Math.abs(e.entry - px), entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2 };
+      }
+
+      const pnl = act.dir === 'LONG' ? (px - act.entry) : (act.entry - px);
+      const hitSl = (act.dir === 'LONG' && px <= act.sl) || (act.dir === 'SHORT' && px >= act.sl);
+      const hitTp2 = (act.dir === 'LONG' && px >= act.tp2) || (act.dir === 'SHORT' && px <= act.tp2);
+      const hitTp1 = (act.dir === 'LONG' && px >= act.tp1) || (act.dir === 'SHORT' && px <= act.tp1);
+      let state = 'ACTIVE';
+      if (hitTp2) state = 'TP2_HIT';
+      else if (hitSl) state = 'SL_HIT';
+      else if (hitTp1) state = 'TP1_HIT';
+
+      return { state, pnl, waitDist: 0, entry: act.entry, sl: act.sl, tp1: act.tp1, tp2: act.tp2 };
+    }
+
+    function _updateStrategyTabBadges(mtf) {
+      if (!mtf || !mtf.timeframes) return;
+      const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
+      const defs = [
+        ['ict', 'btnViewIct', '🎯 ICT + SNR'],
+        ['smc', 'btnViewSmc', '🏛️ SMC'],
+        ['orderflow', 'btnViewOrderflow', '🌊 Order Flow'],
+        ['heatmap', 'btnViewHeatmap', '🔥 Heatmap'],
+        ['priceaction', 'btnViewPriceaction', '📈 Price Action'],
+      ];
+      defs.forEach(([key, btnId, label]) => {
+        const btn = document.getElementById(btnId);
+        if (!btn) return;
+        let actCount = 0;
+        order.forEach((tf) => {
+          const d = mtf.timeframes[tf];
+          const e = _computeStrategyEntry(key, tf, d);
+          if (!e) return;
+          const st = _resolveStrategyActivation(key + '_' + tf, d, e);
+          if (st.state === 'ACTIVE' || st.state === 'TP1_HIT') actCount++;
+        });
+        btn.innerHTML = label + (actCount > 0 ? ' <span class="ml-1 px-1.5 py-0.2 rounded-full bg-emerald-500 text-slate-950 font-black text-[9px] mono">' + actCount + '</span>' : '');
+      });
+    }
+
     function _buildStrategyEntryListTable(stratKey, stratName, mtf, activeTf) {
       const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
+      let activeCount = 0;
+      let waitingCount = 0;
+
       const rows = order.map((tf) => {
         const d = mtf.timeframes[tf];
         const e = _computeStrategyEntry(stratKey, tf, d);
         if (!e) return '';
         const rowKey = stratKey + '_' + tf;
-        window.__stratEntries[rowKey] = { strat: stratName, tf, dir: e.dir, orderType: e.orderType, entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2, reason: e.reason };
+        const st = _resolveStrategyActivation(rowKey, d, e);
+        if (st.state === 'ACTIVE' || st.state === 'TP1_HIT') activeCount++;
+        else if (st.state === 'WAITING') waitingCount++;
+
+        window.__stratEntries[rowKey] = { strat: stratName, tf, dir: e.dir, orderType: e.orderType, entry: st.entry, sl: st.sl, tp1: st.tp1, tp2: st.tp2, reason: e.reason };
         const isLong = e.dir === 'LONG';
         const isAct = tf === activeTf;
-        const dist = e.entry - e.px;
-        return '<tr onclick="switchTimeframe(\\'' + tf + '\\')" class="cursor-pointer transition ' + (isAct ? 'bg-amber-400/10' : 'hover:bg-slate-900/80') + '">'
+        const isLive = st.state === 'ACTIVE' || st.state === 'TP1_HIT';
+
+        let statusHtml = '';
+        if (st.state === 'ACTIVE') {
+          const pCls = st.pnl >= 0 ? 'text-emerald-300' : 'text-rose-300';
+          statusHtml = '<div class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span><span class="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-black text-[9px]">⚡ ACTIVE</span><span class="font-black text-[10px] ' + pCls + '">' + (st.pnl >= 0 ? '+$' : '-$') + Math.abs(st.pnl).toFixed(2) + '</span></div>';
+        } else if (st.state === 'TP1_HIT') {
+          statusHtml = '<span class="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 font-black text-[9px]">🎯 TP1 HIT (+$' + Math.abs(st.pnl).toFixed(2) + ')</span>';
+        } else if (st.state === 'TP2_HIT') {
+          statusHtml = '<span class="px-1.5 py-0.5 rounded bg-sky-400 text-slate-950 font-black text-[9px]">🚀 TP2 HIT</span>';
+        } else if (st.state === 'SL_HIT') {
+          statusHtml = '<span class="px-1.5 py-0.5 rounded bg-rose-500/25 border border-rose-500/40 text-rose-300 font-black text-[9px]">🛑 SL HIT</span>';
+        } else {
+          statusHtml = '<div class="flex items-center gap-1"><span class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 font-black text-[9px]">⏳ WAIT</span><span class="text-[9px] text-slate-400">$' + st.waitDist.toFixed(2) + ' away</span></div>';
+        }
+
+        const rowCls = isAct
+          ? 'bg-amber-400/10' + (isLive ? ' border-l-2 border-l-emerald-400' : '')
+          : (isLive ? 'bg-emerald-500/5 border-l-2 border-l-emerald-400 hover:bg-emerald-500/10' : 'hover:bg-slate-900/80');
+
+        return '<tr onclick="switchTimeframe(\\'' + tf + '\\')" class="cursor-pointer transition ' + rowCls + '">'
           + '<td class="py-2 px-2.5 font-black text-white">' + tf.toUpperCase() + (isAct ? ' <span class="text-[9px] px-1 py-0.5 rounded bg-amber-400 text-slate-950 ml-1">VIEW</span>' : '') + '</td>'
+          + '<td class="py-2 px-2.5">' + statusHtml + '</td>'
           + '<td class="py-2 px-2.5"><span class="px-1.5 py-0.5 rounded font-black text-[10px] ' + (isLong ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : 'bg-rose-500/20 text-rose-300 border border-rose-500/35') + '">' + (isLong ? '🟢 BUY' : '🔴 SELL') + '</span> <span class="text-[10px] text-slate-300 ml-1">' + e.orderType + '</span></td>'
-          + '<td class="py-2 px-2.5 font-black text-amber-300">' + _fmtPx(e.entry) + ' <span class="text-[9px] text-slate-400">(' + (dist >= 0 ? '+$' : '-$') + Math.abs(dist).toFixed(2) + ')</span></td>'
-          + '<td class="py-2 px-2.5 font-bold text-rose-300">' + _fmtPx(e.sl) + '</td>'
-          + '<td class="py-2 px-2.5 font-bold text-emerald-300">' + _fmtPx(e.tp1) + '</td>'
-          + '<td class="py-2 px-2.5 font-bold text-sky-300">' + _fmtPx(e.tp2) + '</td>'
+          + '<td class="py-2 px-2.5 font-black text-amber-300">' + _fmtPx(st.entry) + '</td>'
+          + '<td class="py-2 px-2.5 font-bold text-rose-300">' + _fmtPx(st.sl) + '</td>'
+          + '<td class="py-2 px-2.5 font-bold text-emerald-300">' + _fmtPx(st.tp1) + '</td>'
+          + '<td class="py-2 px-2.5 font-bold text-sky-300">' + _fmtPx(st.tp2) + '</td>'
           + '<td class="py-2 px-2.5 font-black text-white">' + Math.round(e.conf) + '%</td>'
-          + '<td class="py-2 px-2.5 text-[10px] text-slate-400 max-w-[220px] truncate">' + e.reason + '</td>'
           + '<td class="py-2 px-2.5 text-right"><button onclick="event.stopPropagation(); copyStrategyEntry(\\'' + rowKey + '\\')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-white text-[10px] font-black transition">📋 Copy</button></td>'
           + '</tr>';
       }).join('');
 
       return '<div class="rounded-xl border border-slate-800 bg-slate-950/90 overflow-hidden">'
-        + '<div class="flex items-center justify-between px-3 py-2 border-b border-slate-800/80 bg-slate-900/60">'
-        + '<span class="text-[11px] font-black uppercase tracking-wider text-amber-300 mono">📋 ' + stratName + ' — Live Entry List (1M · 5M · 15M · 1H · 4H · 1D)</span>'
+        + '<div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/80 bg-slate-900/60">'
+        + '<div class="flex items-center gap-2 flex-wrap">'
+        + '<span class="text-[11px] font-black uppercase tracking-wider text-amber-300 mono">📋 ' + stratName + ' — Live Entry List (1M–1D)</span>'
+        + '<span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-black mono">⚡ ' + activeCount + ' ACTIVE</span>'
+        + '<span class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px] font-black mono">⏳ ' + waitingCount + ' WAITING</span>'
+        + '</div>'
         + '<span class="text-[10px] text-slate-400 mono">Click any row to switch chart</span>'
         + '</div>'
-        + '<div class="overflow-x-auto"><table class="w-full text-left border-collapse text-xs mono min-w-[760px]">'
+        + '<div class="overflow-x-auto"><table class="w-full text-left border-collapse text-xs mono min-w-[780px]">'
         + '<thead><tr class="border-b border-slate-800 text-[10px] uppercase text-slate-400 bg-slate-950/80">'
-        + '<th class="py-2 px-2.5">TF</th><th class="py-2 px-2.5">Signal &amp; Type</th><th class="py-2 px-2.5 text-amber-300">📍 Entry</th><th class="py-2 px-2.5 text-rose-300">🛑 SL</th><th class="py-2 px-2.5 text-emerald-300">🎯 TP1 (1:2)</th><th class="py-2 px-2.5 text-sky-300">🚀 TP2 (1:3)</th><th class="py-2 px-2.5">Conf</th><th class="py-2 px-2.5">Confluence</th><th class="py-2 px-2.5 text-right">Copy</th>'
+        + '<th class="py-2 px-2.5">TF</th><th class="py-2 px-2.5 text-emerald-300">⚡ Activation / P&amp;L</th><th class="py-2 px-2.5">Signal &amp; Type</th><th class="py-2 px-2.5 text-amber-300">📍 Entry</th><th class="py-2 px-2.5 text-rose-300">🛑 SL</th><th class="py-2 px-2.5 text-emerald-300">🎯 TP1 (1:2)</th><th class="py-2 px-2.5 text-sky-300">🚀 TP2 (1:3)</th><th class="py-2 px-2.5">Conf</th><th class="py-2 px-2.5 text-right">Copy</th>'
         + '</tr></thead><tbody class="divide-y divide-slate-800/70">' + rows + '</tbody></table></div></div>';
     }
 
@@ -2296,6 +2386,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     function renderStrategyTabs(mtf) {
       if (!mtf || !mtf.timeframes) return;
       window.__lastMtfPayload = mtf;
+      _updateStrategyTabBadges(mtf);
       const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
       const activeTf = mtf.timeframes[currentTf] ? currentTf : '15m';
       const r = mtf.timeframes[activeTf] || {};
