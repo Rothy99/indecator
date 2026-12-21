@@ -347,6 +347,33 @@ def compute_strategy_signal(strat_key, tf, d, live_px):
     is_activated = abs(px - entry) <= band
     order_type = "MARKET" if is_activated else "LIMIT"
 
+    # === STRICT ANTI-SL INSTITUTIONAL GATES (Same as Web 5/5 + Grade A/A+ + Heatmap + P/D Zone) ===
+    c5_passed = int(c5.get("passedCount") or 0)
+    grade = str(d.get("setupGrade") or d.get("grade") or "").upper()
+    hi_r = float(ict.get("lastSwingHigh") or liq.get("majorResistance") or 0)
+    lo_r = float(ict.get("lastSwingLow") or liq.get("majorSupport") or 0)
+    pd_pct_g = max(0.0, min(100.0, ((px - lo_r) / (hi_r - lo_r)) * 100.0)) if hi_r > lo_r else 50.0
+    hm_buy_g = float(hm.get("buyerPressurePct") if hm.get("buyerPressurePct") is not None else 50.0)
+    hm_sell_g = 100.0 - hm_buy_g
+
+    gate_block = None
+    if c5_passed < 4:
+        gate_block = f"CONF {c5_passed}/5 (<4)"
+    elif grade not in ("A+", "A"):
+        gate_block = f"GRADE {grade or 'LOW'} (Need A/A+)"
+    elif direction == "LONG" and pd_pct_g > 68.0:
+        gate_block = f"PREMIUM ZONE ({pd_pct_g:.0f}% > 68%)"
+    elif direction == "SHORT" and pd_pct_g < 32.0:
+        gate_block = f"DISCOUNT ZONE ({pd_pct_g:.0f}% < 32%)"
+    elif direction == "LONG" and hm_sell_g >= 62.0:
+        gate_block = f"SELL WALL ({hm_sell_g:.0f}% >= 62%)"
+    elif direction == "SHORT" and hm_buy_g >= 62.0:
+        gate_block = f"BUY WALL ({hm_buy_g:.0f}% >= 62%)"
+
+    if gate_block:
+        is_activated = False
+        reason = f"WAIT({gate_block}) | {reason}"
+
     sl = round(entry - risk if direction == "LONG" else entry + risk, 2)
     tp1 = round(entry + risk * 2.0 if direction == "LONG" else entry - risk * 2.0, 2)
     tp2 = round(entry + risk * 3.0 if direction == "LONG" else entry - risk * 3.0, 2)
@@ -354,6 +381,7 @@ def compute_strategy_signal(strat_key, tf, d, live_px):
         "direction": direction,
         "order_type": order_type,
         "is_activated": is_activated,
+        "gate_block": gate_block,
         "entry": round(entry, 2),
         "sl": sl,
         "tp1": tp1,
@@ -500,7 +528,8 @@ def main():
     day_start_bal = float(acc.balance)
 
     print("\n" + "=" * 88)
-    print("  INDECATOR MULTI-STRATEGY MT5 AUTO-TRADER — ALL 5 STRATEGIES (1H, 4H & 1D)")
+    print("  INDECATOR STRICT ANTI-SL MULTI-STRATEGY AUTO-TRADER — 1H, 4H & 1D")
+    print("  Gates      : Min 4/5 Conf | Grade A/A+ | Heatmap Opp <62% | P/D Zone (BUY<=68% / SELL>=32%)")
     print("  Strategies : ICT+SNR (992701) | SMC (992702) | OrderFlow (992703) | Heatmap (992704) | PriceAct (992705)")
     print(f"  Timeframes : 1H (SL $7.50) | 4H (SL $10.00) | 1D (SL $14.00) — 1:3 TP | Multi-Pos up to {MAX_CONCURRENT_POS}")
     print(f"  Sizing     : {LOT_SIZE:.2f} Lots/slot | Min Conf: {MIN_CONF_PCT:.0f}% | 4-Step Auto-BE Ladder (+1R/+1.5R/TP1/TP2)")
