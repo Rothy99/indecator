@@ -37,7 +37,7 @@ if sys.platform == "win32":
 
 EXPECTED_ACCOUNT = 184115373
 SYMBOL = "XAUUSD"
-TIMEFRAMES = ["15m", "1h"]
+TIMEFRAMES = ["1h", "4h", "1d"]
 LOCAL_API_BASE = os.environ.get("INDECATOR_LOCAL_BASE", "http://127.0.0.1:3000")
 CLOUD_API_BASE = os.environ.get("INDECATOR_CLOUD_BASE", "https://indecator-lke5.vercel.app")
 
@@ -61,7 +61,7 @@ STRATEGIES = [
 ALL_MAGICS = {s["magic"] for s in STRATEGIES}
 
 MIN_CONF_PCT = 65.0
-MAX_CONCURRENT_POS = 10          # Up to 10 positions (5 strategies x 2 TFs: 15m, 1h)
+MAX_CONCURRENT_POS = 15          # Up to 15 positions (5 strategies x 3 TFs: 1h, 4h, 1d)
 SLOT_COOLDOWN_SEC = 10 * 60      # 10-min cooldown per Strategy+TF after opening/closing
 MAX_SPREAD_USD = 0.65            # Spread guard ($0.65 max on XAUUSDc)
 DAILY_MAX_LOSS_PCT = 0.10        # 10% daily loss circuit breaker
@@ -153,7 +153,7 @@ def compute_strategy_signal(strat_key, tf, d, live_px):
     if px <= 0:
         return None
 
-    risk = 4.80 if tf == "15m" else 7.50
+    risk = 7.50 if tf == "1h" else (10.00 if tf == "4h" else 14.00)
     ict = d.get("ictStructure") or {}
     liq = d.get("liquidityLevels") or {}
     hm = d.get("volumeHeatmap") or {}
@@ -448,9 +448,9 @@ def main():
     day_start_bal = float(acc.balance)
 
     print("\n" + "=" * 88)
-    print("  INDECATOR MULTI-STRATEGY MT5 AUTO-TRADER — ALL 5 STRATEGIES (15M & 1H)")
+    print("  INDECATOR MULTI-STRATEGY MT5 AUTO-TRADER — ALL 5 STRATEGIES (1H, 4H & 1D)")
     print("  Strategies : ICT+SNR (992701) | SMC (992702) | OrderFlow (992703) | Heatmap (992704) | PriceAct (992705)")
-    print(f"  Timeframes : 15M (SL $4.80 / TP $14.40) & 1H (SL $7.50 / TP $22.50) | Multi-Pos up to {MAX_CONCURRENT_POS}")
+    print(f"  Timeframes : 1H (SL $7.50) | 4H (SL $10.00) | 1D (SL $14.00) — 1:3 TP | Multi-Pos up to {MAX_CONCURRENT_POS}")
     print(f"  Sizing     : {LOT_SIZE:.2f} Lots/slot | Min Conf: {MIN_CONF_PCT:.0f}% | 4-Step Auto-BE Ladder (+1R/+1.5R/TP1/TP2)")
     print(f"  Mode       : {'DRY-RUN SIMULATION' if DRY_RUN else 'LIVE MT5 EXECUTION'}")
     print("=" * 88)
