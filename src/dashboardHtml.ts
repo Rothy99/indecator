@@ -2254,8 +2254,34 @@ TELEGRAM_MIN_SCORE=90</pre>
     }
 
     window.__stratActiveMap = {};
+    window.__stratTgPushed = {};
 
-    function _resolveStrategyActivation(rowKey, d, e) {
+    function _pushStrategyActiveToTelegram(rowKey, stratName, tf, e, act) {
+      if (!act || e.conf < 65) return;
+      const pushKey = rowKey + '_' + act.dir;
+      const last = window.__stratTgPushed[pushKey] || 0;
+      if (Date.now() - last < 30 * 60 * 1000) return;
+      window.__stratTgPushed[pushKey] = Date.now();
+      fetch('/api/telegram/strategy-alert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          strategy: stratName,
+          symbol: typeof currentSymbol !== 'undefined' ? currentSymbol : 'XAUUSD',
+          timeframe: tf,
+          direction: act.dir,
+          orderType: e.orderType,
+          entry: act.entry,
+          stopLoss: act.sl,
+          tp1: act.tp1,
+          tp2: act.tp2,
+          confidence: e.conf,
+          reason: e.reason,
+        }),
+      }).catch(() => {});
+    }
+
+    function _resolveStrategyActivation(rowKey, d, e, stratName, tf) {
       const px = e.px;
       const prev = window.__stratActiveMap[rowKey];
       const isMarket = (e.orderType || '').includes('MARKET');
@@ -2270,6 +2296,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (!act && (isMarket || touched || backendAct)) {
         act = { dir: e.dir, entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2, at: Date.now() };
         window.__stratActiveMap[rowKey] = act;
+        if (stratName && tf) _pushStrategyActiveToTelegram(rowKey, stratName, tf, e, act);
       }
 
       if (!act) {
@@ -2314,7 +2341,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           const e = _computeStrategyEntry(key, tf, d);
           if (!e) return;
           const rowKey = key + '_' + tf;
-          const st = _resolveStrategyActivation(rowKey, d, e);
+          const st = _resolveStrategyActivation(rowKey, d, e, label, tf);
           if (st.state === 'ACTIVE' || st.state === 'TP1_HIT' || st.state === 'TP2_HIT') {
             window.__stratEntries[rowKey] = { strat: label, tf, dir: e.dir, orderType: e.orderType, entry: st.entry, sl: st.sl, tp1: st.tp1, tp2: st.tp2, reason: e.reason };
             activeItems.push({ key, label, badgeCls, tf, rowKey, e, st });
@@ -2395,7 +2422,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           const d = mtf.timeframes[tf];
           const e = _computeStrategyEntry(key, tf, d);
           if (!e) return;
-          const st = _resolveStrategyActivation(key + '_' + tf, d, e);
+          const st = _resolveStrategyActivation(key + '_' + tf, d, e, label, tf);
           if (st.state === 'ACTIVE' || st.state === 'TP1_HIT') actCount++;
         });
         btn.innerHTML = label + (actCount > 0 ? ' <span class="ml-1 px-1.5 py-0.2 rounded-full bg-emerald-500 text-slate-950 font-black text-[9px] mono">' + actCount + '</span>' : '');
@@ -2412,7 +2439,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         const e = _computeStrategyEntry(stratKey, tf, d);
         if (!e) return '';
         const rowKey = stratKey + '_' + tf;
-        const st = _resolveStrategyActivation(rowKey, d, e);
+        const st = _resolveStrategyActivation(rowKey, d, e, stratName, tf);
         if (st.state === 'ACTIVE' || st.state === 'TP1_HIT') activeCount++;
         else if (st.state === 'WAITING') waitingCount++;
 

@@ -885,6 +885,91 @@ app.post('/api/telegram/broadcast', async (c: any) => {
   }
 });
 
+// Per-Strategy Activated Telegram Alert Helper + Deduplication (30-min cooldown per strategy+tf+dir)
+const strategyAlertSentCache = new Map<string, number>();
+const STRATEGY_ALERT_COOLDOWN_MS = 30 * 60 * 1000;
+
+async function pushStrategyActivatedTelegram(payload: {
+  strategy: string;
+  symbol: string;
+  timeframe: string;
+  direction: 'LONG' | 'SHORT' | 'BUY' | 'SELL';
+  orderType: string;
+  entry: number;
+  stopLoss: number;
+  tp1: number;
+  tp2: number;
+  confidence: number;
+  reason: string;
+  chatId?: string;
+}) {
+  const cfg = getTelegramStatus();
+  if (!cfg.enabled) return { success: false, skipped: true, reason: 'Telegram disabled' };
+
+  const dirNorm = payload.direction === 'LONG' || payload.direction === 'BUY' ? 'BUY' : 'SELL';
+  const tfUp = String(payload.timeframe || '15m').toUpperCase();
+  const sym = String(payload.symbol || 'XAUUSD').toUpperCase();
+  const key = `${payload.strategy}|${sym}|${tfUp}|${dirNorm}`;
+  const now = Date.now();
+  const lastSent = strategyAlertSentCache.get(key) || 0;
+  if (now - lastSent < STRATEGY_ALERT_COOLDOWN_MS) {
+    return { success: true, skipped: true, reason: 'Cooldown active' };
+  }
+
+  const entry = Number(payload.entry || 0);
+  const sl = Number(payload.stopLoss || 0);
+  const tp1 = Number(payload.tp1 || 0);
+  const tp2 = Number(payload.tp2 || 0);
+  if (!entry || !sl || !tp1) return { success: false, skipped: true, reason: 'Invalid levels' };
+
+  const risk = Math.abs(entry - sl);
+  const dirIcon = dirNorm === 'BUY' ? '🟢 BUY / LONG' : '🔴 SELL / SHORT';
+  const esc = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  const html = [
+    `⚡ <b>STRATEGY ACTIVATED — ${esc(payload.strategy)}</b>`,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    `🪙 <b>${esc(sym)}</b> | ⏱ <b>${esc(tfUp)}</b>`,
+    `${dirIcon} • <code>${esc(payload.orderType || 'ACTIVE')}</code>`,
+    `📊 <b>Strategy:</b> ${esc(payload.strategy)} (<b>${Math.round(Number(payload.confidence || 70))}% Conf</b>)`,
+    ``,
+    `📍 <b>Entry:</b> <code>$${entry.toFixed(2)}</code>`,
+    `🛑 <b>SL:</b> <code>$${sl.toFixed(2)}</code> (-$${risk.toFixed(2)})`,
+    `🎯 <b>TP1 (1:2):</b> <code>$${tp1.toFixed(2)}</code> (+$${(risk * 2).toFixed(2)})`,
+    `🚀 <b>TP2 (1:3):</b> <code>$${tp2.toFixed(2)}</code> (+$${(risk * 3).toFixed(2)})`,
+    ``,
+    `💡 <i>${esc(payload.reason || 'Live strategy activation')}</i>`,
+  ].join('\n');
+
+  strategyAlertSentCache.set(key, now);
+  const res = await sendTelegramMessage(html, payload.chatId);
+  if (!res.success) strategyAlertSentCache.delete(key);
+  return res;
+}
+
+app.post('/api/telegram/strategy-alert', async (c: any) => {
+  try {
+    const body = await c.req.json();
+    const res = await pushStrategyActivatedTelegram({
+      strategy: String(body.strategy || 'Strategy'),
+      symbol: String(body.symbol || 'XAUUSD'),
+      timeframe: String(body.timeframe || '15m'),
+      direction: body.direction === 'SHORT' || body.direction === 'SELL' ? 'SHORT' : 'LONG',
+      orderType: String(body.orderType || 'ACTIVE'),
+      entry: Number(body.entry || 0),
+      stopLoss: Number(body.stopLoss || 0),
+      tp1: Number(body.tp1 || 0),
+      tp2: Number(body.tp2 || 0),
+      confidence: Number(body.confidence || 70),
+      reason: String(body.reason || ''),
+      chatId: body.chatId,
+    });
+    return c.json(res);
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
 // MT5 Real-Time Integration & Bridge Endpoints
 let latestAutoTraderStatus: any = {
   connected: false,
@@ -1107,6 +1192,143 @@ async function runAutonomousTelegramScanner() {
             pipUnit: uInfo.unitLabel || 'pips',
           });
         }
+      }
+
+      // 4b. PUSH PER-STRATEGY ACTIVATED ALERTS (ICT + SNR, SMC, Order Flow, Heatmap, Price Action)
+      try {
+        const px = Number(analysis.currentPrice || 0);
+        if (px > 0) {
+          const tfRiskMap: Record<string, number> = { '1m': 1.5, '5m': 2.8, '15m': 4.8, '1h': 7.5, '4h': 11.0, '1d': 16.0 };
+          const risk = tfRiskMap[tf] || 4.8;
+          const ict = analysis.ictStructure;
+          const liq = analysis.liquidityLevels;
+          const hm: any = analysis.volumeHeatmap || {};
+          const sm = analysis.smartMoney;
+          const c7 = analysis.ictChecklist7 || { passedCount: 0, totalCount: 7 };
+          const c5 = analysis.confirmation5 || { passedCount: 0, totalCount: 5 };
+          const pred: any = hm.prediction || {};
+
+          const stratChecks: Array<{
+            strategy: string;
+            dir: 'LONG' | 'SHORT';
+            orderType: string;
+            entry: number;
+            conf: number;
+            reason: string;
+          }> = [];
+
+          // 1. ICT + SNR
+          const hi = Number(ict?.lastSwingHigh || liq?.majorResistance || 0);
+          const lo = Number(ict?.lastSwingLow || liq?.majorSupport || 0);
+          const pdPct = hi > lo ? Math.max(0, Math.min(100, ((px - lo) / (hi - lo)) * 100)) : 50;
+          const ictDir: 'LONG' | 'SHORT' = (ts.direction === 'LONG' || pdPct <= 48) ? 'LONG' : 'SHORT';
+          let ictEntry = px;
+          if (ictDir === 'LONG' && ict?.activeFvgZone?.type === 'BULLISH FVG') ictEntry = (ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2;
+          else if (ictDir === 'SHORT' && ict?.activeFvgZone?.type === 'BEARISH FVG') ictEntry = (ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2;
+          const ictConf = Math.min(96, Math.max(55, Math.round((c7.passedCount / 7) * 100)));
+          if (Math.abs(ictEntry - px) <= 0.45 && ictConf >= 65) {
+            stratChecks.push({
+              strategy: '🎯 ICT + SNR',
+              dir: ictDir,
+              orderType: ictDir === 'LONG' ? 'BUY MARKET (ICT+SNR)' : 'SELL MARKET (ICT+SNR)',
+              entry: ictEntry,
+              conf: ictConf,
+              reason: `${c7.passedCount}/7 ICT • ${pdPct >= 55 ? 'PREMIUM' : pdPct <= 45 ? 'DISCOUNT' : 'EQ'} (${pdPct.toFixed(0)}%) • S:$${Number(liq?.majorSupport || 0).toFixed(2)} / R:$${Number(liq?.majorResistance || 0).toFixed(2)}`,
+            });
+          }
+
+          // 2. SMC
+          const bos = sm?.activeBos;
+          const obCount = (sm?.orderBlocks || []).length;
+          const fvgCount = (sm?.fvgs || []).length;
+          const smcDir: 'LONG' | 'SHORT' = (ict?.marketStructure || '').includes('UPTREND') ? 'LONG' : 'SHORT';
+          let smcEntry = px;
+          if (smcDir === 'LONG' && ict?.activeOrderBlock?.type === 'BULLISH OB') smcEntry = (ict.activeOrderBlock.top + ict.activeOrderBlock.bottom) / 2;
+          else if (smcDir === 'SHORT' && ict?.activeOrderBlock?.type === 'BEARISH OB') smcEntry = (ict.activeOrderBlock.top + ict.activeOrderBlock.bottom) / 2;
+          const smcConf = Math.min(95, 58 + (bos?.confirmed ? 14 : 0) + (obCount > 0 ? 10 : 0) + (fvgCount > 0 ? 8 : 0));
+          if (Math.abs(smcEntry - px) <= 0.45 && smcConf >= 68) {
+            stratChecks.push({
+              strategy: '🏛️ SMC (Smart Money)',
+              dir: smcDir,
+              orderType: smcDir === 'LONG' ? 'BUY MARKET (SMC BOS)' : 'SELL MARKET (SMC BOS)',
+              entry: smcEntry,
+              conf: smcConf,
+              reason: `${ict?.marketStructure || 'SMC'} • OB:${obCount} • FVG:${fvgCount} • ${liq?.sweptLevel || 'BSL/SSL Liquidity'}`,
+            });
+          }
+
+          // 3. Order Flow
+          const buyPct = Number(hm.buyerPressurePct ?? 50);
+          const sellPct = Number(hm.sellerPressurePct ?? (100 - buyPct));
+          const ofDir: 'LONG' | 'SHORT' = (pred.bias === 'BULLISH' || (pred.bias !== 'BEARISH' && buyPct >= 54)) ? 'LONG' : 'SHORT';
+          const ofConf = Math.min(95, Math.max(55, Number(pred.confidencePct || Math.round(Math.max(buyPct, sellPct)))));
+          if ((buyPct >= 55 || sellPct >= 55) && ofConf >= 65) {
+            stratChecks.push({
+              strategy: '🌊 Order Flow',
+              dir: ofDir,
+              orderType: ofDir === 'LONG' ? 'BUY MARKET (DELTA SURGE)' : 'SELL MARKET (DELTA SURGE)',
+              entry: px,
+              conf: ofConf,
+              reason: `Buy ${buyPct.toFixed(0)}% vs Sell ${sellPct.toFixed(0)}% • POC $${Number(hm.poc || 0).toFixed(2)} • Target $${Number(pred.targetPrice || 0).toFixed(2)}`,
+            });
+          }
+
+          // 4. Liquidity Heatmap
+          const bw = hm.nearestBuyWall;
+          const sw = hm.nearestSellWall;
+          const hmDir: 'LONG' | 'SHORT' = pred.bias === 'BULLISH' ? 'LONG' : (pred.bias === 'BEARISH' ? 'SHORT' : (buyPct >= 50 ? 'LONG' : 'SHORT'));
+          const hmWall = hmDir === 'LONG' ? Number(bw?.price || 0) : Number(sw?.price || 0);
+          const hmConf = Number(pred.confidencePct || 60);
+          if (hmWall > 0 && Math.abs(hmWall - px) <= 0.60 && hmConf >= 65) {
+            stratChecks.push({
+              strategy: '🔥 Liquidity Heatmap',
+              dir: hmDir,
+              orderType: hmDir === 'LONG' ? 'BUY MARKET (BUY WALL)' : 'SELL MARKET (SELL WALL)',
+              entry: px,
+              conf: hmConf,
+              reason: `${pred.headline || 'Thermal Wall Magnet'} • Wall $${hmWall.toFixed(2)} • Target $${Number(pred.targetPrice || 0).toFixed(2)}`,
+            });
+          }
+
+          // 5. Price Action & EMA
+          const ema50 = Number(analysis.indicators?.ema50 || 0);
+          const ema200 = Number(analysis.indicators?.ema200 || 0);
+          const paBull = px > ema50 && ema50 > ema200;
+          const paBear = px < ema50 && ema50 < ema200;
+          const paConf = Math.min(95, Math.round((c5.passedCount / 5) * 90));
+          if ((paBull || paBear) && Math.abs(px - ema50) <= risk * 0.65 && paConf >= 65) {
+            const paDir: 'LONG' | 'SHORT' = paBull ? 'LONG' : 'SHORT';
+            stratChecks.push({
+              strategy: '📈 Price Action & EMA',
+              dir: paDir,
+              orderType: paDir === 'LONG' ? 'BUY MARKET (EMA 50)' : 'SELL MARKET (EMA 50)',
+              entry: px,
+              conf: paConf,
+              reason: `${paBull ? 'Price > 50 > 200 EMA' : 'Price < 50 < 200 EMA'} • RSI ${Number(analysis.indicators?.rsi14 || 50).toFixed(1)} • ${analysis.currentCandlePattern?.name || 'Candle'}`,
+            });
+          }
+
+          for (const sc of stratChecks) {
+            const sl = sc.dir === 'LONG' ? sc.entry - risk : sc.entry + risk;
+            const tp1 = sc.dir === 'LONG' ? sc.entry + risk * 2 : sc.entry - risk * 2;
+            const tp2 = sc.dir === 'LONG' ? sc.entry + risk * 3 : sc.entry - risk * 3;
+            await pushStrategyActivatedTelegram({
+              strategy: sc.strategy,
+              symbol,
+              timeframe: tf,
+              direction: sc.dir,
+              orderType: sc.orderType,
+              entry: sc.entry,
+              stopLoss: sl,
+              tp1,
+              tp2,
+              confidence: sc.conf,
+              reason: sc.reason,
+            });
+          }
+        }
+      } catch (stratErr) {
+        console.warn('[Telegram Strategy Scanner] warning:', stratErr);
       }
 
       // 5. PUSH CLOSED RESOLUTION (FULL TP / SL / BE_EXIT) once archived right upon resolving!
