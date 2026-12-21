@@ -11,7 +11,7 @@ across 15M and 1H simultaneously (up to 10 concurrent positions: 1 per Strategy 
   5. Price Action EMA (Magic 992705) | Comment: PA_15M  / PA_1H
 
 Account Guard : Locked to MT5 Account #184115373 (pass --any-account to override)
-Risk & Exits  : 0.05 Lots/slot (configurable via --lot) | 15M SL $4.80 / 1H SL $7.50
+Risk & Exits  : 0.20 Lots/slot (configurable via --lot) | 1H SL $7.50 / 4H SL $10.00 / 1D SL $14.00
                 Exact 1:3 TP2 + 0.25s 4-Step Auto-BE Ladder (+1R -> +0.25R | +1.5R -> +0.75R | TP1 -> +1.25R)
 
 Usage:
@@ -41,7 +41,7 @@ TIMEFRAMES = ["1h", "4h", "1d"]
 LOCAL_API_BASE = os.environ.get("INDECATOR_LOCAL_BASE", "http://127.0.0.1:3000")
 CLOUD_API_BASE = os.environ.get("INDECATOR_CLOUD_BASE", "https://indecator-lke5.vercel.app")
 
-LOT_SIZE = 0.05
+LOT_SIZE = 0.20
 if "--lot" in sys.argv:
     try:
         LOT_SIZE = max(0.01, float(sys.argv[sys.argv.index("--lot") + 1]))
