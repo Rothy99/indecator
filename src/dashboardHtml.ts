@@ -2152,28 +2152,61 @@ TELEGRAM_MIN_SCORE=90</pre>
         const pdPct = (hi > lo) ? Math.max(0, Math.min(100, ((px - lo) / (hi - lo)) * 100)) : 50;
         const majRes = Number(liq.majorResistance || hi || 0);
         const majSup = Number(liq.majorSupport || lo || 0);
-        const nearSup = majSup > 0 && (px - majSup) >= -1.5 && (px - majSup) <= 4.0;
-        const nearRes = majRes > 0 && (majRes - px) >= -1.5 && (majRes - px) <= 4.0;
-        const structUp = (ict.marketStructure || '').includes('UPTREND');
-        const structDn = (ict.marketStructure || '').includes('DOWNTREND');
-        dir = (d.direction === 'LONG' || (pdPct <= 50 && (nearSup || structUp))) ? 'LONG'
-          : ((d.direction === 'SHORT' || (pdPct >= 50 && (nearRes || structDn))) ? 'SHORT' : (pdPct <= 48 ? 'LONG' : 'SHORT'));
-        orderType = dir === 'LONG' ? 'BUY LIMIT (ICT+SNR)' : 'SELL LIMIT (ICT+SNR)';
-        if (dir === 'LONG') {
-          if (d.direction === 'LONG' && d.entryTiming && d.entryTiming.lifecycle && d.entryTiming.lifecycle.entryPrice) entry = Number(d.entryTiming.lifecycle.entryPrice);
-          else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BULLISH FVG') entry = (Number(ict.activeFvgZone.top) + Number(ict.activeFvgZone.bottom)) / 2;
-          else if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB') entry = Number(ict.activeOrderBlock.top);
-          else if (majSup > 0 && majSup < px) entry = Math.max(majSup + 0.25, px - risk * 0.75);
-          if (Math.abs(entry - px) <= 0.40) orderType = 'BUY MARKET (IN ZONE)';
+        const buyPct = Number(hm.buyerPressurePct != null ? hm.buyerPressurePct : 50);
+        const sellPct = 100 - buyPct;
+        const struct = String(ict.marketStructure || '');
+        const swept = String(liq.sweptLevel || '').toUpperCase();
+        const supBroken = majSup > 0 && px < majSup - 0.50;
+        const resBroken = majRes > 0 && px > majRes + 0.50;
+        const nearSup = majSup > 0 && (px - majSup) >= -0.50 && (px - majSup) <= 3.0;
+        const nearRes = majRes > 0 && (majRes - px) >= -0.50 && (majRes - px) <= 3.0;
+        const bullSweep = swept.includes('LOW') || swept.includes('SSL') || swept.includes('PDL');
+        const bearSweep = swept.includes('HIGH') || swept.includes('BSL') || swept.includes('PDH');
+        let snrTag = 'ICT+SNR';
+
+        if (supBroken && (struct.includes('DOWNTREND') || sellPct >= 55)) {
+          dir = 'SHORT'; snrTag = 'S→R FLIP';
+        } else if (resBroken && (struct.includes('UPTREND') || buyPct >= 55)) {
+          dir = 'LONG'; snrTag = 'R→S FLIP';
+        } else if (struct.includes('DOWNTREND') && sellPct >= 58 && !bullSweep) {
+          dir = 'SHORT'; snrTag = 'BEAR TREND';
+        } else if (struct.includes('UPTREND') && buyPct >= 58 && !bearSweep) {
+          dir = 'LONG'; snrTag = 'BULL TREND';
+        } else if (nearSup && pdPct <= 48 && sellPct < 60) {
+          dir = 'LONG'; snrTag = 'SUP+DISC';
+        } else if (nearRes && pdPct >= 52 && buyPct < 60) {
+          dir = 'SHORT'; snrTag = 'RES+PREM';
         } else {
-          if (d.direction === 'SHORT' && d.entryTiming && d.entryTiming.lifecycle && d.entryTiming.lifecycle.entryPrice) entry = Number(d.entryTiming.lifecycle.entryPrice);
-          else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BEARISH FVG') entry = (Number(ict.activeFvgZone.top) + Number(ict.activeFvgZone.bottom)) / 2;
-          else if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB') entry = Number(ict.activeOrderBlock.bottom);
-          else if (majRes > 0 && majRes > px) entry = Math.min(majRes - 0.25, px + risk * 0.75);
-          if (Math.abs(entry - px) <= 0.40) orderType = 'SELL MARKET (IN ZONE)';
+          dir = (struct.includes('UPTREND') || buyPct >= 52) ? 'LONG' : 'SHORT';
         }
-        conf = Math.min(96, Math.max(55, Math.round((c7.passedCount / 7) * 100)));
-        reason = c7.passedCount + '/7 ICT • ' + (pdPct >= 55 ? 'PREM' : (pdPct <= 45 ? 'DISC' : 'EQ')) + ' (' + pdPct.toFixed(0) + '%) • S:' + _fmtPx(majSup) + ' / R:' + _fmtPx(majRes);
+
+        const maxLim = tf === '1h' ? 3.0 : (tf === '4h' ? 4.5 : (tf === '1d' ? 6.0 : 2.0));
+        orderType = dir === 'LONG' ? 'BUY LIMIT (' + snrTag + ')' : 'SELL LIMIT (' + snrTag + ')';
+        if (dir === 'LONG') {
+          if (resBroken && buyPct >= 58) entry = px;
+          else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BULLISH FVG') {
+            const c = (Number(ict.activeFvgZone.top) + Number(ict.activeFvgZone.bottom)) / 2;
+            entry = c <= px ? Math.max(c, px - maxLim) : px;
+          } else if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB') {
+            const c = Number(ict.activeOrderBlock.top);
+            entry = c <= px ? Math.max(c, px - maxLim) : px;
+          } else if (majSup > 0 && majSup < px) entry = Math.max(majSup + 0.25, px - maxLim);
+          if (Math.abs(entry - px) <= 0.65) orderType = 'BUY MARKET (' + snrTag + ')';
+        } else {
+          if (supBroken && sellPct >= 58) entry = px;
+          else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BEARISH FVG') {
+            const c = (Number(ict.activeFvgZone.top) + Number(ict.activeFvgZone.bottom)) / 2;
+            entry = c >= px ? Math.min(c, px + maxLim) : px;
+          } else if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB') {
+            const c = Number(ict.activeOrderBlock.bottom);
+            entry = c >= px ? Math.min(c, px + maxLim) : px;
+          } else if (majRes > 0 && majRes > px) entry = Math.min(majRes - 0.25, px + maxLim);
+          if (Math.abs(entry - px) <= 0.65) orderType = 'SELL MARKET (' + snrTag + ')';
+        }
+        const baseConf = Math.round((c7.passedCount / 7) * 100);
+        const flowBonus = ((dir === 'LONG' && buyPct >= 56) || (dir === 'SHORT' && sellPct >= 56)) ? 8 : (((dir === 'LONG' && sellPct >= 62) || (dir === 'SHORT' && buyPct >= 62)) ? -10 : 0);
+        conf = Math.min(96, Math.max(45, baseConf + flowBonus));
+        reason = c7.passedCount + '/7 ICT • ' + snrTag + ' • PD:' + pdPct.toFixed(0) + '% • B:' + buyPct.toFixed(0) + '% • S:' + _fmtPx(majSup) + ' / R:' + _fmtPx(majRes);
       } else if (stratKey === 'smc') {
         const bos = sm.activeBos || null;
         const cisd = sm.activeCisd || null;
@@ -2600,45 +2633,10 @@ TELEGRAM_MIN_SCORE=90</pre>
             + '</button>';
         }).join('');
 
-        // Dedicated ICT + SNR Entry Calculation
-        const ictRisk = _tfRiskByTf(activeTf, px);
-        const structUp = (ict.marketStructure || '').includes('UPTREND');
-        const structDn = (ict.marketStructure || '').includes('DOWNTREND');
-        const ictDir = (r.direction === 'LONG' || (pdPct <= 50 && (nearSup || structUp))) ? 'LONG'
-          : ((r.direction === 'SHORT' || (pdPct >= 50 && (nearRes || structDn))) ? 'SHORT' : (pdPct <= 48 ? 'LONG' : 'SHORT'));
-        let ictEntry = px;
-        let ictOrderType = ictDir === 'LONG' ? 'BUY LIMIT (ICT+SNR)' : 'SELL LIMIT (ICT+SNR)';
-        if (ictDir === 'LONG') {
-          if (r.direction === 'LONG' && r.entryTiming && r.entryTiming.lifecycle && r.entryTiming.lifecycle.entryPrice) {
-            ictEntry = Number(r.entryTiming.lifecycle.entryPrice);
-          } else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BULLISH FVG') {
-            ictEntry = (Number(ict.activeFvgZone.top) + Number(ict.activeFvgZone.bottom)) / 2;
-          } else if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB') {
-            ictEntry = Number(ict.activeOrderBlock.top);
-          } else if (majSup > 0 && majSup < px) {
-            ictEntry = Math.max(majSup + 0.25, px - ictRisk * 0.75);
-          }
-          if (Math.abs(ictEntry - px) <= 0.40) ictOrderType = 'BUY MARKET (IN ZONE)';
-        } else {
-          if (r.direction === 'SHORT' && r.entryTiming && r.entryTiming.lifecycle && r.entryTiming.lifecycle.entryPrice) {
-            ictEntry = Number(r.entryTiming.lifecycle.entryPrice);
-          } else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BEARISH FVG') {
-            ictEntry = (Number(ict.activeFvgZone.top) + Number(ict.activeFvgZone.bottom)) / 2;
-          } else if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB') {
-            ictEntry = Number(ict.activeOrderBlock.bottom);
-          } else if (majRes > 0 && majRes > px) {
-            ictEntry = Math.min(majRes - 0.25, px + ictRisk * 0.75);
-          }
-          if (Math.abs(ictEntry - px) <= 0.40) ictOrderType = 'SELL MARKET (IN ZONE)';
-        }
-        const ictSl = ictDir === 'LONG' ? (ictEntry - ictRisk) : (ictEntry + ictRisk);
-        const ictTp1 = ictDir === 'LONG' ? (ictEntry + ictRisk * 2) : (ictEntry - ictRisk * 2);
-        const ictTp2 = ictDir === 'LONG' ? (ictEntry + ictRisk * 3) : (ictEntry - ictRisk * 3);
-        const ictConf = Math.min(96, Math.max(55, Math.round((c7.passedCount / 7) * 100)));
-        const ictEntryCard = _buildStrategyEntryCard(
-          'ict', '🎯 ICT + SNR', activeTf, px, ictDir, ictOrderType, ictEntry, ictSl, ictTp1, ictTp2, ictConf,
-          c7.passedCount + '/7 ICT Checklist • ' + pdLabel + ' • SNR Support ' + _fmtPx(majSup) + ' / Resistance ' + _fmtPx(majRes)
-        );
+        const ictTop = _computeStrategyEntry('ict', activeTf, r);
+        const ictEntryCard = ictTop
+          ? _buildStrategyEntryCard('ict', '🎯 ICT + SNR', activeTf, px, ictTop.dir, ictTop.orderType, ictTop.entry, ictTop.sl, ictTop.tp1, ictTop.tp2, ictTop.conf, ictTop.reason)
+          : '';
 
         ictEl.innerHTML = ''
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'

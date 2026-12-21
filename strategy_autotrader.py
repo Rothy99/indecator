@@ -174,39 +174,74 @@ def compute_strategy_signal(strat_key, tf, d, live_px):
         pd_pct = max(0.0, min(100.0, ((px - lo) / (hi - lo)) * 100.0)) if hi > lo else 50.0
         maj_res = float(liq.get("majorResistance") or hi or 0)
         maj_sup = float(liq.get("majorSupport") or lo or 0)
-        near_sup = maj_sup > 0 and -1.5 <= (px - maj_sup) <= 4.0
-        near_res = maj_res > 0 and -1.5 <= (maj_res - px) <= 4.0
+        buy_pct = float(hm.get("buyerPressurePct") if hm.get("buyerPressurePct") is not None else 50.0)
+        sell_pct = 100.0 - buy_pct
         struct = str(ict.get("marketStructure") or "")
-        if d.get("direction") == "LONG" or (pd_pct <= 50 and (near_sup or "UPTREND" in struct)):
-            direction = "LONG"
-        elif d.get("direction") == "SHORT" or (pd_pct >= 50 and (near_res or "DOWNTREND" in struct)):
+        swept = str(liq.get("sweptLevel") or "")
+        sup_broken = maj_sup > 0 and px < maj_sup - 0.50
+        res_broken = maj_res > 0 and px > maj_res + 0.50
+        near_sup = maj_sup > 0 and -0.50 <= (px - maj_sup) <= 3.00
+        near_res = maj_res > 0 and -0.50 <= (maj_res - px) <= 3.00
+        bull_sweep = "LOW" in swept.upper() or "SSL" in swept.upper() or "PDL" in swept.upper()
+        bear_sweep = "HIGH" in swept.upper() or "BSL" in swept.upper() or "PDH" in swept.upper()
+
+        # Smart ICT + SNR Direction: respects SNR Break & Retest (S->R / R->S flips) & blocks falling knives!
+        if sup_broken and ("DOWNTREND" in struct or sell_pct >= 55.0):
             direction = "SHORT"
+            snr_tag = "S->R FLIP"
+        elif res_broken and ("UPTREND" in struct or buy_pct >= 55.0):
+            direction = "LONG"
+            snr_tag = "R->S FLIP"
+        elif "DOWNTREND" in struct and sell_pct >= 58.0 and not bull_sweep:
+            direction = "SHORT"
+            snr_tag = "BEAR TREND"
+        elif "UPTREND" in struct and buy_pct >= 58.0 and not bear_sweep:
+            direction = "LONG"
+            snr_tag = "BULL TREND"
+        elif near_sup and pd_pct <= 48.0 and sell_pct < 60.0:
+            direction = "LONG"
+            snr_tag = "SUP+DISC"
+        elif near_res and pd_pct >= 52.0 and buy_pct < 60.0:
+            direction = "SHORT"
+            snr_tag = "RES+PREM"
         else:
-            direction = "LONG" if pd_pct <= 48 else "SHORT"
+            direction = "LONG" if ("UPTREND" in struct or buy_pct >= 52.0) else "SHORT"
+            snr_tag = "ICT+SNR"
 
         fvg = ict.get("activeFvgZone") or {}
         ob = ict.get("activeOrderBlock") or {}
-        lc = (d.get("entryTiming") or {}).get("lifecycle") or {}
+        max_lim = 3.00 if tf == "1h" else (4.50 if tf == "4h" else 6.00)
         if direction == "LONG":
-            if d.get("direction") == "LONG" and lc.get("entryPrice"):
-                entry = float(lc["entryPrice"])
+            if res_broken and buy_pct >= 58.0:
+                entry = px
             elif fvg.get("type") == "BULLISH FVG":
-                entry = (float(fvg["top"]) + float(fvg["bottom"])) / 2.0
+                cand = (float(fvg["top"]) + float(fvg["bottom"])) / 2.0
+                entry = max(cand, px - max_lim) if cand <= px else px
             elif ob.get("type") == "BULLISH OB":
-                entry = float(ob["top"])
+                cand = float(ob["top"])
+                entry = max(cand, px - max_lim) if cand <= px else px
             elif maj_sup > 0 and maj_sup < px:
-                entry = max(maj_sup + 0.25, px - risk * 0.75)
+                entry = max(maj_sup + 0.25, px - max_lim)
+            else:
+                entry = px
         else:
-            if d.get("direction") == "SHORT" and lc.get("entryPrice"):
-                entry = float(lc["entryPrice"])
+            if sup_broken and sell_pct >= 58.0:
+                entry = px
             elif fvg.get("type") == "BEARISH FVG":
-                entry = (float(fvg["top"]) + float(fvg["bottom"])) / 2.0
+                cand = (float(fvg["top"]) + float(fvg["bottom"])) / 2.0
+                entry = min(cand, px + max_lim) if cand >= px else px
             elif ob.get("type") == "BEARISH OB":
-                entry = float(ob["bottom"])
+                cand = float(ob["bottom"])
+                entry = min(cand, px + max_lim) if cand >= px else px
             elif maj_res > 0 and maj_res > px:
-                entry = min(maj_res - 0.25, px + risk * 0.75)
-        conf = min(96.0, max(55.0, round((float(c7.get("passedCount", 0)) / 7.0) * 100.0)))
-        reason = f"{c7.get('passedCount', 0)}/7 ICT PD:{pd_pct:.0f}%"
+                entry = min(maj_res - 0.25, px + max_lim)
+            else:
+                entry = px
+
+        base_conf = round((float(c7.get("passedCount", 0)) / 7.0) * 100.0)
+        flow_bonus = 8.0 if ((direction == "LONG" and buy_pct >= 56.0) or (direction == "SHORT" and sell_pct >= 56.0)) else (-10.0 if ((direction == "LONG" and sell_pct >= 62.0) or (direction == "SHORT" and buy_pct >= 62.0)) else 0.0)
+        conf = min(96.0, max(45.0, base_conf + flow_bonus))
+        reason = f"{c7.get('passedCount', 0)}/7 ICT {snr_tag} PD:{pd_pct:.0f}% B:{buy_pct:.0f}%"
 
     elif strat_key == "smc":
         bos = sm.get("activeBos") or {}
@@ -307,10 +342,9 @@ def compute_strategy_signal(strat_key, tf, d, live_px):
             entry = min(ema50, px + max_lim)
         reason = f"EMA50:{ema50:.1f} RSI:{rsi:.0f} {pat.get('name', '')}"
 
-    # Activation check: live price tapped/crossed the entry zone (within $0.55)
-    touched = (direction == "LONG" and px <= entry + 0.55) or (direction == "SHORT" and px >= entry - 0.55)
-    near_mkt = abs(px - entry) <= 0.55
-    is_activated = bool(touched or near_mkt)
+    # Strict POI-band activation check (never fills $20+ away from a broken level!)
+    band = 1.25 if tf == "1h" else (1.80 if tf == "4h" else 2.50)
+    is_activated = abs(px - entry) <= band
     order_type = "MARKET" if is_activated else "LIMIT"
 
     sl = round(entry - risk if direction == "LONG" else entry + risk, 2)
