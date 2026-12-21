@@ -2339,8 +2339,8 @@ TELEGRAM_MIN_SCORE=90</pre>
       const px = e.px;
       const prev = window.__stratActiveMap[rowKey];
       const isMarket = (e.orderType || '').includes('MARKET');
-      const touched = (e.dir === 'LONG' && px <= e.entry + 0.35) || (e.dir === 'SHORT' && px >= e.entry - 0.35);
-      const backendAct = !!(d && d.entryTiming && d.entryTiming.lifecycle && d.entryTiming.lifecycle.isActivated && d.direction === e.dir);
+      const touched = Math.abs(px - e.entry) <= 0.45;
+      const backendAct = !!(d && d.entryTiming && d.entryTiming.lifecycle && d.entryTiming.lifecycle.isActivated && d.direction === e.dir && Math.abs(px - e.entry) <= 1.50);
 
       let act = prev;
       if (act && act.dir !== e.dir) {
@@ -2348,13 +2348,14 @@ TELEGRAM_MIN_SCORE=90</pre>
         act = null;
       }
       if (!act && (isMarket || touched || backendAct)) {
-        act = { dir: e.dir, entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2, at: Date.now() };
+        const filledTag = isMarket ? e.orderType : (e.dir === 'LONG' ? 'BUY FILLED (LIMIT)' : 'SELL FILLED (LIMIT)');
+        act = { dir: e.dir, entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2, orderType: filledTag, at: Date.now() };
         window.__stratActiveMap[rowKey] = act;
         if (stratName && tf) _pushStrategyActiveToTelegram(rowKey, stratName, tf, e, act);
       }
 
       if (!act) {
-        return { state: 'WAITING', pnl: 0, waitDist: Math.abs(e.entry - px), entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2 };
+        return { state: 'WAITING', pnl: 0, waitDist: Math.abs(e.entry - px), entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2, orderType: e.orderType };
       }
 
       const pnl = act.dir === 'LONG' ? (px - act.entry) : (act.entry - px);
@@ -2366,7 +2367,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       else if (hitSl) state = 'SL_HIT';
       else if (hitTp1) state = 'TP1_HIT';
 
-      return { state, pnl, waitDist: 0, entry: act.entry, sl: act.sl, tp1: act.tp1, tp2: act.tp2 };
+      return { state, pnl, waitDist: 0, entry: act.entry, sl: act.sl, tp1: act.tp1, tp2: act.tp2, orderType: act.orderType || e.orderType };
     }
 
     window.__activatedFilter = 'ALL';
@@ -2433,7 +2434,7 @@ TELEGRAM_MIN_SCORE=90</pre>
               + '<td class="py-2 px-2.5"><span class="px-1.5 py-0.5 rounded border text-[10px] font-black ' + badgeCls + '">' + label + '</span></td>'
               + '<td class="py-2 px-2.5 font-black text-white">' + tf.toUpperCase() + '</td>'
               + '<td class="py-2 px-2.5">' + stBadge + '</td>'
-              + '<td class="py-2 px-2.5"><span class="px-1.5 py-0.5 rounded font-black text-[10px] ' + (isLong ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : 'bg-rose-500/20 text-rose-300 border border-rose-500/35') + '">' + (isLong ? '🟢 BUY' : '🔴 SELL') + '</span> <span class="text-[10px] text-slate-300 ml-1">' + e.orderType + '</span></td>'
+              + '<td class="py-2 px-2.5"><span class="px-1.5 py-0.5 rounded font-black text-[10px] ' + (isLong ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35' : 'bg-rose-500/20 text-rose-300 border border-rose-500/35') + '">' + (isLong ? '🟢 BUY' : '🔴 SELL') + '</span> <span class="text-[10px] text-slate-300 ml-1">' + (st.orderType || e.orderType) + '</span></td>'
               + '<td class="py-2 px-2.5 font-black text-amber-300">' + _fmtPx(st.entry) + '</td>'
               + '<td class="py-2 px-2.5 font-bold text-rose-300">' + _fmtPx(st.sl) + '</td>'
               + '<td class="py-2 px-2.5 font-bold text-emerald-300">' + _fmtPx(st.tp1) + '</td>'
