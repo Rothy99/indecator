@@ -2183,19 +2183,24 @@ TELEGRAM_MIN_SCORE=90</pre>
         const smcBull = (ict.marketStructure || '').includes('UPTREND') || (cisd && cisd.direction === 'BULLISH') || (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB');
         const smcBear = (ict.marketStructure || '').includes('DOWNTREND') || (cisd && cisd.direction === 'BEARISH') || (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB');
         dir = smcBull && !smcBear ? 'LONG' : (smcBear && !smcBull ? 'SHORT' : (d.direction === 'LONG' ? 'LONG' : 'SHORT'));
+        conf = Math.min(95, 58 + (bos && bos.confirmed ? 14 : 0) + (obCount > 0 ? 10 : 0) + (fvgCount > 0 ? 8 : 0) + (sweepCount > 0 ? 5 : 0));
+        const maxLim = tf === '1h' ? 3.0 : (tf === '4h' ? 4.5 : (tf === '1d' ? 6.0 : 2.0));
         orderType = dir === 'LONG' ? 'BUY LIMIT (OB/FVG)' : 'SELL LIMIT (OB/FVG)';
         if (dir === 'LONG') {
-          if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB') entry = (Number(ict.activeOrderBlock.top) + Number(ict.activeOrderBlock.bottom)) / 2;
-          else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BULLISH FVG') entry = Number(ict.activeFvgZone.top);
-          else entry = Math.max(Number(liq.majorSupport || px - risk), px - risk * 0.55);
-          if (Math.abs(entry - px) <= 0.40) orderType = 'BUY MARKET (SMC BOS)';
+          let cand = px;
+          if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB') cand = (Number(ict.activeOrderBlock.top) + Number(ict.activeOrderBlock.bottom)) / 2;
+          else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BULLISH FVG') cand = Number(ict.activeFvgZone.top);
+          else cand = Number(liq.majorSupport || px - maxLim);
+          entry = (Math.abs(px - cand) > maxLim && conf >= 80) ? px : Math.max(cand, px - maxLim);
+          if (Math.abs(entry - px) <= 0.45) orderType = 'BUY MARKET (SMC BOS)';
         } else {
-          if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB') entry = (Number(ict.activeOrderBlock.top) + Number(ict.activeOrderBlock.bottom)) / 2;
-          else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BEARISH FVG') entry = Number(ict.activeFvgZone.bottom);
-          else entry = Math.min(Number(liq.majorResistance || px + risk), px + risk * 0.55);
-          if (Math.abs(entry - px) <= 0.40) orderType = 'SELL MARKET (SMC BOS)';
+          let cand = px;
+          if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB') cand = (Number(ict.activeOrderBlock.top) + Number(ict.activeOrderBlock.bottom)) / 2;
+          else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BEARISH FVG') cand = Number(ict.activeFvgZone.bottom);
+          else cand = Number(liq.majorResistance || px + maxLim);
+          entry = (Math.abs(cand - px) > maxLim && conf >= 80) ? px : Math.min(cand, px + maxLim);
+          if (Math.abs(entry - px) <= 0.45) orderType = 'SELL MARKET (SMC BOS)';
         }
-        conf = Math.min(95, 58 + (bos && bos.confirmed ? 14 : 0) + (obCount > 0 ? 10 : 0) + (fvgCount > 0 ? 8 : 0) + (sweepCount > 0 ? 5 : 0));
         reason = 'OB:' + obCount + ' • FVG:' + fvgCount + ' • ' + (liq.sweptLevel || (ict.marketStructure || 'SMC Structure'));
       } else if (stratKey === 'orderflow') {
         const buyPct = Number(hm.buyerPressurePct != null ? hm.buyerPressurePct : (hm.buyVolumePct || 50));
@@ -2203,47 +2208,62 @@ TELEGRAM_MIN_SCORE=90</pre>
         const pocVal = Number(hm.poc != null ? hm.poc : (hm.pocPrice || 0));
         const predDir = pred.bias || pred.direction || 'NEUTRAL';
         dir = (predDir === 'BULLISH' || (predDir === 'NEUTRAL' && buyPct >= 50)) ? 'LONG' : 'SHORT';
+        const maxLim = tf === '1h' ? 2.5 : (tf === '4h' ? 3.5 : (tf === '1d' ? 5.0 : 1.5));
+        const strongFlow = (dir === 'LONG' && buyPct >= 58) || (dir === 'SHORT' && sellPct >= 58);
         orderType = dir === 'LONG' ? 'BUY LIMIT (BUY WALL/POC)' : 'SELL LIMIT (SELL WALL/POC)';
-        if (dir === 'LONG') {
-          if (hm.nearestBuyWall && Number(hm.nearestBuyWall.price) > 0 && Number(hm.nearestBuyWall.price) < px) entry = Math.max(Number(hm.nearestBuyWall.price), px - risk * 0.75);
-          else if (pocVal > 0 && pocVal < px) entry = Math.max(pocVal, px - risk * 0.60);
+        if (strongFlow) {
+          entry = px;
+          orderType = dir === 'LONG' ? 'BUY MARKET (DELTA SURGE)' : 'SELL MARKET (DELTA SURGE)';
+        } else if (dir === 'LONG') {
+          if (hm.nearestBuyWall && Number(hm.nearestBuyWall.price) > 0 && Number(hm.nearestBuyWall.price) < px) entry = Math.max(Number(hm.nearestBuyWall.price), px - maxLim);
+          else if (pocVal > 0 && pocVal < px) entry = Math.max(pocVal, px - maxLim);
           if (Math.abs(entry - px) <= 0.45 && buyPct >= 54) orderType = 'BUY MARKET (DELTA SURGE)';
         } else {
-          if (hm.nearestSellWall && Number(hm.nearestSellWall.price) > 0 && Number(hm.nearestSellWall.price) > px) entry = Math.min(Number(hm.nearestSellWall.price), px + risk * 0.75);
-          else if (pocVal > 0 && pocVal > px) entry = Math.min(pocVal, px + risk * 0.60);
+          if (hm.nearestSellWall && Number(hm.nearestSellWall.price) > 0 && Number(hm.nearestSellWall.price) > px) entry = Math.min(Number(hm.nearestSellWall.price), px + maxLim);
+          else if (pocVal > 0 && pocVal > px) entry = Math.min(pocVal, px + maxLim);
           if (Math.abs(entry - px) <= 0.45 && sellPct >= 54) orderType = 'SELL MARKET (DELTA SURGE)';
         }
         conf = Math.min(95, Math.max(55, Number(pred.confidencePct != null ? pred.confidencePct : (pred.confidence || Math.round(Math.max(buyPct, sellPct))))));
         reason = 'Buy ' + buyPct.toFixed(0) + '% / Sell ' + sellPct.toFixed(0) + '% • POC ' + _fmtPx(pocVal) + ' • Tgt ' + _fmtPx(pred.targetPrice);
       } else if (stratKey === 'heatmap') {
         const bPct = Number(hm.buyerPressurePct != null ? hm.buyerPressurePct : 50);
+        const sPct = 100 - bPct;
         const isBull = pred.bias === 'BULLISH';
         const isBear = pred.bias === 'BEARISH';
         dir = isBull ? 'LONG' : (isBear ? 'SHORT' : (bPct >= 50 ? 'LONG' : 'SHORT'));
+        conf = Math.min(95, Math.max(55, Number(pred.confidencePct || 65)));
+        const maxLim = tf === '1h' ? 2.5 : (tf === '4h' ? 3.5 : (tf === '1d' ? 5.0 : 1.5));
         orderType = dir === 'LONG' ? 'BUY LIMIT (BUY WALL)' : 'SELL LIMIT (SELL WALL)';
-        if (dir === 'LONG' && hm.nearestBuyWall && Number(hm.nearestBuyWall.price) > 0 && Number(hm.nearestBuyWall.price) < px) {
-          entry = Math.max(Number(hm.nearestBuyWall.price), px - risk * 0.75);
+        if (conf >= 70 && ((dir === 'LONG' && bPct >= 58) || (dir === 'SHORT' && sPct >= 58))) {
+          entry = px;
+        } else if (dir === 'LONG' && hm.nearestBuyWall && Number(hm.nearestBuyWall.price) > 0 && Number(hm.nearestBuyWall.price) < px) {
+          entry = Math.max(Number(hm.nearestBuyWall.price), px - maxLim);
         } else if (dir === 'SHORT' && hm.nearestSellWall && Number(hm.nearestSellWall.price) > 0 && Number(hm.nearestSellWall.price) > px) {
-          entry = Math.min(Number(hm.nearestSellWall.price), px + risk * 0.75);
+          entry = Math.min(Number(hm.nearestSellWall.price), px + maxLim);
         }
         if (Math.abs(entry - px) <= 0.45) orderType = dir === 'LONG' ? 'BUY MARKET (MAGNET)' : 'SELL MARKET (MAGNET)';
-        conf = Math.min(95, Math.max(55, Number(pred.confidencePct || 65)));
         reason = (pred.headline || 'Thermal Wall Magnet') + ' • Tgt ' + _fmtPx(pred.targetPrice);
       } else {
         const ema50 = Number(d.ema50 || 0);
         const ema200 = Number(d.ema200 || 0);
         const rsi = Number(d.rsi14 || 50);
         const curPat = d.currentCandlePattern || {};
-        dir = (px >= ema50 && ema50 >= ema200) ? 'LONG' : ((px <= ema50 && ema50 <= ema200) ? 'SHORT' : (rsi >= 50 ? 'LONG' : 'SHORT'));
+        const strongBull = px >= ema50 && ema50 >= ema200 && ema50 > 0;
+        const strongBear = px <= ema50 && ema50 <= ema200 && ema50 > 0;
+        dir = strongBull ? 'LONG' : (strongBear ? 'SHORT' : (rsi >= 50 ? 'LONG' : 'SHORT'));
+        conf = Math.min(95, Math.max(55, Math.round(((c5.passedCount || 2) / 5) * 90)));
+        const maxLim = tf === '1h' ? 2.5 : (tf === '4h' ? 3.5 : (tf === '1d' ? 5.0 : 1.5));
         orderType = dir === 'LONG' ? 'BUY LIMIT (EMA 50)' : 'SELL LIMIT (EMA 50)';
-        if (dir === 'LONG') {
-          if (ema50 > 0 && ema50 < px) entry = Math.max(ema50, px - risk * 0.70);
+        if ((strongBull || strongBear) && conf >= 72) {
+          entry = px;
+          orderType = dir === 'LONG' ? 'BUY MARKET (EMA TREND)' : 'SELL MARKET (EMA TREND)';
+        } else if (dir === 'LONG') {
+          if (ema50 > 0 && ema50 < px) entry = Math.max(ema50, px - maxLim);
           if (curPat.bias === 'BULLISH' || Math.abs(entry - px) <= 0.45) orderType = 'BUY MARKET (' + (curPat.name || 'EMA') + ')';
         } else {
-          if (ema50 > 0 && ema50 > px) entry = Math.min(ema50, px + risk * 0.70);
+          if (ema50 > 0 && ema50 > px) entry = Math.min(ema50, px + maxLim);
           if (curPat.bias === 'BEARISH' || Math.abs(entry - px) <= 0.45) orderType = 'SELL MARKET (' + (curPat.name || 'EMA') + ')';
         }
-        conf = Math.min(95, Math.max(55, Math.round(((c5.passedCount || 2) / 5) * 90)));
         reason = 'EMA50 ' + _fmtPx(ema50) + ' • RSI ' + rsi.toFixed(1) + ' • ' + (curPat.name || 'Candle');
       }
 

@@ -220,21 +220,26 @@ def compute_strategy_signal(strat_key, tf, d, live_px):
         bull = ("UPTREND" in struct) or (cisd.get("direction") == "BULLISH") or (ob.get("type") == "BULLISH OB")
         bear = ("DOWNTREND" in struct) or (cisd.get("direction") == "BEARISH") or (ob.get("type") == "BEARISH OB")
         direction = "LONG" if (bull and not bear) else ("SHORT" if (bear and not bull) else ("LONG" if d.get("direction") == "LONG" else "SHORT"))
+        conf = min(95.0, 58.0 + (14.0 if bos.get("confirmed") else 0.0) + (10.0 if ob_cnt > 0 else 0.0) + (8.0 if fvg_cnt > 0 else 0.0) + (5.0 if swp_cnt > 0 else 0.0))
+        max_lim = 3.00 if tf == "1h" else (4.50 if tf == "4h" else 6.00)
         if direction == "LONG":
             if ob.get("type") == "BULLISH OB":
-                entry = (float(ob["top"]) + float(ob["bottom"])) / 2.0
+                cand = (float(ob["top"]) + float(ob["bottom"])) / 2.0
+                entry = px if abs(px - cand) > max_lim and conf >= 80.0 else max(cand, px - max_lim)
             elif fvg.get("type") == "BULLISH FVG":
-                entry = float(fvg["top"])
+                cand = float(fvg["top"])
+                entry = px if abs(px - cand) > max_lim and conf >= 80.0 else max(cand, px - max_lim)
             else:
-                entry = max(float(liq.get("majorSupport") or (px - risk)), px - risk * 0.55)
+                entry = px if conf >= 80.0 else max(float(liq.get("majorSupport") or (px - max_lim)), px - max_lim)
         else:
             if ob.get("type") == "BEARISH OB":
-                entry = (float(ob["top"]) + float(ob["bottom"])) / 2.0
+                cand = (float(ob["top"]) + float(ob["bottom"])) / 2.0
+                entry = px if abs(cand - px) > max_lim and conf >= 80.0 else min(cand, px + max_lim)
             elif fvg.get("type") == "BEARISH FVG":
-                entry = float(fvg["bottom"])
+                cand = float(fvg["bottom"])
+                entry = px if abs(cand - px) > max_lim and conf >= 80.0 else min(cand, px + max_lim)
             else:
-                entry = min(float(liq.get("majorResistance") or (px + risk)), px + risk * 0.55)
-        conf = min(95.0, 58.0 + (14.0 if bos.get("confirmed") else 0.0) + (10.0 if ob_cnt > 0 else 0.0) + (8.0 if fvg_cnt > 0 else 0.0) + (5.0 if swp_cnt > 0 else 0.0))
+                entry = px if conf >= 80.0 else min(float(liq.get("majorResistance") or (px + max_lim)), px + max_lim)
         reason = f"OB:{ob_cnt} FVG:{fvg_cnt} SWP:{swp_cnt}"
 
     elif strat_key == "orderflow":
@@ -245,30 +250,38 @@ def compute_strategy_signal(strat_key, tf, d, live_px):
         direction = "LONG" if (pred_dir == "BULLISH" or (pred_dir == "NEUTRAL" and buy_pct >= 50.0)) else "SHORT"
         bw = hm.get("nearestBuyWall") or {}
         sw = hm.get("nearestSellWall") or {}
-        if direction == "LONG":
+        max_lim = 2.50 if tf == "1h" else (3.50 if tf == "4h" else 5.00)
+        strong_flow = (direction == "LONG" and buy_pct >= 58.0) or (direction == "SHORT" and sell_pct >= 58.0)
+        if strong_flow:
+            entry = px  # Instant Market activation on strong institutional Buy/Sell volume dominance (>=58%)
+        elif direction == "LONG":
             if bw.get("price") and float(bw["price"]) < px:
-                entry = max(float(bw["price"]), px - risk * 0.75)
+                entry = max(float(bw["price"]), px - max_lim)
             elif poc > 0 and poc < px:
-                entry = max(poc, px - risk * 0.60)
+                entry = max(poc, px - max_lim)
         else:
             if sw.get("price") and float(sw["price"]) > px:
-                entry = min(float(sw["price"]), px + risk * 0.75)
+                entry = min(float(sw["price"]), px + max_lim)
             elif poc > 0 and poc > px:
-                entry = min(poc, px + risk * 0.60)
+                entry = min(poc, px + max_lim)
         conf = min(95.0, max(55.0, float(pred.get("confidencePct") if pred.get("confidencePct") is not None else max(buy_pct, sell_pct))))
         reason = f"B:{buy_pct:.0f}%/S:{sell_pct:.0f}% POC:{poc:.1f}"
 
     elif strat_key == "heatmap":
         buy_pct = float(hm.get("buyerPressurePct") if hm.get("buyerPressurePct") is not None else 50.0)
+        sell_pct = 100.0 - buy_pct
         pred_dir = str(pred.get("bias") or "NEUTRAL")
         direction = "LONG" if pred_dir == "BULLISH" else ("SHORT" if pred_dir == "BEARISH" else ("LONG" if buy_pct >= 50.0 else "SHORT"))
+        conf = min(95.0, max(55.0, float(pred.get("confidencePct") or 65.0)))
         bw = hm.get("nearestBuyWall") or {}
         sw = hm.get("nearestSellWall") or {}
-        if direction == "LONG" and bw.get("price") and float(bw["price"]) < px:
-            entry = max(float(bw["price"]), px - risk * 0.75)
+        max_lim = 2.50 if tf == "1h" else (3.50 if tf == "4h" else 5.00)
+        if conf >= 70.0 and ((direction == "LONG" and buy_pct >= 58.0) or (direction == "SHORT" and sell_pct >= 58.0)):
+            entry = px
+        elif direction == "LONG" and bw.get("price") and float(bw["price"]) < px:
+            entry = max(float(bw["price"]), px - max_lim)
         elif direction == "SHORT" and sw.get("price") and float(sw["price"]) > px:
-            entry = min(float(sw["price"]), px + risk * 0.75)
-        conf = min(95.0, max(55.0, float(pred.get("confidencePct") or 65.0)))
+            entry = min(float(sw["price"]), px + max_lim)
         reason = f"Magnet:{pred.get('bias', 'NEUTRAL')}"
 
     else:  # priceaction
@@ -276,17 +289,22 @@ def compute_strategy_signal(strat_key, tf, d, live_px):
         ema200 = float(d.get("ema200") or 0.0)
         rsi = float(d.get("rsi14") or 50.0)
         pat = d.get("currentCandlePattern") or {}
-        if px >= ema50 and ema50 >= ema200 and ema50 > 0:
+        conf = min(95.0, max(55.0, round((float(c5.get("passedCount", 2)) / 5.0) * 90.0)))
+        strong_bull = px >= ema50 and ema50 >= ema200 and ema50 > 0
+        strong_bear = px <= ema50 and ema50 <= ema200 and ema50 > 0
+        if strong_bull:
             direction = "LONG"
-        elif px <= ema50 and ema50 <= ema200 and ema50 > 0:
+        elif strong_bear:
             direction = "SHORT"
         else:
             direction = "LONG" if rsi >= 50.0 else "SHORT"
-        if direction == "LONG" and ema50 > 0 and ema50 < px:
-            entry = max(ema50, px - risk * 0.70)
+        max_lim = 2.50 if tf == "1h" else (3.50 if tf == "4h" else 5.00)
+        if (strong_bull or strong_bear) and conf >= 72.0:
+            entry = px
+        elif direction == "LONG" and ema50 > 0 and ema50 < px:
+            entry = max(ema50, px - max_lim)
         elif direction == "SHORT" and ema50 > 0 and ema50 > px:
-            entry = min(ema50, px + risk * 0.70)
-        conf = min(95.0, max(55.0, round((float(c5.get("passedCount", 2)) / 5.0) * 90.0)))
+            entry = min(ema50, px + max_lim)
         reason = f"EMA50:{ema50:.1f} RSI:{rsi:.0f} {pat.get('name', '')}"
 
     # Activation check: live price tapped/crossed the entry zone (within $0.55)
