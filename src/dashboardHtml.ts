@@ -2258,6 +2258,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function _pushStrategyActiveToTelegram(rowKey, stratName, tf, e, act) {
       if (!act || e.conf < 65) return;
+      if (!['1h', '4h', '1d'].includes(String(tf || '').toLowerCase())) return;
       const pushKey = rowKey + '_' + act.dir;
       const last = window.__stratTgPushed[pushKey] || 0;
       if (Date.now() - last < 30 * 60 * 1000) return;

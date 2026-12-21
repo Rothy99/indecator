@@ -888,6 +888,7 @@ app.post('/api/telegram/broadcast', async (c: any) => {
 // Per-Strategy Activated Telegram Alert Helper + Deduplication (30-min cooldown per strategy+tf+dir)
 const strategyAlertSentCache = new Map<string, number>();
 const STRATEGY_ALERT_COOLDOWN_MS = 30 * 60 * 1000;
+const ALLOWED_STRATEGY_TG_TFS = new Set(['1h', '4h', '1d']);
 
 async function pushStrategyActivatedTelegram(payload: {
   strategy: string;
@@ -906,8 +907,13 @@ async function pushStrategyActivatedTelegram(payload: {
   const cfg = getTelegramStatus();
   if (!cfg.enabled) return { success: false, skipped: true, reason: 'Telegram disabled' };
 
+  const tfLow = String(payload.timeframe || '').toLowerCase();
+  if (!ALLOWED_STRATEGY_TG_TFS.has(tfLow)) {
+    return { success: false, skipped: true, reason: 'Only 1H, 4H, 1D strategy alerts enabled' };
+  }
+
   const dirNorm = payload.direction === 'LONG' || payload.direction === 'BUY' ? 'BUY' : 'SELL';
-  const tfUp = String(payload.timeframe || '15m').toUpperCase();
+  const tfUp = tfLow.toUpperCase();
   const sym = String(payload.symbol || 'XAUUSD').toUpperCase();
   const key = `${payload.strategy}|${sym}|${tfUp}|${dirNorm}`;
   const now = Date.now();
@@ -1194,8 +1200,8 @@ async function runAutonomousTelegramScanner() {
         }
       }
 
-      // 4b. PUSH PER-STRATEGY ACTIVATED ALERTS (ICT + SNR, SMC, Order Flow, Heatmap, Price Action)
-      try {
+      // 4b. PUSH PER-STRATEGY ACTIVATED ALERTS (1H, 4H, 1D ONLY — ICT + SNR, SMC, Order Flow, Heatmap, Price Action)
+      if (ALLOWED_STRATEGY_TG_TFS.has(tf)) try {
         const px = Number(analysis.currentPrice || 0);
         if (px > 0) {
           const tfRiskMap: Record<string, number> = { '1m': 1.5, '5m': 2.8, '15m': 4.8, '1h': 7.5, '4h': 11.0, '1d': 16.0 };
