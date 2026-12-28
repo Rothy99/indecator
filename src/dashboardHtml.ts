@@ -2402,21 +2402,9 @@ TELEGRAM_MIN_SCORE=90</pre>
     window.__stratTgPushed = {};
 
     function _pushStrategyActiveToTelegram(rowKey, stratName, tf, d, e, act) {
-      if (!act || !d) return;
-      if (!['15m', '1h', '4h', '1d'].includes(String(tf || '').toLowerCase())) return;
-      const c5p = Number((d.confirmation5 && d.confirmation5.passedCount) || 0);
-      const grade = String(d.setupGrade || d.grade || '').toUpperCase();
-      if (c5p < 5 || grade !== 'A+') return;
-      const ict = d.ictStructure || {};
-      const liq = d.liquidityLevels || {};
-      const hm = d.volumeHeatmap || {};
-      const hi = Number(ict.lastSwingHigh || liq.majorResistance || 0);
-      const lo = Number(ict.lastSwingLow || liq.majorSupport || 0);
-      const pdPct = hi > lo ? Math.max(0, Math.min(100, ((e.px - lo) / (hi - lo)) * 100)) : 50;
-      const bPct = Number(hm.buyerPressurePct != null ? hm.buyerPressurePct : 50);
-      const sPct = 100 - bPct;
-      if (act.dir === 'LONG' && (pdPct > 68 || sPct >= 62)) return;
-      if (act.dir === 'SHORT' && (pdPct < 32 || bPct >= 62)) return;
+      if (!act || !d || !e || e.dir === 'NO_TRADE') return;
+      if (!['15m', '1h', '4h'].includes(String(tf || '').toLowerCase())) return;
+      if (Number(e.conf || 0) < 68) return;
 
       const pushKey = rowKey + '_' + act.dir;
       const last = window.__stratTgPushed[pushKey] || 0;
@@ -2435,7 +2423,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           stopLoss: act.sl,
           tp1: act.tp1,
           tp2: act.tp2,
-          confidence: Math.min(96, Math.round(e.conf || 92)),
+          confidence: Math.min(96, Math.round(e.conf || 75)),
           confirmed100: true,
           reason: e.reason,
         }),

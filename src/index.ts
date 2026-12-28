@@ -1083,10 +1083,10 @@ async function pushStrategyActivatedTelegram(payload: {
 
   const tfLow = String(payload.timeframe || '').toLowerCase();
   if (!ALLOWED_STRATEGY_TG_TFS.has(tfLow)) {
-    return { success: false, skipped: true, reason: 'Only 1H, 4H, 1D strategy alerts enabled' };
+    return { success: false, skipped: true, reason: 'Only 15M, 1H, 4H, 1D strategy alerts enabled' };
   }
-  if (!payload.confirmed100) {
-    return { success: false, skipped: true, reason: 'Only 100% confirmed (5/5 + Grade A+ + Anti-SL gates) alerts enabled' };
+  if (Number(payload.confidence || 0) < 68) {
+    return { success: false, skipped: true, reason: 'Confidence below 68% threshold' };
   }
 
   const dirNorm = payload.direction === 'LONG' || payload.direction === 'BUY' ? 'BUY' : 'SELL';
@@ -1110,11 +1110,11 @@ async function pushStrategyActivatedTelegram(payload: {
   const esc = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   const html = [
-    `⚡ <b>CONFIRMED SETUP — ${esc(payload.strategy)}</b>`,
+    `⚡ <b>ENTRY ACTIVATED — ${esc(payload.strategy)}</b>`,
     `━━━━━━━━━━━━━━━━━━━━`,
-    `🪙 <b>${esc(sym)}</b> | ⏱ <b>${esc(tfUp)}</b> | ✅ <b>5/5 • Grade A+</b>`,
+    `🪙 <b>${esc(sym)}</b> | ⏱ <b>${esc(tfUp)}</b>`,
     `${dirIcon} • <code>${esc(payload.orderType || 'ACTIVE')}</code>`,
-    `📊 <b>Strategy:</b> ${esc(payload.strategy)} (<b>${Math.min(96, Math.round(Number(payload.confidence || 92)))}% Calibrated Conf</b>)`,
+    `📊 <b>Strategy:</b> ${esc(payload.strategy)} (<b>${Math.min(96, Math.round(Number(payload.confidence || 75)))}% Conf</b>)`,
     ``,
     `📍 <b>Entry:</b> <code>$${entry.toFixed(2)}</code>`,
     `🛑 <b>SL:</b> <code>$${sl.toFixed(2)}</code> (-$${risk.toFixed(2)})`,
@@ -1380,8 +1380,8 @@ async function runAutonomousTelegramScanner() {
         }
       }
 
-      // 4b. PUSH PER-STRATEGY ACTIVATED ALERTS (1H, 4H, 1D ONLY + STRICT 100% CONFIRMATION: 5/5 + Grade A+ + Anti-SL Gates)
-      if (ALLOWED_STRATEGY_TG_TFS.has(tf) && (analysis.confirmation5?.passedCount ?? 0) === 5 && analysis.setupGrade === 'A+') try {
+      // 4b. PUSH PER-STRATEGY ACTIVATED ALERTS IMMEDIATELY (15M, 1H, 4H — All 6 Strategies, >= 68% Conf)
+      if (ALLOWED_STRATEGY_TG_TFS.has(tf)) try {
         const px = Number(analysis.currentPrice || 0);
         if (px > 0) {
           const tfRiskMap: Record<string, number> = { '1m': 1.5, '5m': 2.8, '15m': 4.8, '1h': 7.5, '4h': 11.0, '1d': 16.0 };
@@ -1516,12 +1516,7 @@ async function runAutonomousTelegramScanner() {
           }
 
           for (const sc of stratChecks) {
-            const hmBuyC = Number(hm.buyerPressurePct ?? 50);
-            const hmSellC = 100 - hmBuyC;
-            const pdOk = (sc.dir === 'LONG' && pdPct <= 68) || (sc.dir === 'SHORT' && pdPct >= 32);
-            const hmOk = (sc.dir === 'LONG' && hmSellC < 62) || (sc.dir === 'SHORT' && hmBuyC < 62);
-            if (!pdOk || !hmOk) continue;
-
+            if (sc.conf < 68) continue;
             const sl = sc.dir === 'LONG' ? sc.entry - risk : sc.entry + risk;
             const tp1 = sc.dir === 'LONG' ? sc.entry + risk * 2 : sc.entry - risk * 2;
             const tp2 = sc.dir === 'LONG' ? sc.entry + risk * 3 : sc.entry - risk * 3;
@@ -1535,7 +1530,7 @@ async function runAutonomousTelegramScanner() {
               stopLoss: sl,
               tp1,
               tp2,
-              confidence: 95,
+              confidence: Math.min(96, Math.round(sc.conf)),
               reason: sc.reason,
               confirmed100: true,
             });
