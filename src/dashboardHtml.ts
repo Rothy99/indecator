@@ -889,6 +889,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <button id="btnViewIct" onclick="setMtfView('ict')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-black bg-amber-400 text-slate-950 transition shadow-sm">
               🎯 ICT + SNR
             </button>
+            <button id="btnViewTbs" onclick="setMtfView('tbs')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-cyan-300 hover:text-white transition">
+              📐 TBS
+            </button>
             <button id="btnViewSmc" onclick="setMtfView('smc')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-slate-400 hover:text-white transition">
               🏛️ SMC
             </button>
@@ -923,6 +926,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       <!-- STRATEGY TAB 1: 🎯 ICT (7-Element Institutional Checklist + Premium/Discount + Killzones) -->
       <div id="tabIctContainer" class="space-y-3.5">
         <div class="text-xs text-slate-400 mono py-3">Loading live ICT institutional analysis...</div>
+      </div>
+
+      <!-- STRATEGY TAB 1B: 📐 TBS (Trend, Break of Structure & Supply/Demand Top-Down Workflow) -->
+      <div id="tabTbsContainer" class="space-y-3.5 hidden">
+        <div class="text-xs text-slate-400 mono py-3">Loading live TBS (Trend, BOS &amp; Supply/Demand) analysis...</div>
       </div>
 
       <!-- STRATEGY TAB 2: 🏛️ SMC (BOS/CHoCH Structure + Order Blocks + Breakers + FVG + BSL/SSL Liquidity) -->
@@ -2033,13 +2041,13 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     try {
       const savedMode = localStorage.getItem('indecator_view_mode');
-      if (savedMode && ['activated', 'entrytable', 'ict', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(savedMode)) {
+      if (savedMode && ['activated', 'entrytable', 'ict', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(savedMode)) {
         mtfViewMode = savedMode;
       }
     } catch {}
 
     function setMtfView(mode) {
-      if (!['activated', 'entrytable', 'ict', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(mode)) {
+      if (!['activated', 'entrytable', 'ict', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(mode)) {
         mode = 'ict';
       }
       mtfViewMode = mode;
@@ -2048,6 +2056,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         activated: document.getElementById('tabActivatedContainer'),
         entrytable: document.getElementById('tabEntryTableContainer'),
         ict: document.getElementById('tabIctContainer'),
+        tbs: document.getElementById('tabTbsContainer'),
         smc: document.getElementById('tabSmcContainer'),
         orderflow: document.getElementById('tabOrderflowContainer'),
         heatmap: document.getElementById('tabHeatmapContainer'),
@@ -2058,6 +2067,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         activated: document.getElementById('btnViewActivated'),
         entrytable: document.getElementById('btnViewEntryTable'),
         ict: document.getElementById('btnViewIct'),
+        tbs: document.getElementById('btnViewTbs'),
         smc: document.getElementById('btnViewSmc'),
         orderflow: document.getElementById('btnViewOrderflow'),
         heatmap: document.getElementById('btnViewHeatmap'),
@@ -2081,7 +2091,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       if (window.__lastMtfPayload) {
         if (mode === 'heatmap') renderHeatmapTab(window.__lastMtfPayload);
-        else if (['activated', 'entrytable', 'ict', 'smc', 'orderflow', 'priceaction'].includes(mode)) renderStrategyTabs(window.__lastMtfPayload);
+        else if (['activated', 'entrytable', 'ict', 'tbs', 'smc', 'orderflow', 'priceaction'].includes(mode)) renderStrategyTabs(window.__lastMtfPayload);
       }
     }
 
@@ -2217,6 +2227,35 @@ TELEGRAM_MIN_SCORE=90</pre>
         const flowBonus = ((dir === 'LONG' && buyPct >= 56) || (dir === 'SHORT' && sellPct >= 56)) ? 8 : (((dir === 'LONG' && sellPct >= 62) || (dir === 'SHORT' && buyPct >= 62)) ? -10 : 0);
         conf = Math.min(96, Math.max(45, baseConf + flowBonus));
         reason = c7.passedCount + '/7 ICT • ' + snrTag + ' • PD:' + pdPct.toFixed(0) + '% • B:' + buyPct.toFixed(0) + '% • S:' + _fmtPx(majSup) + ' / R:' + _fmtPx(majRes);
+      } else if (stratKey === 'tbs') {
+        // TBS — Trend (EMA 50/200 + HH/HL or LH/LL), Break of Structure (BOS/CHoCH), & Supply/Demand Pullback
+        const ema50 = Number(d.ema50 || 0);
+        const ema200 = Number(d.ema200 || 0);
+        const struct = String(ict.marketStructure || '');
+        const bos = sm.activeBos || null;
+        const curPat = d.currentCandlePattern || {};
+        const trendUp = struct.includes('UPTREND') || (px > ema50 && ema50 > ema200 && ema50 > 0);
+        const trendDn = struct.includes('DOWNTREND') || (px < ema50 && ema50 < ema200 && ema50 > 0);
+        dir = trendUp && !trendDn ? 'LONG' : (trendDn && !trendUp ? 'SHORT' : (d.direction === 'LONG' ? 'LONG' : 'SHORT'));
+        const maxLim = tf === '1h' ? 3.0 : (tf === '4h' ? 4.5 : (tf === '1d' ? 6.0 : 1.8));
+        const demZone = Number(liq.majorSupport || 0);
+        const supZone = Number(liq.majorResistance || 0);
+        const paOk = (dir === 'LONG' && curPat.bias === 'BULLISH') || (dir === 'SHORT' && curPat.bias === 'BEARISH');
+        const bosOk = !!(bos && bos.confirmed) || ((sm.bosList || []).length > 0);
+        orderType = dir === 'LONG' ? 'BUY LIMIT (TBS DEMAND)' : 'SELL LIMIT (TBS SUPPLY)';
+        if (dir === 'LONG') {
+          let cand = demZone > 0 && demZone < px ? demZone + 0.25 : (ema50 > 0 && ema50 < px ? ema50 : px - maxLim * 0.6);
+          if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB' && Number(ict.activeOrderBlock.top) <= px) cand = Number(ict.activeOrderBlock.top);
+          entry = Math.max(cand, px - maxLim);
+          if ((bosOk && paOk) || Math.abs(entry - px) <= 0.55) { entry = px; orderType = 'BUY MARKET (TBS BOS+PA)'; }
+        } else {
+          let cand = supZone > 0 && supZone > px ? supZone - 0.25 : (ema50 > 0 && ema50 > px ? ema50 : px + maxLim * 0.6);
+          if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB' && Number(ict.activeOrderBlock.bottom) >= px) cand = Number(ict.activeOrderBlock.bottom);
+          entry = Math.min(cand, px + maxLim);
+          if ((bosOk && paOk) || Math.abs(entry - px) <= 0.55) { entry = px; orderType = 'SELL MARKET (TBS BOS+PA)'; }
+        }
+        conf = Math.min(96, 52 + ((trendUp || trendDn) ? 16 : 0) + (bosOk ? 14 : 0) + (paOk ? 10 : 0) + ((sm.orderBlocks || []).length > 0 ? 4 : 0));
+        reason = 'Trend:' + (trendUp ? 'UP' : (trendDn ? 'DN' : 'MIX')) + ' • ' + (bosOk ? 'BOS✓' : 'Wait BOS') + ' • S/D:' + _fmtPx(dir === 'LONG' ? demZone : supZone) + ' • PA:' + (curPat.name || 'Bar');
       } else if (stratKey === 'smc') {
         const bos = sm.activeBos || null;
         const cisd = sm.activeCisd || null;
@@ -2408,6 +2447,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
       const defs = [
         ['ict', '🎯 ICT + SNR', 'bg-amber-400/15 text-amber-300 border-amber-400/35'],
+        ['tbs', '📐 TBS', 'bg-cyan-400/15 text-cyan-300 border-cyan-400/35'],
         ['smc', '🏛️ SMC', 'bg-sky-400/15 text-sky-300 border-sky-400/35'],
         ['orderflow', '🌊 Order Flow', 'bg-emerald-400/15 text-emerald-300 border-emerald-400/35'],
         ['heatmap', '🔥 Heatmap', 'bg-orange-400/15 text-orange-300 border-orange-400/35'],
@@ -2489,6 +2529,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
       const defs = [
         ['ict', 'btnViewIct', '🎯 ICT + SNR'],
+        ['tbs', 'btnViewTbs', '📐 TBS'],
         ['smc', 'btnViewSmc', '🏛️ SMC'],
         ['orderflow', 'btnViewOrderflow', '🌊 Order Flow'],
         ['heatmap', 'btnViewHeatmap', '🔥 Heatmap'],
@@ -2606,6 +2647,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       const tfs = window.__entryTableTfs === 'ALL' ? ['1m', '5m', '15m', '1h', '4h', '1d'] : ['1h', '4h', '1d'];
       const defs = [
         ['ict', '🎯 ICT + SNR', 'bg-amber-400/15 text-amber-300 border-amber-400/35'],
+        ['tbs', '📐 TBS', 'bg-cyan-400/15 text-cyan-300 border-cyan-400/35'],
         ['smc', '🏛️ SMC', 'bg-sky-400/15 text-sky-300 border-sky-400/35'],
         ['orderflow', '🌊 Order Flow', 'bg-emerald-400/15 text-emerald-300 border-emerald-400/35'],
         ['heatmap', '🔥 Heatmap', 'bg-orange-400/15 text-orange-300 border-orange-400/35'],
@@ -2782,6 +2824,81 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' + (itemsHtml || '<div class="text-xs text-slate-500">Waiting for ICT + SNR data...</div>') + '</div>'
           + '</div></div>'
           + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">' + mtfIctHtml + '</div>';
+      }
+
+      // 1B. 📐 TBS (TREND, BREAK OF STRUCTURE & SUPPLY/DEMAND) STRATEGY TAB
+      const tbsEl = document.getElementById('tabTbsContainer');
+      if (tbsEl) {
+        const d4h = mtf.timeframes['4h'] || {};
+        const d1h = mtf.timeframes['1h'] || {};
+        const d15 = mtf.timeframes['15m'] || {};
+        const d5m = mtf.timeframes['5m'] || {};
+        const tbsTop = _computeStrategyEntry('tbs', activeTf, r);
+        const tbsEntryCard = tbsTop
+          ? _buildStrategyEntryCard('tbs', '📐 TBS (Trend + BOS + S/D)', activeTf, px, tbsTop.dir, tbsTop.orderType, tbsTop.entry, tbsTop.sl, tbsTop.tp1, tbsTop.tp2, tbsTop.conf, tbsTop.reason)
+          : '';
+
+        // Top-Down TBS Workflow Steps (H4 -> H1 -> H1 S/D -> M15 Pullback -> M15 BOS/PA -> M5 Refine & Lot Sizing)
+        const h4Struct = String((d4h.ictStructure && d4h.ictStructure.marketStructure) || 'TRANSITION');
+        const h4Dir = h4Struct.includes('UPTREND') ? 'BULLISH' : (h4Struct.includes('DOWNTREND') ? 'BEARISH' : (Number(d4h.price) >= Number(d4h.ema50) ? 'BULLISH' : 'BEARISH'));
+        const h1Struct = String((d1h.ictStructure && d1h.ictStructure.marketStructure) || 'TRANSITION');
+        const h1Dir = h1Struct.includes('UPTREND') ? 'BULLISH' : (h1Struct.includes('DOWNTREND') ? 'BEARISH' : (Number(d1h.price) >= Number(d1h.ema50) ? 'BULLISH' : 'BEARISH'));
+        const h1Aligned = h1Dir === h4Dir;
+
+        const h1Liq = d1h.liquidityLevels || {};
+        const h1Sup = Number(h1Liq.majorResistance || 0);
+        const h1Dem = Number(h1Liq.majorSupport || 0);
+        const m15Px = Number(d15.price || px || 0);
+        const m15Ema50 = Number(d15.ema50 || 0);
+        const m15PullbackOk = (h4Dir === 'BULLISH' && ((h1Dem > 0 && Math.abs(m15Px - h1Dem) <= 6.0) || (m15Ema50 > 0 && Math.abs(m15Px - m15Ema50) <= 4.0)))
+          || (h4Dir === 'BEARISH' && ((h1Sup > 0 && Math.abs(h1Sup - m15Px) <= 6.0) || (m15Ema50 > 0 && Math.abs(m15Px - m15Ema50) <= 4.0)));
+        const m15Sm = d15.smartMoney || {};
+        const m15BosOk = !!((m15Sm.activeBos && m15Sm.activeBos.confirmed) || (m15Sm.bosList || []).length > 0);
+        const m15Pat = d15.currentCandlePattern || {};
+        const m15PaOk = (h4Dir === 'BULLISH' && m15Pat.bias === 'BULLISH') || (h4Dir === 'BEARISH' && m15Pat.bias === 'BEARISH');
+        const m5Pat = d5m.currentCandlePattern || {};
+
+        const riskUsd = tbsTop ? tbsTop.risk : 5.0;
+        const lot1000 = Math.max(0.01, Math.round((10.0 / Math.max(1.0, riskUsd * 100)) * 100) / 100); // 1% of $1000 = $10
+        const lot500 = Math.max(0.01, Math.round((5.0 / Math.max(1.0, riskUsd * 100)) * 100) / 100);   // 1% of $500 = $5
+
+        const wfSteps = [
+          { n: '1', tf: 'H4', title: 'Major Direction', ok: true, val: h4Dir + ' (' + (h4Struct.includes('UP') ? 'HH+HL' : (h4Struct.includes('DOWN') ? 'LH+LL' : 'EMA')) + ')' },
+          { n: '2', tf: 'H1', title: 'Confirm Trend', ok: h1Aligned, val: h1Aligned ? ('ALIGNED ' + h1Dir) : ('MIXED (' + h1Dir + ')') },
+          { n: '3', tf: 'H1', title: 'Supply / Demand', ok: h1Sup > 0 && h1Dem > 0, val: 'S:' + _fmtPx(h1Sup) + ' / D:' + _fmtPx(h1Dem) },
+          { n: '4', tf: 'M15', title: 'Pullback to Zone', ok: m15PullbackOk, val: m15PullbackOk ? 'IN PULLBACK ZONE' : 'Waiting Retrace' },
+          { n: '5', tf: 'M15', title: 'BOS / Rejection', ok: m15BosOk || m15PaOk, val: (m15BosOk ? 'BOS✓ ' : '') + (m15Pat.name || 'Scanning') },
+          { n: '6', tf: 'M5', title: 'Refine & 1% Risk', ok: true, val: (m5Pat.name || 'Ready') + ' • 1% Lot: ' + lot1000.toFixed(2) + 'L ($1k)' },
+        ];
+        const wfHtml = wfSteps.map((s) => {
+          return '<button onclick="switchTimeframe(\\'' + (s.tf === 'H4' ? '4h' : (s.tf === 'H1' ? '1h' : (s.tf === 'M15' ? '15m' : '5m'))) + '\\')" class="text-left rounded-lg border p-2.5 transition ' + (s.ok ? 'border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/15' : 'border-slate-800 bg-slate-900/70 hover:border-slate-700') + '">'
+            + '<div class="flex items-center justify-between mono text-[10px] font-black"><span class="text-cyan-300">' + s.n + '. ' + s.tf + ' • ' + s.title + '</span><span class="px-1.5 py-0.2 rounded text-[9px] ' + (s.ok ? 'bg-emerald-400 text-slate-950' : 'bg-slate-800 text-slate-400') + '">' + (s.ok ? 'PASS' : 'WAIT') + '</span></div>'
+            + '<div class="text-[11px] font-bold text-white mono mt-1 truncate">' + s.val + '</div>'
+            + '</button>';
+        }).join('');
+
+        const ictA = r.ictStructure || {};
+        const smA = r.smartMoney || {};
+        const liqA = r.liquidityLevels || {};
+        const patA = r.currentCandlePattern || {};
+
+        tbsEl.innerHTML = ''
+          + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
+          + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-cyan-400 text-slate-950 font-black text-[10px] mono uppercase">📐 TBS — TREND, BREAK OF STRUCTURE &amp; SUPPLY/DEMAND</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + (h4Dir === 'BULLISH' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : 'bg-rose-500/15 text-rose-300 border-rose-500/35') + '">H4 BIAS: ' + h4Dir + '</span></div>'
+          + tfBar + '</div>'
+          + tbsEntryCard
+          + '<div class="rounded-xl border border-slate-800 bg-slate-950/85 p-3 space-y-2">'
+          + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-cyan-300 uppercase mono">🧭 Live Top-Down TBS Trading Workflow (H4 ➔ H1 ➔ M15 ➔ M5)</span><span class="text-[10px] text-slate-400 mono">Click any step to open that timeframe</span></div>'
+          + '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">' + wfHtml + '</div>'
+          + '</div>'
+          + _buildStrategyEntryListTable('tbs', '📐 TBS (Trend + BOS + S/D)', mtf, activeTf)
+          + '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">'
+          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1"><div class="text-[10px] font-black text-cyan-300 uppercase mono">1. Market Structure</div><div class="text-xs font-black text-white">' + (ictA.marketStructure || 'Analyzing...') + '</div><div class="text-[10px] mono text-slate-400">EMA50: ' + _fmtPx(r.ema50) + ' • EMA200: ' + _fmtPx(r.ema200) + '</div></div>'
+          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1"><div class="text-[10px] font-black text-cyan-300 uppercase mono">2. BOS &amp; CHoCH</div><div class="text-xs font-black text-white">' + (smA.activeBos && smA.activeBos.confirmed ? ('BOS @ ' + _fmtPx(smA.activeBos.brokenLevel)) : ((smA.bosList || []).length + ' BOS / ' + (smA.mssList || []).length + ' CHoCH')) + '</div><div class="text-[10px] mono text-slate-400">Candle-close confirmation</div></div>'
+          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1"><div class="text-[10px] font-black text-cyan-300 uppercase mono">3. Supply &amp; Demand</div><div class="text-[11px] font-black text-rose-300 mono">Supply: ' + _fmtPx(liqA.majorResistance) + '</div><div class="text-[11px] font-black text-emerald-300 mono">Demand: ' + _fmtPx(liqA.majorSupport) + '</div><div class="text-[10px] text-slate-400 truncate">' + (liqA.sweptLevel || 'Watching liquidity sweeps') + '</div></div>'
+          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1"><div class="text-[10px] font-black text-cyan-300 uppercase mono">4. Price Action</div><div class="text-xs font-black text-white">' + (patA.name || 'Standard Candle') + '</div><div class="text-[10px] mono text-amber-300">' + (patA.bias || 'NEUTRAL') + ' • ' + (ictA.candleConfirmation || 'Waiting Rejection') + '</div></div>'
+          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1"><div class="text-[10px] font-black text-cyan-300 uppercase mono">5. Risk (1% Rule)</div><div class="text-[11px] font-black text-emerald-300 mono">$1k Acct: ' + lot1000.toFixed(2) + 'L | $500: ' + lot500.toFixed(2) + 'L</div><div class="text-[10px] mono text-slate-400">SL Risk: $' + riskUsd.toFixed(2) + ' • Target 1:2 / 1:3</div></div>'
+          + '</div>';
       }
 
       // 2. 🏛️ SMC (SMART MONEY CONCEPTS) TAB
@@ -9069,7 +9186,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         togglePriceLines();
       } else if (key === 'T') {
         e.preventDefault();
-        const modes = ['activated', 'entrytable', 'ict', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'];
+        const modes = ['activated', 'entrytable', 'ict', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'];
         const nextIdx = (modes.indexOf(mtfViewMode) + 1) % modes.length;
         setMtfView(modes[nextIdx]);
         showToast('📑 Tab: ' + modes[nextIdx].toUpperCase());
