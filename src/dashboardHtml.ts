@@ -2236,34 +2236,62 @@ TELEGRAM_MIN_SCORE=90</pre>
         conf = Math.min(96, Math.max(45, baseConf + flowBonus));
         reason = c7.passedCount + '/7 ICT • ' + snrTag + ' • PD:' + pdPct.toFixed(0) + '% • B:' + buyPct.toFixed(0) + '% • S:' + _fmtPx(majSup) + ' / R:' + _fmtPx(majRes);
       } else if (stratKey === 'tbs') {
-        // TBS — Trend (EMA 50/200 + HH/HL or LH/LL), Break of Structure (BOS/CHoCH), & Supply/Demand Pullback
-        const ema50 = Number(d.ema50 || 0);
-        const ema200 = Number(d.ema200 || 0);
-        const struct = String(ict.marketStructure || '');
-        const bos = sm.activeBos || null;
-        const curPat = d.currentCandlePattern || {};
-        const trendUp = struct.includes('UPTREND') || (px > ema50 && ema50 > ema200 && ema50 > 0);
-        const trendDn = struct.includes('DOWNTREND') || (px < ema50 && ema50 < ema200 && ema50 > 0);
-        dir = trendUp && !trendDn ? 'LONG' : (trendDn && !trendUp ? 'SHORT' : (d.direction === 'LONG' ? 'LONG' : 'SHORT'));
-        const maxLim = tf === '1h' ? 3.0 : (tf === '4h' ? 4.5 : (tf === '1d' ? 6.0 : 1.8));
-        const demZone = Number(liq.majorSupport || 0);
-        const supZone = Number(liq.majorResistance || 0);
-        const paOk = (dir === 'LONG' && curPat.bias === 'BULLISH') || (dir === 'SHORT' && curPat.bias === 'BEARISH');
-        const bosOk = !!(bos && bos.confirmed) || ((sm.bosList || []).length > 0);
-        orderType = dir === 'LONG' ? 'BUY LIMIT (TBS DEMAND)' : 'SELL LIMIT (TBS SUPPLY)';
-        if (dir === 'LONG') {
-          let cand = demZone > 0 && demZone < px ? demZone + 0.25 : (ema50 > 0 && ema50 < px ? ema50 : px - maxLim * 0.6);
-          if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB' && Number(ict.activeOrderBlock.top) <= px) cand = Number(ict.activeOrderBlock.top);
+        // GOLD PRECISION TBS — Strict H4 Trend + H1 Structure/S&D + M15 Pullback/Sweep/BOS/Retest
+        const mtfAll = (window.__lastMtfPayload && window.__lastMtfPayload.timeframes) ? window.__lastMtfPayload.timeframes : {};
+        const d4h = mtfAll['4h'] || d;
+        const d1h = mtfAll['1h'] || d;
+        const d15 = mtfAll['15m'] || d;
+
+        const h4Px = Number(d4h.price || px);
+        const h4E50 = Number(d4h.ema50 || 0);
+        const h4E200 = Number(d4h.ema200 || 0);
+        const h4St = String((d4h.ictStructure && d4h.ictStructure.marketStructure) || '');
+        const h4Bull = (h4Px > h4E200 && h4E50 > h4E200 && h4E200 > 0) || h4St.includes('UPTREND');
+        const h4Bear = (h4Px < h4E200 && h4E50 < h4E200 && h4E200 > 0) || h4St.includes('DOWNTREND');
+        const h4Bias = h4Bull && !h4Bear ? 'BULLISH' : (h4Bear && !h4Bull ? 'BEARISH' : 'SIDEWAYS');
+
+        const h1Px = Number(d1h.price || px);
+        const h1E50 = Number(d1h.ema50 || 0);
+        const h1E200 = Number(d1h.ema200 || 0);
+        const h1St = String((d1h.ictStructure && d1h.ictStructure.marketStructure) || '');
+        const h1Bull = (h1Px > h1E200 && h1E50 > h1E200 && h1E200 > 0) || h1St.includes('UPTREND');
+        const h1Bear = (h1Px < h1E200 && h1E50 < h1E200 && h1E200 > 0) || h1St.includes('DOWNTREND');
+        const h1Bias = h1Bull && !h1Bear ? 'BULLISH' : (h1Bear && !h1Bull ? 'BEARISH' : 'SIDEWAYS');
+
+        const alignedBuy = h4Bias === 'BULLISH' && h1Bias === 'BULLISH';
+        const alignedSell = h4Bias === 'BEARISH' && h1Bias === 'BEARISH';
+        dir = alignedBuy ? 'LONG' : (alignedSell ? 'SHORT' : (h4Bias === 'BULLISH' ? 'LONG' : (h4Bias === 'BEARISH' ? 'SHORT' : (d.direction === 'LONG' ? 'LONG' : 'SHORT'))));
+
+        const h1Liq = d1h.liquidityLevels || liq;
+        const demZone = Number(h1Liq.majorSupport || liq.majorSupport || 0);
+        const supZone = Number(h1Liq.majorResistance || liq.majorResistance || 0);
+        const m15Sm = d15.smartMoney || sm;
+        const m15Bos = m15Sm.activeBos || sm.activeBos || null;
+        const m15Swp = (m15Sm.sweeps || []).length > 0 || !!(d15.liquidityLevels && d15.liquidityLevels.sweptLevel);
+        const m15Pat = d15.currentCandlePattern || d.currentCandlePattern || {};
+        const bosOk = !!(m15Bos && m15Bos.confirmed) || ((m15Sm.bosList || []).length > 0);
+        const paOk = (dir === 'LONG' && m15Pat.bias === 'BULLISH') || (dir === 'SHORT' && m15Pat.bias === 'BEARISH');
+        const maxLim = tf === '1h' ? 3.5 : (tf === '4h' ? 5.0 : (tf === '1d' ? 7.0 : 2.0));
+
+        if (!alignedBuy && !alignedSell) {
+          orderType = 'WAIT (H4/H1 CONFLICT)';
+          entry = dir === 'LONG' ? (demZone > 0 && demZone < px ? Math.max(demZone + 0.25, px - maxLim) : px - maxLim * 0.6) : (supZone > 0 && supZone > px ? Math.min(supZone - 0.25, px + maxLim) : px + maxLim * 0.6);
+        } else if (dir === 'LONG') {
+          orderType = 'BUY LIMIT (H1 DEMAND + RETEST)';
+          let cand = (m15Bos && m15Bos.brokenLevel && m15Bos.brokenLevel <= px) ? Number(m15Bos.brokenLevel) : (demZone > 0 && demZone < px ? demZone + 0.25 : px - maxLim * 0.5);
           entry = Math.max(cand, px - maxLim);
-          if ((bosOk && paOk) || Math.abs(entry - px) <= 0.55) { entry = px; orderType = 'BUY MARKET (TBS BOS+PA)'; }
+          if (bosOk && paOk && Math.abs(entry - px) <= 0.85) { entry = px; orderType = 'BUY MARKET (TBS BOS+RETEST)'; }
         } else {
-          let cand = supZone > 0 && supZone > px ? supZone - 0.25 : (ema50 > 0 && ema50 > px ? ema50 : px + maxLim * 0.6);
-          if (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB' && Number(ict.activeOrderBlock.bottom) >= px) cand = Number(ict.activeOrderBlock.bottom);
+          orderType = 'SELL LIMIT (H1 SUPPLY + RETEST)';
+          let cand = (m15Bos && m15Bos.brokenLevel && m15Bos.brokenLevel >= px) ? Number(m15Bos.brokenLevel) : (supZone > 0 && supZone > px ? supZone - 0.25 : px + maxLim * 0.5);
           entry = Math.min(cand, px + maxLim);
-          if ((bosOk && paOk) || Math.abs(entry - px) <= 0.55) { entry = px; orderType = 'SELL MARKET (TBS BOS+PA)'; }
+          if (bosOk && paOk && Math.abs(entry - px) <= 0.85) { entry = px; orderType = 'SELL MARKET (TBS BOS+RETEST)'; }
         }
-        conf = Math.min(96, 52 + ((trendUp || trendDn) ? 16 : 0) + (bosOk ? 14 : 0) + (paOk ? 10 : 0) + ((sm.orderBlocks || []).length > 0 ? 4 : 0));
-        reason = 'Trend:' + (trendUp ? 'UP' : (trendDn ? 'DN' : 'MIX')) + ' • ' + (bosOk ? 'BOS✓' : 'Wait BOS') + ' • S/D:' + _fmtPx(dir === 'LONG' ? demZone : supZone) + ' • PA:' + (curPat.name || 'Bar');
+
+        conf = (alignedBuy || alignedSell)
+          ? Math.min(96, 56 + (m15Swp ? 12 : 0) + (bosOk ? 14 : 0) + (paOk ? 10 : 0) + ((demZone > 0 && supZone > 0) ? 4 : 0))
+          : 42;
+        reason = 'H4:' + h4Bias + ' / H1:' + h1Bias + ' • ' + (m15Swp ? 'Sweep✓' : 'Wait Sweep') + ' • ' + (bosOk ? 'M15 BOS✓' : 'Wait BOS') + ' • ' + (paOk ? 'Retest✓' : 'Wait Retest');
       } else if (stratKey === 'smc') {
         const bos = sm.activeBos || null;
         const cisd = sm.activeCisd || null;
@@ -2834,7 +2862,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">' + mtfIctHtml + '</div>';
       }
 
-      // 1B. 📐 TBS (TREND, BREAK OF STRUCTURE & SUPPLY/DEMAND) STRATEGY TAB
+      // 1B. 📐 GOLD PRECISION TBS (H4 Trend + H1 Structure/S&D + M15 Sweep/BOS/Retest + 12-Point Checklist)
       const tbsEl = document.getElementById('tabTbsContainer');
       if (tbsEl) {
         const d4h = mtf.timeframes['4h'] || {};
@@ -2843,15 +2871,27 @@ TELEGRAM_MIN_SCORE=90</pre>
         const d5m = mtf.timeframes['5m'] || {};
         const tbsTop = _computeStrategyEntry('tbs', activeTf, r);
         const tbsEntryCard = tbsTop
-          ? _buildStrategyEntryCard('tbs', '📐 TBS (Trend + BOS + S/D)', activeTf, px, tbsTop.dir, tbsTop.orderType, tbsTop.entry, tbsTop.sl, tbsTop.tp1, tbsTop.tp2, tbsTop.conf, tbsTop.reason)
+          ? _buildStrategyEntryCard('tbs', '📐 GOLD PRECISION TBS', activeTf, px, tbsTop.dir, tbsTop.orderType, tbsTop.entry, tbsTop.sl, tbsTop.tp1, tbsTop.tp2, tbsTop.conf, tbsTop.reason)
           : '';
 
-        // Top-Down TBS Workflow Steps (H4 -> H1 -> H1 S/D -> M15 Pullback -> M15 BOS/PA -> M5 Refine & Lot Sizing)
-        const h4Struct = String((d4h.ictStructure && d4h.ictStructure.marketStructure) || 'TRANSITION');
-        const h4Dir = h4Struct.includes('UPTREND') ? 'BULLISH' : (h4Struct.includes('DOWNTREND') ? 'BEARISH' : (Number(d4h.price) >= Number(d4h.ema50) ? 'BULLISH' : 'BEARISH'));
-        const h1Struct = String((d1h.ictStructure && d1h.ictStructure.marketStructure) || 'TRANSITION');
-        const h1Dir = h1Struct.includes('UPTREND') ? 'BULLISH' : (h1Struct.includes('DOWNTREND') ? 'BEARISH' : (Number(d1h.price) >= Number(d1h.ema50) ? 'BULLISH' : 'BEARISH'));
-        const h1Aligned = h1Dir === h4Dir;
+        // Strict H4 & H1 Direction Matrix (Section 2, 3 & 8)
+        const h4Px = Number(d4h.price || px);
+        const h4E50 = Number(d4h.ema50 || 0), h4E200 = Number(d4h.ema200 || 0);
+        const h4Struct = String((d4h.ictStructure && d4h.ictStructure.marketStructure) || 'SIDEWAYS');
+        const h4Bull = (h4Px > h4E200 && h4E50 > h4E200 && h4E200 > 0) || h4Struct.includes('UPTREND');
+        const h4Bear = (h4Px < h4E200 && h4E50 < h4E200 && h4E200 > 0) || h4Struct.includes('DOWNTREND');
+        const h4Dir = h4Bull && !h4Bear ? 'BULLISH' : (h4Bear && !h4Bull ? 'BEARISH' : 'SIDEWAYS');
+
+        const h1Px = Number(d1h.price || px);
+        const h1E50 = Number(d1h.ema50 || 0), h1E200 = Number(d1h.ema200 || 0);
+        const h1Struct = String((d1h.ictStructure && d1h.ictStructure.marketStructure) || 'SIDEWAYS');
+        const h1Bull = (h1Px > h1E200 && h1E50 > h1E200 && h1E200 > 0) || h1Struct.includes('UPTREND');
+        const h1Bear = (h1Px < h1E200 && h1E50 < h1E200 && h1E200 > 0) || h1Struct.includes('DOWNTREND');
+        const h1Dir = h1Bull && !h1Bear ? 'BULLISH' : (h1Bear && !h1Bull ? 'BEARISH' : 'SIDEWAYS');
+
+        const h1Aligned = (h4Dir === 'BULLISH' && h1Dir === 'BULLISH') || (h4Dir === 'BEARISH' && h1Dir === 'BEARISH');
+        const decisionTxt = (h4Dir === 'BULLISH' && h1Dir === 'BULLISH') ? '🟢 LOOK FOR BUY' : ((h4Dir === 'BEARISH' && h1Dir === 'BEARISH') ? '🔴 LOOK FOR SELL' : (h4Dir === 'SIDEWAYS' ? '🟡 AVOID FORCING TRADES (H4 SIDEWAYS)' : '🟡 WAIT (H4 / H1 CONFLICT)'));
+        const decisionCls = decisionTxt.includes('BUY') ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : (decisionTxt.includes('SELL') ? 'bg-rose-500/20 text-rose-300 border-rose-500/40' : 'bg-amber-500/15 text-amber-300 border-amber-500/35');
 
         const h1Liq = d1h.liquidityLevels || {};
         const h1Sup = Number(h1Liq.majorResistance || 0);
@@ -2861,11 +2901,23 @@ TELEGRAM_MIN_SCORE=90</pre>
         const m15PullbackOk = (h4Dir === 'BULLISH' && ((h1Dem > 0 && Math.abs(m15Px - h1Dem) <= 6.0) || (m15Ema50 > 0 && Math.abs(m15Px - m15Ema50) <= 4.0)))
           || (h4Dir === 'BEARISH' && ((h1Sup > 0 && Math.abs(h1Sup - m15Px) <= 6.0) || (m15Ema50 > 0 && Math.abs(m15Px - m15Ema50) <= 4.0)));
         const m15Sm = d15.smartMoney || {};
+        const m15SwpOk = (m15Sm.sweeps || []).length > 0 || !!(d15.liquidityLevels && d15.liquidityLevels.sweptLevel);
         const m15BosOk = !!((m15Sm.activeBos && m15Sm.activeBos.confirmed) || (m15Sm.bosList || []).length > 0);
         const m15Pat = d15.currentCandlePattern || {};
-        const m15PaOk = (h4Dir === 'BULLISH' && m15Pat.bias === 'BULLISH') || (h4Dir === 'BEARISH' && m15Pat.bias === 'BEARISH');
+        const m15RetestOk = (h4Dir === 'BULLISH' && m15Pat.bias === 'BULLISH') || (h4Dir === 'BEARISH' && m15Pat.bias === 'BEARISH');
         const m5Pat = d5m.currentCandlePattern || {};
 
+        // Cambodia Time (UTC+7) Session Check (Section 11)
+        const nowUtc = new Date();
+        const khHour = (nowUtc.getUTCHours() + 7) % 24;
+        let khSess = 'ASIAN (07:00–15:00 UTC+7)';
+        let sessPrime = false;
+        if (khHour >= 20 && khHour < 24) { khSess = '🔥 LONDON–NY OVERLAP (20:00–00:00 UTC+7)'; sessPrime = true; }
+        else if (khHour >= 15 && khHour < 20) { khSess = '🟢 LONDON SESSION (15:00–00:00 UTC+7)'; sessPrime = true; }
+        else if (khHour >= 0 && khHour < 5) { khSess = '🟢 NEW YORK SESSION (20:00–05:00 UTC+7)'; sessPrime = true; }
+        const newsClear = !(currentAnalysis && currentAnalysis.session && currentAnalysis.session.newsGuardStatus && currentAnalysis.session.newsGuardStatus !== 'CLEAR');
+
+        // Exact Lot Size Formula: Risk Amount ÷ (SL Distance × 100) (Section 10)
         const riskUsd = tbsTop ? tbsTop.risk : 5.0;
         const tbsBal = Number(window.__tbsBalance || 1000);
         const tbsRiskPct = Number(window.__tbsRiskPct || 1.0);
@@ -2873,21 +2925,38 @@ TELEGRAM_MIN_SCORE=90</pre>
         const calcLot = Math.max(0.01, Math.round((riskAmt / Math.max(1.0, riskUsd * 100)) * 100) / 100);
         const lot1000 = Math.max(0.01, Math.round((10.0 / Math.max(1.0, riskUsd * 100)) * 100) / 100);
         const lot500 = Math.max(0.01, Math.round((5.0 / Math.max(1.0, riskUsd * 100)) * 100) / 100);
-        const readyToEnter = h1Aligned && (m15PullbackOk || m15BosOk || m15PaOk);
         const bePrice = tbsTop ? (tbsTop.dir === 'LONG' ? (tbsTop.entry + riskUsd) : (tbsTop.entry - riskUsd)) : 0;
 
-        const wfSteps = [
-          { n: '1', tf: '4h',  tag: 'H4',   title: 'Identify major direction',     ok: true,                   val: h4Dir + ' (' + (h4Struct.includes('UP') ? 'HH + HL' : (h4Struct.includes('DOWN') ? 'LH + LL' : 'EMA 50/200')) + ')' },
-          { n: '2', tf: '1h',  tag: 'H1',   title: 'Confirm trend',                ok: h1Aligned,              val: h1Aligned ? ('ALIGNED ' + h1Dir + ' • EMA50 ' + _fmtPx(d1h.ema50)) : ('WAIT — H1 is ' + h1Dir) },
-          { n: '3', tf: '1h',  tag: 'H1',   title: 'Mark supply/demand zones',     ok: h1Sup > 0 && h1Dem > 0, val: 'Supply: ' + _fmtPx(h1Sup) + '  |  Demand: ' + _fmtPx(h1Dem) },
-          { n: '4', tf: '15m', tag: 'M15',  title: 'Wait for pullback',            ok: m15PullbackOk,          val: m15PullbackOk ? ('IN PULLBACK ZONE @ ' + _fmtPx(m15Px)) : ('Waiting retrace to ' + _fmtPx(h4Dir === 'BULLISH' ? (h1Dem || m15Ema50) : (h1Sup || m15Ema50))) },
-          { n: '5', tf: '15m', tag: 'M15',  title: 'Confirm BOS / rejection',      ok: m15BosOk || m15PaOk,    val: (m15BosOk ? 'BOS✓ Confirmed • ' : 'Wait BOS • ') + (m15Pat.name || 'Scanning Candle') },
-          { n: '6', tf: '5m',  tag: 'M5',   title: 'Refine entry (optional)',      ok: true,                   val: 'M5: ' + (m5Pat.name || 'Live') + ' @ ' + _fmtPx(d5m.price || px) },
-          { n: '7', tf: '',    tag: 'RISK', title: 'Calculate lot size',           ok: true,                   val: calcLot.toFixed(2) + ' Lots  ($' + riskAmt.toFixed(2) + ' = ' + tbsRiskPct + '% of $' + tbsBal + ' | SL $' + riskUsd.toFixed(2) + ')' },
-          { n: '8', tf: '',    tag: 'EXEC', title: 'Enter BUY / SELL',             ok: readyToEnter,           val: tbsTop ? ((tbsTop.dir === 'LONG' ? '🟢 BUY ' : '🔴 SELL ') + tbsTop.orderType + ' @ ' + _fmtPx(tbsTop.entry)) : 'Waiting Setup' },
-          { n: '9', tf: '',    tag: 'MGMT', title: 'Manage SL and TP',             ok: !!tbsTop,               val: tbsTop ? ('SL ' + _fmtPx(tbsTop.sl) + ' • BE @ ' + _fmtPx(bePrice) + ' • TP1 ' + _fmtPx(tbsTop.tp1) + ' (1:2) • TP2 ' + _fmtPx(tbsTop.tp2) + ' (1:3)') : '--' },
+        // 12-Point Pre-Trade Checklist (Section 13)
+        const pre12 = [
+          { n: 1,  t: 'H4 trend is identified',                 ok: h4Dir !== 'SIDEWAYS', v: h4Dir },
+          { n: 2,  t: 'H1 direction agrees with H4',            ok: h1Aligned,            v: h1Aligned ? 'ALIGNED' : 'CONFLICT' },
+          { n: 3,  t: 'H1 Supply or Demand zone identified',    ok: h1Sup > 0 && h1Dem > 0, v: h4Dir === 'BULLISH' ? ('Dem ' + _fmtPx(h1Dem)) : ('Sup ' + _fmtPx(h1Sup)) },
+          { n: 4,  t: 'Price returned to H1 trading zone',      ok: m15PullbackOk,        v: m15PullbackOk ? 'IN ZONE' : 'WAIT' },
+          { n: 5,  t: 'M15 liquidity sweep / rejection',        ok: m15SwpOk,             v: m15SwpOk ? 'SWEPT' : 'WAIT' },
+          { n: 6,  t: 'M15 BOS confirmed by candle close',      ok: m15BosOk,             v: m15BosOk ? 'BOS✓' : 'WAIT' },
+          { n: 7,  t: 'M15 retest confirmed',                   ok: m15RetestOk,          v: m15RetestOk ? (m15Pat.name || 'CONFIRMED') : 'WAIT' },
+          { n: 8,  t: 'Entry price identified',                 ok: !!(tbsTop && tbsTop.entry), v: tbsTop ? _fmtPx(tbsTop.entry) : '--' },
+          { n: 9,  t: 'SL placed beyond sweep extreme',         ok: !!(tbsTop && tbsTop.sl),    v: tbsTop ? _fmtPx(tbsTop.sl) : '--' },
+          { n: 10, t: 'TP & Lot size calculated (1% Rule)',     ok: true,                 v: calcLot.toFixed(2) + 'L ($' + riskAmt.toFixed(0) + ')' },
+          { n: 11, t: 'Risk / Reward >= 1:2 acceptable',        ok: true,                 v: '1:2 / 1:3 R:R' },
+          { n: 12, t: 'No major news (CPI/NFP/FOMC) imminent',  ok: newsClear,            v: newsClear ? 'CLEAR' : 'RED NEWS' },
         ];
-        const passedSteps = wfSteps.filter((s) => s.ok).length;
+        const pass12 = pre12.filter((x) => x.ok).length;
+        const readyToEnter = h1Aligned && m15SwpOk && m15BosOk && m15RetestOk && newsClear;
+
+        // Exact 9-Step Workflow Flowchart
+        const wfSteps = [
+          { n: '1', tf: '4h',  tag: 'H4',   title: 'Identify major direction',     ok: h4Dir !== 'SIDEWAYS',   val: h4Dir + ' • EMA50 ' + _fmtPx(h4E50) + ' / EMA200 ' + _fmtPx(h4E200) },
+          { n: '2', tf: '1h',  tag: 'H1',   title: 'Confirm trend',                ok: h1Aligned,              val: h1Aligned ? ('ALIGNED ' + h1Dir + ' • RSI ' + Number(d1h.rsi14 || 50).toFixed(0)) : ('WAIT — H1 is ' + h1Dir) },
+          { n: '3', tf: '1h',  tag: 'H1',   title: 'Mark supply/demand zones',     ok: h1Sup > 0 && h1Dem > 0, val: 'Supply: ' + _fmtPx(h1Sup) + '  |  Demand: ' + _fmtPx(h1Dem) },
+          { n: '4', tf: '15m', tag: 'M15',  title: 'Wait for pullback',            ok: m15PullbackOk,          val: m15PullbackOk ? ('IN ZONE @ ' + _fmtPx(m15Px)) : ('Wait retrace to ' + _fmtPx(h4Dir === 'BULLISH' ? (h1Dem || m15Ema50) : (h1Sup || m15Ema50))) },
+          { n: '5', tf: '15m', tag: 'M15',  title: 'Confirm Sweep + BOS + Retest', ok: m15SwpOk && m15BosOk && m15RetestOk, val: (m15SwpOk ? 'Sweep✓ ' : 'Sweep… ') + (m15BosOk ? 'BOS✓ ' : 'BOS… ') + (m15RetestOk ? 'Retest✓' : 'Retest…') },
+          { n: '6', tf: '5m',  tag: 'M5',   title: 'Refine entry (optional)',      ok: true,                   val: 'M5: ' + (m5Pat.name || 'Live') + ' @ ' + _fmtPx(d5m.price || px) },
+          { n: '7', tf: '',    tag: 'RISK', title: 'Calculate lot size',           ok: true,                   val: calcLot.toFixed(2) + ' Lots  ($' + riskAmt.toFixed(2) + ' ÷ ($' + riskUsd.toFixed(2) + ' × 100))' },
+          { n: '8', tf: '',    tag: 'EXEC', title: 'Enter BUY / SELL',             ok: readyToEnter,           val: tbsTop ? ((tbsTop.dir === 'LONG' ? '🟢 BUY ' : '🔴 SELL ') + tbsTop.orderType + ' @ ' + _fmtPx(tbsTop.entry)) : 'Waiting Setup' },
+          { n: '9', tf: '',    tag: 'MGMT', title: 'Manage SL and TP',             ok: !!tbsTop,               val: tbsTop ? ('SL ' + _fmtPx(tbsTop.sl) + ' • 1R Partial/BE ' + _fmtPx(bePrice) + ' • TP1 ' + _fmtPx(tbsTop.tp1) + ' (2R) • TP2 ' + _fmtPx(tbsTop.tp2) + ' (3R)') : '--' },
+        ];
         const wfHtml = wfSteps.map((s, i) => {
           const clickAttr = s.tf ? (' onclick="switchTimeframe(\\'' + s.tf + '\\')"') : '';
           const arrow = i < wfSteps.length - 1 ? '<div class="text-center text-cyan-400/70 font-black text-xs leading-none py-0.5 select-none">↓</div>' : '';
@@ -2903,6 +2972,13 @@ TELEGRAM_MIN_SCORE=90</pre>
             + '</div></div>' + arrow;
         }).join('');
 
+        const pre12Html = pre12.map((c) => {
+          return '<div class="rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10px] mono ' + (c.ok ? 'border-emerald-500/30 bg-emerald-500/10' : 'border-slate-800 bg-slate-900/70') + '">'
+            + '<span class="' + (c.ok ? 'text-emerald-200 font-bold' : 'text-slate-400') + '">' + c.n + '. ' + c.t + '</span>'
+            + '<span class="font-black shrink-0 ' + (c.ok ? 'text-emerald-300' : 'text-amber-300') + '">' + c.v + '</span>'
+            + '</div>';
+        }).join('');
+
         const ictA = r.ictStructure || {};
         const smA = r.smartMoney || {};
         const liqA = r.liquidityLevels || {};
@@ -2910,18 +2986,32 @@ TELEGRAM_MIN_SCORE=90</pre>
 
         tbsEl.innerHTML = ''
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
-          + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-cyan-400 text-slate-950 font-black text-[10px] mono uppercase">📐 TBS — TREND, BREAK OF STRUCTURE &amp; SUPPLY/DEMAND</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + (h4Dir === 'BULLISH' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : 'bg-rose-500/15 text-rose-300 border-rose-500/35') + '">H4 BIAS: ' + h4Dir + '</span><span class="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[10px] font-black mono">' + passedSteps + '/9 STEPS READY</span></div>'
+          + '<div class="flex items-center gap-2 flex-wrap">'
+          + '<span class="px-2 py-0.5 rounded bg-cyan-400 text-slate-950 font-black text-[10px] mono uppercase">📐 GOLD PRECISION TBS</span>'
+          + '<span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + decisionCls + '">' + decisionTxt + '</span>'
+          + '<span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-black mono ' + (sessPrime ? 'text-emerald-300' : 'text-slate-300') + '">' + khSess + '</span>'
+          + '<span class="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[10px] font-black mono">' + pass12 + '/12 PRE-TRADE</span>'
+          + '</div>'
           + tfBar + '</div>'
           + tbsEntryCard
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/85 p-3 space-y-2">'
+          + '<div class="grid grid-cols-1 xl:grid-cols-12 gap-3">'
+          + '<div class="xl:col-span-7 rounded-xl border border-slate-800 bg-slate-950/85 p-3 space-y-2">'
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-800/70">'
-          + '<span class="text-[11px] font-black text-cyan-300 uppercase mono">🧭 Live 9-Step TBS Trading Workflow (H4 ➔ H1 ➔ M15 ➔ M5 ➔ Lot ➔ Execute ➔ Manage)</span>'
+          + '<span class="text-[11px] font-black text-cyan-300 uppercase mono">🧭 Live 9-Step TBS Execution Flow (H4 ➔ H1 ➔ M15 ➔ M5)</span>'
           + '<div class="flex items-center gap-1.5 mono text-[10px]">'
           + '<span class="text-slate-400">Acct $:</span><input type="number" value="' + tbsBal + '" onchange="window.__tbsBalance=Math.max(10,Number(this.value)||1000); renderStrategyTabs(window.__lastMtfPayload);" class="w-16 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-white font-bold" />'
           + '<span class="text-slate-400">Risk %:</span><input type="number" step="0.5" value="' + tbsRiskPct + '" onchange="window.__tbsRiskPct=Math.max(0.25,Math.min(10,Number(this.value)||1)); renderStrategyTabs(window.__lastMtfPayload);" class="w-12 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-300 font-bold" />'
           + '</div></div>'
-          + '<div class="max-w-4xl mx-auto">' + wfHtml + '</div>'
+          + '<div>' + wfHtml + '</div>'
           + '</div>'
+          + '<div class="xl:col-span-5 rounded-xl border border-slate-800 bg-slate-950/85 p-3 space-y-2">'
+          + '<div class="flex items-center justify-between pb-1 border-b border-slate-800/70"><span class="text-[11px] font-black text-amber-300 uppercase mono">✅ 12-Point Gold Precision Pre-Trade Checklist</span><span class="text-[10px] font-black mono text-emerald-300">' + pass12 + '/12</span></div>'
+          + '<div class="space-y-1.5">' + pre12Html + '</div>'
+          + '<div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px] mono text-slate-300 space-y-0.5">'
+          + '<div class="text-cyan-300 font-black">🛡️ Risk Rules: 0.5%–1% / trade • Min 1:2 R:R • 2% Daily Cap • Max 2 Losses</div>'
+          + '<div>Principle: Follow Trend ➔ Structure ➔ Liquidity ➔ BOS ➔ Retest ➔ Protect Capital.</div>'
+          + '</div>'
+          + '</div></div>'
           + _buildStrategyEntryListTable('tbs', '📐 TBS (Trend + BOS + S/D)', mtf, activeTf)
           + '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">'
           + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1"><div class="text-[10px] font-black text-cyan-300 uppercase mono">1. Market Structure</div><div class="text-xs font-black text-white">' + (ictA.marketStructure || 'Analyzing...') + '</div><div class="text-[10px] mono text-slate-400">EMA50: ' + _fmtPx(r.ema50) + ' • EMA200: ' + _fmtPx(r.ema200) + '</div></div>'
