@@ -2396,7 +2396,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function _pushStrategyActiveToTelegram(rowKey, stratName, tf, d, e, act) {
       if (!act || !d) return;
-      if (!['1h', '4h', '1d'].includes(String(tf || '').toLowerCase())) return;
+      if (!['15m', '1h', '4h', '1d'].includes(String(tf || '').toLowerCase())) return;
       const c5p = Number((d.confirmation5 && d.confirmation5.passedCount) || 0);
       const grade = String(d.setupGrade || d.grade || '').toUpperCase();
       if (c5p < 5 || grade !== 'A+') return;

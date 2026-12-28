@@ -888,7 +888,7 @@ app.post('/api/telegram/broadcast', async (c: any) => {
 // Per-Strategy Activated Telegram Alert Helper + Deduplication (30-min cooldown per strategy+tf+dir)
 const strategyAlertSentCache = new Map<string, number>();
 const STRATEGY_ALERT_COOLDOWN_MS = 30 * 60 * 1000;
-const ALLOWED_STRATEGY_TG_TFS = new Set(['1h', '4h', '1d']);
+const ALLOWED_STRATEGY_TG_TFS = new Set(['15m', '1h', '4h', '1d']);
 
 async function pushStrategyActivatedTelegram(payload: {
   strategy: string;
@@ -1085,12 +1085,14 @@ async function runAutonomousTelegramScanner() {
     const allowedTfs = Array.from(new Set([...scanBase, ...(cfg.allowedTimeframes || [])]))
       .filter((t): t is SupportedTimeframe => ALL_TIMEFRAMES.includes(t as SupportedTimeframe));
     const scanTfs: SupportedTimeframe[] = allowedTfs.length > 0 ? allowedTfs : scanBase;
+    const tfAnalysesMap: Record<string, any> = {};
 
     for (const tf of scanTfs) {
       const { candles, source } = await getMarketCandles(symbol, tf);
       if (!candles || candles.length === 0) continue;
       const silverCandles = await getSilverCandles(tf);
       const analysis = analyzeGoldCandles(candles, tf, source, symbol, silverCandles);
+      tfAnalysesMap[tf] = analysis;
       const qm = analysis.scoringMatrix;
       const ts = analysis.tradeSetup;
       const lz = ts?.lockedZone;
@@ -1245,6 +1247,27 @@ async function runAutonomousTelegramScanner() {
               entry: ictEntry,
               conf: ictConf,
               reason: `${c7.passedCount}/7 ICT • ${pdPct >= 55 ? 'PREMIUM' : pdPct <= 45 ? 'DISCOUNT' : 'EQ'} (${pdPct.toFixed(0)}%) • S:$${Number(liq?.majorSupport || 0).toFixed(2)} / R:$${Number(liq?.majorResistance || 0).toFixed(2)}`,
+            });
+          }
+
+          // 1b. GOLD PRECISION TBS (Trend + BOS + Supply/Demand)
+          const tbsE50 = Number(analysis.indicators?.ema50 || 0);
+          const tbsE200 = Number(analysis.indicators?.ema200 || 0);
+          const tbsBull = (px > tbsE200 && tbsE50 > tbsE200 && tbsE200 > 0) || (ict?.marketStructure || '').includes('UPTREND');
+          const tbsBear = (px < tbsE200 && tbsE50 < tbsE200 && tbsE200 > 0) || (ict?.marketStructure || '').includes('DOWNTREND');
+          const tbsBos = Boolean(sm?.activeBos?.confirmed || (sm?.bosList || []).length > 0);
+          const tbsSwp = Boolean((sm?.sweeps || []).length > 0 || liq?.sweptLevel);
+          const tbsPat = analysis.currentCandlePattern;
+          const tbsDir: 'LONG' | 'SHORT' | null = tbsBull && !tbsBear ? 'LONG' : (tbsBear && !tbsBull ? 'SHORT' : null);
+          const tbsRetestOk = Boolean(tbsDir && ((tbsDir === 'LONG' && tbsPat?.bias === 'BULLISH') || (tbsDir === 'SHORT' && tbsPat?.bias === 'BEARISH')));
+          if (tbsDir && tbsBos && tbsSwp && tbsRetestOk) {
+            stratChecks.push({
+              strategy: '📐 GOLD PRECISION TBS',
+              dir: tbsDir,
+              orderType: tbsDir === 'LONG' ? 'BUY MARKET (TBS BOS+RETEST)' : 'SELL MARKET (TBS BOS+RETEST)',
+              entry: px,
+              conf: 100,
+              reason: `Trend ${tbsDir === 'LONG' ? 'BULL' : 'BEAR'} • Sweep✓ • BOS✓ • Retest (${tbsPat?.name || 'Candle'}) • S:$${Number(liq?.majorSupport || 0).toFixed(2)} / R:$${Number(liq?.majorResistance || 0).toFixed(2)}`,
             });
           }
 
