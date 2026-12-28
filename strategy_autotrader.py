@@ -37,7 +37,7 @@ if sys.platform == "win32":
 
 EXPECTED_ACCOUNT = 184115373
 SYMBOL = "XAUUSD"
-TIMEFRAMES = ["1h", "4h", "1d"]
+TIMEFRAMES = ["15m", "1h", "4h"]
 LOCAL_API_BASE = os.environ.get("INDECATOR_LOCAL_BASE", "http://127.0.0.1:3000")
 CLOUD_API_BASE = os.environ.get("INDECATOR_CLOUD_BASE", "https://indecator-lke5.vercel.app")
 
@@ -53,6 +53,7 @@ ANY_ACCOUNT = "--any-account" in sys.argv
 
 STRATEGIES = [
     {"key": "ict",         "name": "ICT+SNR",    "tag": "ICT", "magic": 992701},
+    {"key": "tbs",         "name": "GoldTBS",    "tag": "TBS", "magic": 992706},
     {"key": "smc",         "name": "SMC",        "tag": "SMC", "magic": 992702},
     {"key": "orderflow",   "name": "OrderFlow",  "tag": "OF",  "magic": 992703},
     {"key": "heatmap",     "name": "Heatmap",    "tag": "HM",  "magic": 992704},
@@ -60,11 +61,12 @@ STRATEGIES = [
 ]
 ALL_MAGICS = {s["magic"] for s in STRATEGIES}
 
-MIN_CONF_PCT = 65.0
-MAX_CONCURRENT_POS = 15          # Up to 15 positions (5 strategies x 3 TFs: 1h, 4h, 1d)
+MIN_CONF_PCT = 68.0
+MAX_CONCURRENT_POS = 12          # Up to 12 concurrent positions across all 6 strategies (15M, 1H, 4H)
 SLOT_COOLDOWN_SEC = 10 * 60      # 10-min cooldown per Strategy+TF after opening/closing
 MAX_SPREAD_USD = 0.65            # Spread guard ($0.65 max on XAUUSDc)
-DAILY_MAX_LOSS_PCT = 0.10        # 10% daily loss circuit breaker
+DAILY_MAX_LOSS_PCT = 0.02        # 2% daily loss limit (Centralized Risk Engine)
+MAX_CONSEC_LOSSES = 2            # 2-consecutive-loss circuit breaker
 FAST_LOOP_SEC = 0.25             # 4x/sec Auto-BE & Trailing Stop management
 POLL_API_SEC = 3.0               # Fetch /api/mtf every 3 seconds
 
@@ -145,15 +147,15 @@ def fetch_mtf_payload():
     return None, "OFFLINE"
 
 
-def compute_strategy_signal(strat_key, tf, d, live_px):
-    """Mirrors the exact 5-strategy web engine for 15M and 1H."""
+def compute_strategy_signal(strat_key, tf, d, live_px, mtf_all=None):
+    """Mirrors the exact 6-strategy Final Entry Rules for 15M, 1H, 4H."""
     if not d:
         return None
     px = float(live_px or d.get("price") or 0.0)
     if px <= 0:
         return None
 
-    risk = 7.50 if tf == "1h" else (10.00 if tf == "4h" else 14.00)
+    risk = 4.80 if tf == "15m" else (7.50 if tf == "1h" else 10.00)
     ict = d.get("ictStructure") or {}
     liq = d.get("liquidityLevels") or {}
     hm = d.get("volumeHeatmap") or {}
@@ -238,10 +240,49 @@ def compute_strategy_signal(strat_key, tf, d, live_px):
             else:
                 entry = px
 
+        # 48%-52% Equilibrium Buffer: NO TRADE
+        if 48.0 < pd_pct < 52.0:
+            return None
+        if int(c7.get("passedCount", 0)) < 5:
+            return None
+
         base_conf = round((float(c7.get("passedCount", 0)) / 7.0) * 100.0)
         flow_bonus = 8.0 if ((direction == "LONG" and buy_pct >= 56.0) or (direction == "SHORT" and sell_pct >= 56.0)) else (-10.0 if ((direction == "LONG" and sell_pct >= 62.0) or (direction == "SHORT" and buy_pct >= 62.0)) else 0.0)
         conf = min(96.0, max(45.0, base_conf + flow_bonus))
         reason = f"{c7.get('passedCount', 0)}/7 ICT {snr_tag} PD:{pd_pct:.0f}% B:{buy_pct:.0f}%"
+
+    elif strat_key == "tbs":
+        # GOLD PRECISION TBS: H4 x H1 MUST AGREE + M15 Sweep + BOS + Retest
+        tfs_map = mtf_all or {}
+        d4h = tfs_map.get("4h") or d
+        d1h = tfs_map.get("1h") or d
+        d15 = tfs_map.get("15m") or d
+        h4_px, h4_e50, h4_e200 = float(d4h.get("price") or px), float(d4h.get("ema50") or 0), float(d4h.get("ema200") or 0)
+        h4_st = str((d4h.get("ictStructure") or {}).get("marketStructure") or "")
+        h4_bull = (h4_px > h4_e200 and h4_e50 > h4_e200 and h4_e200 > 0) or ("UPTREND" in h4_st)
+        h4_bear = (h4_px < h4_e200 and h4_e50 < h4_e200 and h4_e200 > 0) or ("DOWNTREND" in h4_st)
+        h1_px, h1_e50, h1_e200 = float(d1h.get("price") or px), float(d1h.get("ema50") or 0), float(d1h.get("ema200") or 0)
+        h1_st = str((d1h.get("ictStructure") or {}).get("marketStructure") or "")
+        h1_bull = (h1_px > h1_e200 and h1_e50 > h1_e200 and h1_e200 > 0) or ("UPTREND" in h1_st)
+        h1_bear = (h1_px < h1_e200 and h1_e50 < h1_e200 and h1_e200 > 0) or ("DOWNTREND" in h1_st)
+
+        if h4_bull and not h4_bear and h1_bull and not h1_bear:
+            direction = "LONG"
+        elif h4_bear and not h4_bull and h1_bear and not h1_bull:
+            direction = "SHORT"
+        else:
+            return None  # Conflict or Sideways = NO TRADE
+
+        m15_sm = d15.get("smartMoney") or {}
+        m15_bos = bool((m15_sm.get("activeBos") or {}).get("confirmed") or (m15_sm.get("bosList") or []))
+        m15_swp = bool((m15_sm.get("sweeps") or []) or (d15.get("liquidityLevels") or {}).get("sweptLevel"))
+        m15_pat = d15.get("currentCandlePattern") or {}
+        m15_pa = (direction == "LONG" and m15_pat.get("direction") == "BULLISH") or (direction == "SHORT" and m15_pat.get("direction") == "BEARISH")
+        if not (m15_bos and m15_swp and m15_pa):
+            return None  # Strict TBS: Sweep + BOS + Retest all required!
+        entry = px
+        conf = 92.0
+        reason = f"H4+H1 {direction} • M15 Sweep+BOS+Retest({m15_pat.get('name', 'Candle')})"
 
     elif strat_key == "smc":
         bos = sm.get("activeBos") or {}
@@ -596,7 +637,7 @@ def main():
                                 continue
                             if now - slot_cooldowns.get(slot_id, 0.0) < SLOT_COOLDOWN_SEC:
                                 continue
-                            sig = compute_strategy_signal(strat["key"], tf, d, live_mid)
+                            sig = compute_strategy_signal(strat["key"], tf, d, live_mid, mtf.get("timeframes"))
                             if not sig:
                                 continue
                             if sig["is_activated"] and sig["conf"] >= MIN_CONF_PCT:

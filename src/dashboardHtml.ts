@@ -2192,7 +2192,11 @@ TELEGRAM_MIN_SCORE=90</pre>
         const bearSweep = swept.includes('HIGH') || swept.includes('BSL') || swept.includes('PDH');
         let snrTag = 'ICT+SNR';
 
-        if (supBroken && (struct.includes('DOWNTREND') || sellPct >= 55)) {
+        const isEqBuffer = pdPct > 48 && pdPct < 52;
+        if (isEqBuffer || c7.passedCount < 5) {
+          dir = 'NO_TRADE';
+          orderType = isEqBuffer ? 'NO TRADE (EQ 48%–52% BUFFER)' : 'NO TRADE (ICT < 5/7)';
+        } else if (supBroken && (struct.includes('DOWNTREND') || sellPct >= 55)) {
           dir = 'SHORT'; snrTag = 'S→R FLIP';
         } else if (resBroken && (struct.includes('UPTREND') || buyPct >= 55)) {
           dir = 'LONG'; snrTag = 'R→S FLIP';
@@ -2209,7 +2213,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         }
 
         const maxLim = tf === '1h' ? 3.0 : (tf === '4h' ? 4.5 : (tf === '1d' ? 6.0 : 2.0));
-        orderType = dir === 'LONG' ? 'BUY LIMIT (' + snrTag + ')' : 'SELL LIMIT (' + snrTag + ')';
+        if (dir !== 'NO_TRADE') orderType = dir === 'LONG' ? 'BUY LIMIT (' + snrTag + ')' : 'SELL LIMIT (' + snrTag + ')';
         if (dir === 'LONG') {
           if (resBroken && buyPct >= 58) entry = px;
           else if (ict.activeFvgZone && ict.activeFvgZone.type === 'BULLISH FVG') {
@@ -2260,7 +2264,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
         const alignedBuy = h4Bias === 'BULLISH' && h1Bias === 'BULLISH';
         const alignedSell = h4Bias === 'BEARISH' && h1Bias === 'BEARISH';
-        dir = alignedBuy ? 'LONG' : (alignedSell ? 'SHORT' : (h4Bias === 'BULLISH' ? 'LONG' : (h4Bias === 'BEARISH' ? 'SHORT' : (d.direction === 'LONG' ? 'LONG' : 'SHORT'))));
+        dir = alignedBuy ? 'LONG' : (alignedSell ? 'SHORT' : 'NO_TRADE');
 
         const h1Liq = d1h.liquidityLevels || liq;
         const demZone = Number(h1Liq.majorSupport || liq.majorSupport || 0);
@@ -2366,21 +2370,24 @@ TELEGRAM_MIN_SCORE=90</pre>
         const ema200 = Number(d.ema200 || 0);
         const rsi = Number(d.rsi14 || 50);
         const curPat = d.currentCandlePattern || {};
-        const strongBull = px >= ema50 && ema50 >= ema200 && ema50 > 0;
-        const strongBear = px <= ema50 && ema50 <= ema200 && ema50 > 0;
-        dir = strongBull ? 'LONG' : (strongBear ? 'SHORT' : (rsi >= 50 ? 'LONG' : 'SHORT'));
-        conf = Math.min(95, Math.max(55, Math.round(((c5.passedCount || 2) / 5) * 90)));
+        const strongBull = px > ema50 && ema50 > ema200 && ema50 > 0 && rsi >= 50;
+        const strongBear = px < ema50 && ema50 < ema200 && ema50 > 0 && rsi <= 50;
+        dir = strongBull ? 'LONG' : (strongBear ? 'SHORT' : 'NO_TRADE');
+        conf = Math.min(95, Math.max(45, Math.round(((c5.passedCount || 2) / 5) * 90)));
         const maxLim = tf === '1h' ? 2.5 : (tf === '4h' ? 3.5 : (tf === '1d' ? 5.0 : 1.5));
-        orderType = dir === 'LONG' ? 'BUY LIMIT (EMA 50)' : 'SELL LIMIT (EMA 50)';
-        if ((strongBull || strongBear) && conf >= 72) {
-          entry = px;
-          orderType = dir === 'LONG' ? 'BUY MARKET (EMA TREND)' : 'SELL MARKET (EMA TREND)';
-        } else if (dir === 'LONG') {
-          if (ema50 > 0 && ema50 < px) entry = Math.max(ema50, px - maxLim);
-          if (curPat.bias === 'BULLISH' || Math.abs(entry - px) <= 0.45) orderType = 'BUY MARKET (' + (curPat.name || 'EMA') + ')';
+        const patDir = curPat.direction || curPat.bias || 'NEUTRAL';
+        if (dir === 'NO_TRADE') {
+          orderType = 'NO TRADE (EMA/RSI MIXED)';
         } else {
-          if (ema50 > 0 && ema50 > px) entry = Math.min(ema50, px + maxLim);
-          if (curPat.bias === 'BEARISH' || Math.abs(entry - px) <= 0.45) orderType = 'SELL MARKET (' + (curPat.name || 'EMA') + ')';
+          orderType = dir === 'LONG' ? 'BUY LIMIT (EMA 50)' : 'SELL LIMIT (EMA 50)';
+          if (conf >= 72 && ((dir === 'LONG' && patDir === 'BULLISH') || (dir === 'SHORT' && patDir === 'BEARISH'))) {
+            entry = px;
+            orderType = dir === 'LONG' ? 'BUY MARKET (EMA+PA)' : 'SELL MARKET (EMA+PA)';
+          } else if (dir === 'LONG' && ema50 > 0 && ema50 < px) {
+            entry = Math.max(ema50, px - maxLim);
+          } else if (dir === 'SHORT' && ema50 > 0 && ema50 > px) {
+            entry = Math.min(ema50, px + maxLim);
+          }
         }
         reason = 'EMA50 ' + _fmtPx(ema50) + ' • RSI ' + rsi.toFixed(1) + ' • ' + (curPat.name || 'Candle');
       }
@@ -2428,7 +2435,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           stopLoss: act.sl,
           tp1: act.tp1,
           tp2: act.tp2,
-          confidence: 100,
+          confidence: Math.min(96, Math.round(e.conf || 92)),
           confirmed100: true,
           reason: e.reason,
         }),
@@ -2436,6 +2443,9 @@ TELEGRAM_MIN_SCORE=90</pre>
     }
 
     function _resolveStrategyActivation(rowKey, d, e, stratName, tf) {
+      if (!e || e.dir === 'NO_TRADE') {
+        return { state: 'NO_TRADE', pnl: 0, waitDist: 0, entry: 0, sl: 0, tp1: 0, tp2: 0, orderType: (e && e.orderType) || 'NO TRADE' };
+      }
       const px = e.px;
       const prev = window.__stratActiveMap[rowKey];
       const isMarket = (e.orderType || '').includes('MARKET');
@@ -2606,7 +2616,9 @@ TELEGRAM_MIN_SCORE=90</pre>
         const isLive = st.state === 'ACTIVE' || st.state === 'TP1_HIT';
 
         let statusHtml = '';
-        if (st.state === 'ACTIVE') {
+        if (st.state === 'NO_TRADE') {
+          statusHtml = '<span class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-400 font-black text-[9px]">⛔ NO TRADE</span>';
+        } else if (st.state === 'ACTIVE') {
           const pCls = st.pnl >= 0 ? 'text-emerald-300' : 'text-rose-300';
           statusHtml = '<div class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span><span class="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-black text-[9px]">⚡ ACTIVE</span><span class="font-black text-[10px] ' + pCls + '">' + (st.pnl >= 0 ? '+$' : '-$') + Math.abs(st.pnl).toFixed(2) + '</span></div>';
         } else if (st.state === 'TP1_HIT') {
@@ -2728,7 +2740,8 @@ TELEGRAM_MIN_SCORE=90</pre>
             const isLong = e.dir === 'LONG';
             const pCls = st.pnl >= 0 ? 'text-emerald-300' : 'text-rose-300';
             let statusHtml = '<div class="flex items-center gap-1"><span class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 font-black text-[9px]">⏳ WAIT</span><span class="text-[9px] text-slate-400">$' + st.waitDist.toFixed(2) + '</span></div>';
-            if (st.state === 'ACTIVE') statusHtml = '<div class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span><span class="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-black text-[9px]">⚡ ACTIVE</span><span class="font-black text-[10px] ' + pCls + '">' + (st.pnl >= 0 ? '+$' : '-$') + Math.abs(st.pnl).toFixed(2) + '</span></div>';
+            if (st.state === 'NO_TRADE') statusHtml = '<span class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-400 font-black text-[9px]">⛔ NO TRADE</span>';
+            else if (st.state === 'ACTIVE') statusHtml = '<div class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span><span class="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-black text-[9px]">⚡ ACTIVE</span><span class="font-black text-[10px] ' + pCls + '">' + (st.pnl >= 0 ? '+$' : '-$') + Math.abs(st.pnl).toFixed(2) + '</span></div>';
             else if (st.state === 'TP1_HIT') statusHtml = '<span class="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 font-black text-[9px]">🎯 TP1</span>';
             else if (st.state === 'TP2_HIT') statusHtml = '<span class="px-1.5 py-0.5 rounded bg-sky-400 text-slate-950 font-black text-[9px]">🚀 TP2</span>';
             else if (st.state === 'SL_HIT') statusHtml = '<span class="px-1.5 py-0.5 rounded bg-rose-500/25 border border-rose-500/40 text-rose-300 font-black text-[9px]">🛑 SL</span>';
@@ -4740,12 +4753,14 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       clearSetupPriceLines();
 
-      // 1. Core Strategy Entry / SL / TP1 / TP2 Lines
-      const dirArrow = sig.dir === 'LONG' ? '🟢 BUY' : '🔴 SELL';
-      _addStratLine(sig.entry, '#fbbf24', meta.label + ' ' + dirArrow + ' ENTRY $' + sig.entry.toFixed(2), LightweightCharts.LineStyle.Dashed, 2);
-      _addStratLine(sig.sl, '#fb7185', '🛑 SL $' + sig.sl.toFixed(2), LightweightCharts.LineStyle.Solid, 1);
-      _addStratLine(sig.tp1, '#34d399', '🎯 TP1 (1:2) $' + sig.tp1.toFixed(2), LightweightCharts.LineStyle.Dashed, 1);
-      _addStratLine(sig.tp2, '#38bdf8', '🚀 TP2 (1:3) $' + sig.tp2.toFixed(2), LightweightCharts.LineStyle.Dashed, 1);
+      // 1. Core Strategy Entry / SL / TP1 / TP2 Lines (only when valid BUY or SELL — never on NO_TRADE)
+      if (sig.dir === 'LONG' || sig.dir === 'SHORT') {
+        const dirArrow = sig.dir === 'LONG' ? '🟢 BUY' : '🔴 SELL';
+        _addStratLine(sig.entry, '#fbbf24', meta.label + ' ' + dirArrow + ' ENTRY $' + sig.entry.toFixed(2), LightweightCharts.LineStyle.Dashed, 2);
+        _addStratLine(sig.sl, '#fb7185', '🛑 SL $' + sig.sl.toFixed(2), LightweightCharts.LineStyle.Solid, 1);
+        _addStratLine(sig.tp1, '#34d399', '🎯 TP1 (1:2) $' + sig.tp1.toFixed(2), LightweightCharts.LineStyle.Dashed, 1);
+        _addStratLine(sig.tp2, '#38bdf8', '🚀 TP2 (1:3) $' + sig.tp2.toFixed(2), LightweightCharts.LineStyle.Dashed, 1);
+      }
 
       // 2. Strategy-Specific Structural Overlays on Chart
       const ict = d.ictStructure || {};

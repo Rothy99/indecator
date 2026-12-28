@@ -937,11 +937,11 @@ async function pushStrategyActivatedTelegram(payload: {
   const esc = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   const html = [
-    `⚡ <b>100% CONFIRMED — ${esc(payload.strategy)}</b>`,
+    `⚡ <b>CONFIRMED SETUP — ${esc(payload.strategy)}</b>`,
     `━━━━━━━━━━━━━━━━━━━━`,
-    `🪙 <b>${esc(sym)}</b> | ⏱ <b>${esc(tfUp)}</b> | ✅ <b>5/5 + Grade A+</b>`,
+    `🪙 <b>${esc(sym)}</b> | ⏱ <b>${esc(tfUp)}</b> | ✅ <b>5/5 • Grade A+</b>`,
     `${dirIcon} • <code>${esc(payload.orderType || 'ACTIVE')}</code>`,
-    `📊 <b>Strategy:</b> ${esc(payload.strategy)} (<b>100% Confirmation</b>)`,
+    `📊 <b>Strategy:</b> ${esc(payload.strategy)} (<b>${Math.min(96, Math.round(Number(payload.confidence || 92)))}% Calibrated Conf</b>)`,
     ``,
     `📍 <b>Entry:</b> <code>$${entry.toFixed(2)}</code>`,
     `🛑 <b>SL:</b> <code>$${sl.toFixed(2)}</code> (-$${risk.toFixed(2)})`,
@@ -1362,7 +1362,7 @@ async function runAutonomousTelegramScanner() {
               stopLoss: sl,
               tp1,
               tp2,
-              confidence: 100,
+              confidence: 95,
               reason: sc.reason,
               confirmed100: true,
             });
