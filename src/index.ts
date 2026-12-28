@@ -1259,7 +1259,7 @@ async function runAutonomousTelegramScanner() {
           const tbsSwp = Boolean((sm?.sweeps || []).length > 0 || liq?.sweptLevel);
           const tbsPat = analysis.currentCandlePattern;
           const tbsDir: 'LONG' | 'SHORT' | null = tbsBull && !tbsBear ? 'LONG' : (tbsBear && !tbsBull ? 'SHORT' : null);
-          const tbsRetestOk = Boolean(tbsDir && ((tbsDir === 'LONG' && tbsPat?.bias === 'BULLISH') || (tbsDir === 'SHORT' && tbsPat?.bias === 'BEARISH')));
+          const tbsRetestOk = Boolean(tbsDir && ((tbsDir === 'LONG' && tbsPat?.direction === 'BULLISH') || (tbsDir === 'SHORT' && tbsPat?.direction === 'BEARISH')));
           if (tbsDir && tbsBos && tbsSwp && tbsRetestOk) {
             stratChecks.push({
               strategy: '📐 GOLD PRECISION TBS',
