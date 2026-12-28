@@ -2480,7 +2480,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     function renderActivatedTab(mtf) {
       const el = document.getElementById('tabActivatedContainer');
       if (!el || !mtf || !mtf.timeframes) return;
-      const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
+      const order = ['15m', '1h', '4h'];
       const defs = [
         ['ict', '🎯 ICT + SNR', 'bg-amber-400/15 text-amber-300 border-amber-400/35'],
         ['tbs', '📐 TBS', 'bg-cyan-400/15 text-cyan-300 border-cyan-400/35'],
@@ -2562,7 +2562,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function _updateStrategyTabBadges(mtf) {
       if (!mtf || !mtf.timeframes) return;
-      const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
+      const order = ['15m', '1h', '4h'];
       const defs = [
         ['ict', 'btnViewIct', '🎯 ICT + SNR'],
         ['tbs', 'btnViewTbs', '📐 TBS'],
@@ -2587,7 +2587,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     }
 
     function _buildStrategyEntryListTable(stratKey, stratName, mtf, activeTf) {
-      const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
+      const order = ['15m', '1h', '4h'];
       let activeCount = 0;
       let waitingCount = 0;
 
@@ -2639,7 +2639,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       return '<div class="rounded-xl border border-slate-800 bg-slate-950/90 overflow-hidden">'
         + '<div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/80 bg-slate-900/60">'
         + '<div class="flex items-center gap-2 flex-wrap">'
-        + '<span class="text-[11px] font-black uppercase tracking-wider text-amber-300 mono">📋 ' + stratName + ' — Live Entry List (1M–1D)</span>'
+        + '<span class="text-[11px] font-black uppercase tracking-wider text-amber-300 mono">📋 ' + stratName + ' — Live Entry List (15M · 1H · 4H)</span>'
         + '<span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-black mono">⚡ ' + activeCount + ' ACTIVE</span>'
         + '<span class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px] font-black mono">⏳ ' + waitingCount + ' WAITING</span>'
         + '</div>'
@@ -2656,7 +2656,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     }
 
     function _buildTfPillsHtml(activeTf) {
-      const tfs = ['1m', '5m', '15m', '1h', '4h', '1d'];
+      const tfs = ['15m', '1h', '4h'];
       return '<div class="flex items-center gap-1 flex-wrap mono text-[11px]">' + tfs.map((t) => {
         const isAct = t === activeTf;
         const cls = isAct
@@ -2680,7 +2680,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     function renderEntryTableTab(mtf) {
       const el = document.getElementById('tabEntryTableContainer');
       if (!el || !mtf || !mtf.timeframes) return;
-      const tfs = window.__entryTableTfs === 'ALL' ? ['1m', '5m', '15m', '1h', '4h', '1d'] : ['1h', '4h', '1d'];
+      const tfs = window.__entryTableTfs === 'ALL' ? ['15m', '1h', '4h'] : ['15m', '1h', '4h'];
       const defs = [
         ['ict', '🎯 ICT + SNR', 'bg-amber-400/15 text-amber-300 border-amber-400/35'],
         ['tbs', '📐 TBS', 'bg-cyan-400/15 text-cyan-300 border-cyan-400/35'],
@@ -2712,7 +2712,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         return '<button onclick="setEntryTableFilter(\\'strat\\',\\'' + k + '\\')" class="px-2 py-1 rounded text-[10px] font-black mono transition ' + (act ? 'bg-amber-400 text-slate-950' : 'bg-slate-900 border border-slate-700 text-slate-300 hover:text-white') + '">' + l + '</button>';
       }).join('');
 
-      const tfPills = [['HTF', '1H · 4H · 1D'], ['ALL', 'ALL (1M–1D)']].map(([k, l]) => {
+      const tfPills = [['HTF', '15M · 1H · 4H']].map(([k, l]) => {
         const act = window.__entryTableTfs === k;
         return '<button onclick="setEntryTableFilter(\\'tf\\',\\'' + k + '\\')" class="px-2 py-1 rounded text-[10px] font-black mono transition ' + (act ? 'bg-sky-400 text-slate-950' : 'bg-slate-900 border border-slate-700 text-slate-300 hover:text-white') + '">' + l + '</button>';
       }).join('');
@@ -2765,8 +2765,8 @@ TELEGRAM_MIN_SCORE=90</pre>
       _updateStrategyTabBadges(mtf);
       renderActivatedTab(mtf);
       renderEntryTableTab(mtf);
-      const order = ['1m', '5m', '15m', '1h', '4h', '1d'];
-      const activeTf = mtf.timeframes[currentTf] ? currentTf : '15m';
+      const order = ['15m', '1h', '4h'];
+      const activeTf = ['15m', '1h', '4h'].includes(currentTf) ? currentTf : '15m';
       const r = mtf.timeframes[activeTf] || {};
       const px = Number(r.price || 0);
       const tfBar = _buildTfPillsHtml(activeTf);
@@ -2859,7 +2859,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-amber-300 uppercase mono">✅ 7-Element ICT + SNR Institutional Checklist</span><span class="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-black mono">' + c7.gradeLabel + '</span></div>'
           + '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' + (itemsHtml || '<div class="text-xs text-slate-500">Waiting for ICT + SNR data...</div>') + '</div>'
           + '</div></div>'
-          + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">' + mtfIctHtml + '</div>';
+          + '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + mtfIctHtml + '</div>';
       }
 
       // 1B. 📐 GOLD PRECISION TBS (H4 Trend + H1 Structure/S&D + M15 Sweep/BOS/Retest + 12-Point Checklist)
@@ -3110,7 +3110,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '</div>'
           + '<div class="text-[10px] text-slate-400 mono">Sweeps (' + sweepCount + '): <span class="text-amber-300 font-bold">' + (liq.sweptLevel || 'Watching Liquidity Pools') + '</span></div>'
           + '</div></div>'
-          + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">' + mtfSmcHtml + '</div>';
+          + '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + mtfSmcHtml + '</div>';
       }
 
       // 3. 🌊 ORDER FLOW TAB
@@ -3207,7 +3207,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '<div class="text-[11px] mono text-slate-300">Target: <span class="text-amber-300 font-black">' + _fmtPx(pred.targetPrice) + '</span></div>'
           + '<div class="text-[10px] text-slate-400 leading-relaxed">' + (pred.detail || pred.headline || pred.summary || hm.clearAnalysis || 'Analyzing institutional order-flow balance...') + '</div>'
           + '</div></div>'
-          + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">' + mtfOfHtml + '</div>';
+          + '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + mtfOfHtml + '</div>';
       }
 
       // 4. 📈 PRICE ACTION & EMA TAB
@@ -3285,7 +3285,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '<div class="text-xs text-slate-300 leading-relaxed">' + (r.summaryReason || 'Monitoring price action & EMA structure...') + '</div>'
           + '<div class="text-[10px] mono text-slate-400">Historical Win Rate: <span class="text-emerald-300 font-black">' + Number(r.winRate || 0).toFixed(1) + '%</span> (' + (r.wins || 0) + 'W / ' + (r.losses || 0) + 'L)</div>'
           + '</div></div>'
-          + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">' + mtfPaHtml + '</div>';
+          + '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + mtfPaHtml + '</div>';
       }
     }
 
