@@ -2867,22 +2867,40 @@ TELEGRAM_MIN_SCORE=90</pre>
         const m5Pat = d5m.currentCandlePattern || {};
 
         const riskUsd = tbsTop ? tbsTop.risk : 5.0;
-        const lot1000 = Math.max(0.01, Math.round((10.0 / Math.max(1.0, riskUsd * 100)) * 100) / 100); // 1% of $1000 = $10
-        const lot500 = Math.max(0.01, Math.round((5.0 / Math.max(1.0, riskUsd * 100)) * 100) / 100);   // 1% of $500 = $5
+        const tbsBal = Number(window.__tbsBalance || 1000);
+        const tbsRiskPct = Number(window.__tbsRiskPct || 1.0);
+        const riskAmt = tbsBal * (tbsRiskPct / 100);
+        const calcLot = Math.max(0.01, Math.round((riskAmt / Math.max(1.0, riskUsd * 100)) * 100) / 100);
+        const lot1000 = Math.max(0.01, Math.round((10.0 / Math.max(1.0, riskUsd * 100)) * 100) / 100);
+        const lot500 = Math.max(0.01, Math.round((5.0 / Math.max(1.0, riskUsd * 100)) * 100) / 100);
+        const readyToEnter = h1Aligned && (m15PullbackOk || m15BosOk || m15PaOk);
+        const bePrice = tbsTop ? (tbsTop.dir === 'LONG' ? (tbsTop.entry + riskUsd) : (tbsTop.entry - riskUsd)) : 0;
 
         const wfSteps = [
-          { n: '1', tf: 'H4', title: 'Major Direction', ok: true, val: h4Dir + ' (' + (h4Struct.includes('UP') ? 'HH+HL' : (h4Struct.includes('DOWN') ? 'LH+LL' : 'EMA')) + ')' },
-          { n: '2', tf: 'H1', title: 'Confirm Trend', ok: h1Aligned, val: h1Aligned ? ('ALIGNED ' + h1Dir) : ('MIXED (' + h1Dir + ')') },
-          { n: '3', tf: 'H1', title: 'Supply / Demand', ok: h1Sup > 0 && h1Dem > 0, val: 'S:' + _fmtPx(h1Sup) + ' / D:' + _fmtPx(h1Dem) },
-          { n: '4', tf: 'M15', title: 'Pullback to Zone', ok: m15PullbackOk, val: m15PullbackOk ? 'IN PULLBACK ZONE' : 'Waiting Retrace' },
-          { n: '5', tf: 'M15', title: 'BOS / Rejection', ok: m15BosOk || m15PaOk, val: (m15BosOk ? 'BOS✓ ' : '') + (m15Pat.name || 'Scanning') },
-          { n: '6', tf: 'M5', title: 'Refine & 1% Risk', ok: true, val: (m5Pat.name || 'Ready') + ' • 1% Lot: ' + lot1000.toFixed(2) + 'L ($1k)' },
+          { n: '1', tf: '4h',  tag: 'H4',   title: 'Identify major direction',     ok: true,                   val: h4Dir + ' (' + (h4Struct.includes('UP') ? 'HH + HL' : (h4Struct.includes('DOWN') ? 'LH + LL' : 'EMA 50/200')) + ')' },
+          { n: '2', tf: '1h',  tag: 'H1',   title: 'Confirm trend',                ok: h1Aligned,              val: h1Aligned ? ('ALIGNED ' + h1Dir + ' • EMA50 ' + _fmtPx(d1h.ema50)) : ('WAIT — H1 is ' + h1Dir) },
+          { n: '3', tf: '1h',  tag: 'H1',   title: 'Mark supply/demand zones',     ok: h1Sup > 0 && h1Dem > 0, val: 'Supply: ' + _fmtPx(h1Sup) + '  |  Demand: ' + _fmtPx(h1Dem) },
+          { n: '4', tf: '15m', tag: 'M15',  title: 'Wait for pullback',            ok: m15PullbackOk,          val: m15PullbackOk ? ('IN PULLBACK ZONE @ ' + _fmtPx(m15Px)) : ('Waiting retrace to ' + _fmtPx(h4Dir === 'BULLISH' ? (h1Dem || m15Ema50) : (h1Sup || m15Ema50))) },
+          { n: '5', tf: '15m', tag: 'M15',  title: 'Confirm BOS / rejection',      ok: m15BosOk || m15PaOk,    val: (m15BosOk ? 'BOS✓ Confirmed • ' : 'Wait BOS • ') + (m15Pat.name || 'Scanning Candle') },
+          { n: '6', tf: '5m',  tag: 'M5',   title: 'Refine entry (optional)',      ok: true,                   val: 'M5: ' + (m5Pat.name || 'Live') + ' @ ' + _fmtPx(d5m.price || px) },
+          { n: '7', tf: '',    tag: 'RISK', title: 'Calculate lot size',           ok: true,                   val: calcLot.toFixed(2) + ' Lots  ($' + riskAmt.toFixed(2) + ' = ' + tbsRiskPct + '% of $' + tbsBal + ' | SL $' + riskUsd.toFixed(2) + ')' },
+          { n: '8', tf: '',    tag: 'EXEC', title: 'Enter BUY / SELL',             ok: readyToEnter,           val: tbsTop ? ((tbsTop.dir === 'LONG' ? '🟢 BUY ' : '🔴 SELL ') + tbsTop.orderType + ' @ ' + _fmtPx(tbsTop.entry)) : 'Waiting Setup' },
+          { n: '9', tf: '',    tag: 'MGMT', title: 'Manage SL and TP',             ok: !!tbsTop,               val: tbsTop ? ('SL ' + _fmtPx(tbsTop.sl) + ' • BE @ ' + _fmtPx(bePrice) + ' • TP1 ' + _fmtPx(tbsTop.tp1) + ' (1:2) • TP2 ' + _fmtPx(tbsTop.tp2) + ' (1:3)') : '--' },
         ];
-        const wfHtml = wfSteps.map((s) => {
-          return '<button onclick="switchTimeframe(\\'' + (s.tf === 'H4' ? '4h' : (s.tf === 'H1' ? '1h' : (s.tf === 'M15' ? '15m' : '5m'))) + '\\')" class="text-left rounded-lg border p-2.5 transition ' + (s.ok ? 'border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/15' : 'border-slate-800 bg-slate-900/70 hover:border-slate-700') + '">'
-            + '<div class="flex items-center justify-between mono text-[10px] font-black"><span class="text-cyan-300">' + s.n + '. ' + s.tf + ' • ' + s.title + '</span><span class="px-1.5 py-0.2 rounded text-[9px] ' + (s.ok ? 'bg-emerald-400 text-slate-950' : 'bg-slate-800 text-slate-400') + '">' + (s.ok ? 'PASS' : 'WAIT') + '</span></div>'
-            + '<div class="text-[11px] font-bold text-white mono mt-1 truncate">' + s.val + '</div>'
-            + '</button>';
+        const passedSteps = wfSteps.filter((s) => s.ok).length;
+        const wfHtml = wfSteps.map((s, i) => {
+          const clickAttr = s.tf ? (' onclick="switchTimeframe(\\'' + s.tf + '\\')"') : '';
+          const arrow = i < wfSteps.length - 1 ? '<div class="text-center text-cyan-400/70 font-black text-xs leading-none py-0.5 select-none">↓</div>' : '';
+          return '<div' + clickAttr + ' class="' + (s.tf ? 'cursor-pointer ' : '') + 'rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 transition ' + (s.ok ? 'border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/15' : 'border-slate-800 bg-slate-900/75 hover:border-slate-700') + '">'
+            + '<div class="flex items-center gap-2 min-w-0">'
+            + '<span class="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black mono shrink-0 ' + (s.ok ? 'bg-cyan-400 text-slate-950' : 'bg-slate-800 text-slate-400') + '">' + s.n + '</span>'
+            + '<span class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-[10px] font-black mono text-cyan-300 shrink-0">' + s.tag + '</span>'
+            + '<span class="text-xs font-black text-white">' + s.title + '</span>'
+            + '</div>'
+            + '<div class="flex items-center gap-2 mono text-[11px]">'
+            + '<span class="text-slate-200 font-bold">' + s.val + '</span>'
+            + '<span class="px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 ' + (s.ok ? 'bg-emerald-400 text-slate-950' : 'bg-amber-500/20 text-amber-300 border border-amber-500/35') + '">' + (s.ok ? 'PASS' : 'WAIT') + '</span>'
+            + '</div></div>' + arrow;
         }).join('');
 
         const ictA = r.ictStructure || {};
@@ -2892,12 +2910,17 @@ TELEGRAM_MIN_SCORE=90</pre>
 
         tbsEl.innerHTML = ''
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
-          + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-cyan-400 text-slate-950 font-black text-[10px] mono uppercase">📐 TBS — TREND, BREAK OF STRUCTURE &amp; SUPPLY/DEMAND</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + (h4Dir === 'BULLISH' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : 'bg-rose-500/15 text-rose-300 border-rose-500/35') + '">H4 BIAS: ' + h4Dir + '</span></div>'
+          + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-cyan-400 text-slate-950 font-black text-[10px] mono uppercase">📐 TBS — TREND, BREAK OF STRUCTURE &amp; SUPPLY/DEMAND</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + (h4Dir === 'BULLISH' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : 'bg-rose-500/15 text-rose-300 border-rose-500/35') + '">H4 BIAS: ' + h4Dir + '</span><span class="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[10px] font-black mono">' + passedSteps + '/9 STEPS READY</span></div>'
           + tfBar + '</div>'
           + tbsEntryCard
           + '<div class="rounded-xl border border-slate-800 bg-slate-950/85 p-3 space-y-2">'
-          + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-cyan-300 uppercase mono">🧭 Live Top-Down TBS Trading Workflow (H4 ➔ H1 ➔ M15 ➔ M5)</span><span class="text-[10px] text-slate-400 mono">Click any step to open that timeframe</span></div>'
-          + '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">' + wfHtml + '</div>'
+          + '<div class="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-800/70">'
+          + '<span class="text-[11px] font-black text-cyan-300 uppercase mono">🧭 Live 9-Step TBS Trading Workflow (H4 ➔ H1 ➔ M15 ➔ M5 ➔ Lot ➔ Execute ➔ Manage)</span>'
+          + '<div class="flex items-center gap-1.5 mono text-[10px]">'
+          + '<span class="text-slate-400">Acct $:</span><input type="number" value="' + tbsBal + '" onchange="window.__tbsBalance=Math.max(10,Number(this.value)||1000); renderStrategyTabs(window.__lastMtfPayload);" class="w-16 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-white font-bold" />'
+          + '<span class="text-slate-400">Risk %:</span><input type="number" step="0.5" value="' + tbsRiskPct + '" onchange="window.__tbsRiskPct=Math.max(0.25,Math.min(10,Number(this.value)||1)); renderStrategyTabs(window.__lastMtfPayload);" class="w-12 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-300 font-bold" />'
+          + '</div></div>'
+          + '<div class="max-w-4xl mx-auto">' + wfHtml + '</div>'
           + '</div>'
           + _buildStrategyEntryListTable('tbs', '📐 TBS (Trend + BOS + S/D)', mtf, activeTf)
           + '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">'
