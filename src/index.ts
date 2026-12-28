@@ -431,6 +431,179 @@ const handleMtf = async (c: any) => {
 };
 
 app.get('/api/mtf', handleMtf);
+
+// Standardized 16-Field Strategy Signals Endpoint (All 6 Strategies x 15M, 1H, 4H)
+app.get('/api/strategies', async (c: any) => {
+  try {
+    const rawSym = (c.req.query('symbol') || 'XAUUSD').toUpperCase();
+    const symbol: SupportedSymbol = (rawSym in SYMBOL_CONFIGS ? rawSym : 'XAUUSD') as SupportedSymbol;
+    const tfs: SupportedTimeframe[] = ['15m', '1h', '4h'];
+    const analyses: Record<string, any> = {};
+    let dataSource = 'LIVE';
+
+    await Promise.all(
+      tfs.map(async (tf) => {
+        const { candles, source } = await getMarketCandles(symbol, tf);
+        if (candles && candles.length > 0) {
+          const silver = await getSilverCandles(tf);
+          analyses[tf] = analyzeGoldCandles(candles, tf, source, symbol, silver);
+          dataSource = source || dataSource;
+        }
+      })
+    );
+
+    const riskMap: Record<string, number> = { '15m': 4.8, '1h': 7.5, '4h': 10.0 };
+    const stratDefs = [
+      { id: 'ict_snr',       magic: 992701, key: 'ict' },
+      { id: 'gold_tbs',      magic: 992706, key: 'tbs' },
+      { id: 'smc',           magic: 992702, key: 'smc' },
+      { id: 'order_flow',    magic: 992703, key: 'orderflow' },
+      { id: 'heatmap',       magic: 992704, key: 'heatmap' },
+      { id: 'price_action',  magic: 992705, key: 'priceaction' },
+    ];
+
+    const d4h = analyses['4h'];
+    const d1h = analyses['1h'];
+    const d15 = analyses['15m'];
+    const nowTs = Math.floor(Date.now() / 1000);
+    const signals: any[] = [];
+
+    for (const tf of tfs) {
+      const a = analyses[tf];
+      if (!a) continue;
+      const px = Number(a.currentPrice || 0);
+      if (!px) continue;
+      const risk = riskMap[tf] || 5.0;
+      const ict = a.ictStructure || {};
+      const liq = a.liquidityLevels || {};
+      const hm: any = a.volumeHeatmap || {};
+      const sm = a.smartMoney || {};
+      const c7 = a.ictChecklist7 || { passedCount: 0, totalCount: 7 };
+      const c5 = a.confirmation5 || { passedCount: 0, totalCount: 5 };
+      const pred: any = hm.prediction || {};
+      const hi = Number(ict.lastSwingHigh || liq.majorResistance || 0);
+      const lo = Number(ict.lastSwingLow || liq.majorSupport || 0);
+      const pdPct = hi > lo ? Math.max(0, Math.min(100, ((px - lo) / (hi - lo)) * 100)) : 50;
+      const buyPct = Number(hm.buyerPressurePct ?? 50);
+      const sellPct = 100 - buyPct;
+
+      for (const s of stratDefs) {
+        let direction: 'BUY' | 'SELL' | 'NO TRADE' = 'NO TRADE';
+        let entryType: 'MARKET' | 'LIMIT' | 'NONE' = 'NONE';
+        let entryPrice = px;
+        let confidence = 0;
+        let checklistScore = `${c5.passedCount}/5`;
+
+        if (s.key === 'ict') {
+          checklistScore = `${c7.passedCount}/7`;
+          const isEq = pdPct > 48 && pdPct < 52;
+          if (!isEq && c7.passedCount >= 5) {
+            if (pdPct <= 48 && sellPct < 60) {
+              direction = 'BUY';
+              entryType = 'LIMIT';
+              entryPrice = ict.activeFvgZone?.type === 'BULLISH FVG' ? (ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2 : Number(liq.majorSupport || px);
+              if (Math.abs(entryPrice - px) <= 0.65) { entryPrice = px; entryType = 'MARKET'; }
+            } else if (pdPct >= 52 && buyPct < 60) {
+              direction = 'SELL';
+              entryType = 'LIMIT';
+              entryPrice = ict.activeFvgZone?.type === 'BEARISH FVG' ? (ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2 : Number(liq.majorResistance || px);
+              if (Math.abs(entryPrice - px) <= 0.65) { entryPrice = px; entryType = 'MARKET'; }
+            }
+            confidence = Math.min(96, Math.round((c7.passedCount / 7) * 100));
+          }
+        } else if (s.key === 'tbs' && d4h && d1h && d15) {
+          const h4B = (Number(d4h.currentPrice) > Number(d4h.indicators?.ema200) && Number(d4h.indicators?.ema50) > Number(d4h.indicators?.ema200)) || String(d4h.ictStructure?.marketStructure || '').includes('UPTREND');
+          const h4S = (Number(d4h.currentPrice) < Number(d4h.indicators?.ema200) && Number(d4h.indicators?.ema50) < Number(d4h.indicators?.ema200)) || String(d4h.ictStructure?.marketStructure || '').includes('DOWNTREND');
+          const h1B = (Number(d1h.currentPrice) > Number(d1h.indicators?.ema200) && Number(d1h.indicators?.ema50) > Number(d1h.indicators?.ema200)) || String(d1h.ictStructure?.marketStructure || '').includes('UPTREND');
+          const h1S = (Number(d1h.currentPrice) < Number(d1h.indicators?.ema200) && Number(d1h.indicators?.ema50) < Number(d1h.indicators?.ema200)) || String(d1h.ictStructure?.marketStructure || '').includes('DOWNTREND');
+          const m15Bos = Boolean(d15.smartMoney?.activeBos?.confirmed || (d15.smartMoney?.bosList || []).length > 0);
+          const m15Swp = Boolean((d15.smartMoney?.sweeps || []).length > 0 || d15.liquidityLevels?.sweptLevel);
+          const m15Dir = d15.currentCandlePattern?.direction;
+          if (h4B && !h4S && h1B && !h1S) {
+            direction = 'BUY';
+            entryType = m15Bos && m15Swp && m15Dir === 'BULLISH' ? 'MARKET' : 'LIMIT';
+            entryPrice = entryType === 'MARKET' ? px : Number(d1h.liquidityLevels?.majorSupport || px);
+            confidence = Math.min(95, 58 + (m15Swp ? 12 : 0) + (m15Bos ? 14 : 0) + (m15Dir === 'BULLISH' ? 10 : 0));
+          } else if (h4S && !h4B && h1S && !h1B) {
+            direction = 'SELL';
+            entryType = m15Bos && m15Swp && m15Dir === 'BEARISH' ? 'MARKET' : 'LIMIT';
+            entryPrice = entryType === 'MARKET' ? px : Number(d1h.liquidityLevels?.majorResistance || px);
+            confidence = Math.min(95, 58 + (m15Swp ? 12 : 0) + (m15Bos ? 14 : 0) + (m15Dir === 'BEARISH' ? 10 : 0));
+          }
+        } else if (s.key === 'smc') {
+          const obCnt = (sm.orderBlocks || []).length;
+          const fvgCnt = (sm.fvgs || []).length;
+          const swpCnt = (sm.sweeps || []).length;
+          const conf = Math.min(95, 58 + (sm.activeBos?.confirmed ? 14 : 0) + (obCnt > 0 ? 10 : 0) + (fvgCnt > 0 ? 8 : 0) + (swpCnt > 0 ? 5 : 0));
+          if (conf >= 68) {
+            direction = String(ict.marketStructure || '').includes('UPTREND') ? 'BUY' : 'SELL';
+            entryType = conf >= 80 ? 'MARKET' : 'LIMIT';
+            entryPrice = entryType === 'MARKET' ? px : (ict.activeOrderBlock ? (ict.activeOrderBlock.top + ict.activeOrderBlock.bottom) / 2 : px);
+            confidence = conf;
+          }
+        } else if (s.key === 'orderflow') {
+          const conf = Math.min(95, Number(pred.confidencePct || Math.round(Math.max(buyPct, sellPct))));
+          if (conf >= 68 && (buyPct >= 58 || sellPct >= 58 || pred.bias === 'BULLISH' || pred.bias === 'BEARISH')) {
+            direction = (buyPct >= 58 || pred.bias === 'BULLISH') ? 'BUY' : 'SELL';
+            entryType = (buyPct >= 58 || sellPct >= 58) ? 'MARKET' : 'LIMIT';
+            entryPrice = entryType === 'MARKET' ? px : Number(hm.poc || px);
+            confidence = conf;
+          }
+        } else if (s.key === 'heatmap') {
+          const conf = Math.min(95, Number(pred.confidencePct || 0));
+          if (conf >= 70 && (pred.bias === 'BULLISH' || pred.bias === 'BEARISH')) {
+            direction = pred.bias === 'BULLISH' ? 'BUY' : 'SELL';
+            entryType = ((direction === 'BUY' && buyPct >= 58) || (direction === 'SELL' && sellPct >= 58)) ? 'MARKET' : 'LIMIT';
+            entryPrice = entryType === 'MARKET' ? px : Number((direction === 'BUY' ? hm.nearestBuyWall?.price : hm.nearestSellWall?.price) || px);
+            confidence = conf;
+          }
+        } else if (s.key === 'priceaction') {
+          const e50 = Number(a.indicators?.ema50 || 0);
+          const e200 = Number(a.indicators?.ema200 || 0);
+          const rsi = Number(a.indicators?.rsi14 || 50);
+          const patDir = a.currentCandlePattern?.direction;
+          const conf = Math.min(95, Math.round((c5.passedCount / 5) * 90));
+          if (px > e50 && e50 > e200 && e50 > 0 && rsi >= 50) {
+            direction = 'BUY';
+            entryType = conf >= 72 && patDir === 'BULLISH' ? 'MARKET' : 'LIMIT';
+            entryPrice = entryType === 'MARKET' ? px : e50;
+            confidence = conf;
+          } else if (px < e50 && e50 < e200 && e50 > 0 && rsi <= 50) {
+            direction = 'SELL';
+            entryType = conf >= 72 && patDir === 'BEARISH' ? 'MARKET' : 'LIMIT';
+            entryPrice = entryType === 'MARKET' ? px : e50;
+            confidence = conf;
+          }
+        }
+
+        const sl = direction === 'BUY' ? Number((entryPrice - risk).toFixed(2)) : (direction === 'SELL' ? Number((entryPrice + risk).toFixed(2)) : 0);
+        const tp = direction === 'BUY' ? Number((entryPrice + risk * 2).toFixed(2)) : (direction === 'SELL' ? Number((entryPrice - risk * 2).toFixed(2)) : 0);
+        signals.push({
+          strategy_id: s.id,
+          magic_number: s.magic,
+          symbol,
+          timeframe: tf.toUpperCase(),
+          direction,
+          entry_type: entryType,
+          entry_price: direction === 'NO TRADE' ? null : Number(entryPrice.toFixed(2)),
+          stop_loss: direction === 'NO TRADE' ? null : sl,
+          take_profit: direction === 'NO TRADE' ? null : tp,
+          risk_reward: direction === 'NO TRADE' ? null : 2.0,
+          confidence,
+          checklist_score: checklistScore,
+          invalidation_price: direction === 'NO TRADE' ? null : sl,
+          signal_status: direction === 'NO TRADE' ? 'WAITING' : (entryType === 'MARKET' ? 'CONFIRMED' : 'PENDING'),
+          timestamp: nowTs,
+          data_source: dataSource,
+        });
+      }
+    }
+
+    return c.json({ symbol, updatedAt: nowTs, count: signals.length, signals });
+  } catch (err: any) {
+    return c.json({ error: err.message }, 500);
+  }
+});
 app.get('/mtf', handleMtf);
 
 interface RadarSignal {

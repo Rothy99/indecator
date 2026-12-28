@@ -418,17 +418,38 @@ def compute_strategy_signal(strat_key, tf, d, live_px, mtf_all=None):
     sl = round(entry - risk if direction == "LONG" else entry + risk, 2)
     tp1 = round(entry + risk * 2.0 if direction == "LONG" else entry - risk * 2.0, 2)
     tp2 = round(entry + risk * 3.0 if direction == "LONG" else entry - risk * 3.0, 2)
+    magic_map = {s["key"]: s["magic"] for s in STRATEGIES}
+    sig_dir = "NO_TRADE" if (gate_block or conf < MIN_CONF_PCT) else ("BUY" if direction == "LONG" else "SELL")
+    if sig_dir == "NO_TRADE":
+        is_activated = False
+
     return {
+        "strategy_id": strat_key,
+        "magic_number": magic_map.get(strat_key, 992700),
+        "symbol": SYMBOL,
+        "timeframe": tf.upper(),
         "direction": direction,
+        "signal_direction": sig_dir,
+        "entry_type": order_type,
         "order_type": order_type,
-        "is_activated": is_activated,
-        "gate_block": gate_block,
+        "entry_price": round(entry, 2),
         "entry": round(entry, 2),
+        "stop_loss": sl,
         "sl": sl,
+        "take_profit": tp1,
         "tp1": tp1,
         "tp2": tp2,
+        "risk_reward": 2.0,
         "risk": risk,
+        "confidence": round(conf, 1),
         "conf": conf,
+        "checklist_score": f"{c5_passed}/5",
+        "invalidation_price": sl,
+        "signal_status": "CONFIRMED" if is_activated else ("NO_TRADE" if sig_dir == "NO_TRADE" else "WAITING"),
+        "timestamp": int(time.time()),
+        "data_source": "INDECATOR_MTF",
+        "is_activated": is_activated,
+        "gate_block": gate_block,
         "reason": reason,
     }
 
@@ -437,17 +458,25 @@ def get_bot_positions(broker_sym):
     return [p for p in (mt5.positions_get(symbol=broker_sym) or []) if p.magic in ALL_MAGICS]
 
 
-def calc_today_pnl(broker_sym):
+def calc_today_stats(broker_sym):
+    """Returns (daily_pnl, consecutive_losses_today) for centralized risk controls."""
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     day_start = datetime.datetime(now_utc.year, now_utc.month, now_utc.day, tzinfo=datetime.timezone.utc)
     deals = mt5.history_deals_get(day_start, now_utc + datetime.timedelta(hours=14)) or []
-    realized = sum(
-        float(d.profit) + float(d.swap) + float(d.commission)
-        for d in deals
-        if d.magic in ALL_MAGICS and d.symbol == broker_sym
-    )
+    bot_deals = [d for d in deals if d.magic in ALL_MAGICS and d.symbol == broker_sym]
+    realized = sum(float(d.profit) + float(d.swap) + float(d.commission) for d in bot_deals)
     floating = sum(float(p.profit) for p in get_bot_positions(broker_sym))
-    return realized + floating
+
+    # Count trailing consecutive losing closed deals (entry == 1) today
+    closed = sorted([d for d in bot_deals if d.entry == 1], key=lambda x: x.ticket)
+    consec_losses = 0
+    for d in reversed(closed):
+        net = float(d.profit) + float(d.swap) + float(d.commission)
+        if net < -0.05:
+            consec_losses += 1
+        elif net > 0.05:
+            break
+    return realized + floating, consec_losses
 
 
 def manage_be_ladder(broker_sym):
@@ -606,8 +635,9 @@ def main():
 
                 spread = float(tick.ask - tick.bid)
                 algo_ok = bool(term.trade_allowed) and bool(acc_now.trade_expert)
-                daily_pnl = calc_today_pnl(broker_sym)
+                daily_pnl, consec_losses = calc_today_stats(broker_sym)
                 daily_blocked = daily_pnl <= -(day_start_bal * DAILY_MAX_LOSS_PCT)
+                breaker_tripped = consec_losses >= MAX_CONSEC_LOSSES
                 open_pos = get_bot_positions(broker_sym)
                 open_slots = {str(p.comment or "").upper() for p in open_pos}
 
@@ -615,7 +645,9 @@ def main():
                 status_msg = "OK"
 
                 if daily_blocked:
-                    status_msg = f"DAILY_CAP({daily_pnl:+.2f})"
+                    status_msg = f"DAILY_2%_CAP({daily_pnl:+.2f})"
+                elif breaker_tripped:
+                    status_msg = f"2LOSS_BREAKER({consec_losses}/{MAX_CONSEC_LOSSES})"
                 elif spread > MAX_SPREAD_USD:
                     status_msg = f"SPREAD(${spread:.2f})"
                 elif not algo_ok and not DRY_RUN:
