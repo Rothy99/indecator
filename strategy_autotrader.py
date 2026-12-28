@@ -41,7 +41,7 @@ TIMEFRAMES = ["15m", "1h", "4h"]
 LOCAL_API_BASE = os.environ.get("INDECATOR_LOCAL_BASE", "http://127.0.0.1:3000")
 CLOUD_API_BASE = os.environ.get("INDECATOR_CLOUD_BASE", "https://indecator-lke5.vercel.app")
 
-LOT_SIZE = 0.20
+LOT_SIZE = 0.05
 if "--lot" in sys.argv:
     try:
         LOT_SIZE = max(0.01, float(sys.argv[sys.argv.index("--lot") + 1]))
@@ -61,7 +61,7 @@ STRATEGIES = [
 ]
 ALL_MAGICS = {s["magic"] for s in STRATEGIES}
 
-MIN_CONF_PCT = 68.0
+MIN_CONF_PCT = 96.0
 MAX_CONCURRENT_POS = 12          # Up to 12 concurrent positions across all 6 strategies (15M, 1H, 4H)
 SLOT_COOLDOWN_SEC = 10 * 60      # 10-min cooldown per Strategy+TF after opening/closing
 MAX_SPREAD_USD = 0.65            # Spread guard ($0.65 max on XAUUSDc)
@@ -281,7 +281,7 @@ def compute_strategy_signal(strat_key, tf, d, live_px, mtf_all=None):
         if not (m15_bos and m15_swp and m15_pa):
             return None  # Strict TBS: Sweep + BOS + Retest all required!
         entry = px
-        conf = 92.0
+        conf = 96.0
         reason = f"H4+H1 {direction} • M15 Sweep+BOS+Retest({m15_pat.get('name', 'Candle')})"
 
     elif strat_key == "smc":
@@ -296,7 +296,7 @@ def compute_strategy_signal(strat_key, tf, d, live_px, mtf_all=None):
         bull = ("UPTREND" in struct) or (cisd.get("direction") == "BULLISH") or (ob.get("type") == "BULLISH OB")
         bear = ("DOWNTREND" in struct) or (cisd.get("direction") == "BEARISH") or (ob.get("type") == "BEARISH OB")
         direction = "LONG" if (bull and not bear) else ("SHORT" if (bear and not bull) else ("LONG" if d.get("direction") == "LONG" else "SHORT"))
-        conf = min(95.0, 58.0 + (14.0 if bos.get("confirmed") else 0.0) + (10.0 if ob_cnt > 0 else 0.0) + (8.0 if fvg_cnt > 0 else 0.0) + (5.0 if swp_cnt > 0 else 0.0))
+        conf = min(98.0, 58.0 + (16.0 if bos.get("confirmed") else 0.0) + (10.0 if ob_cnt > 0 else 0.0) + (8.0 if fvg_cnt > 0 else 0.0) + (6.0 if swp_cnt > 0 else 0.0))
         max_lim = 3.00 if tf == "1h" else (4.50 if tf == "4h" else 6.00)
         if direction == "LONG":
             if ob.get("type") == "BULLISH OB":

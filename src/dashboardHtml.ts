@@ -2305,7 +2305,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         const smcBull = (ict.marketStructure || '').includes('UPTREND') || (cisd && cisd.direction === 'BULLISH') || (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BULLISH OB');
         const smcBear = (ict.marketStructure || '').includes('DOWNTREND') || (cisd && cisd.direction === 'BEARISH') || (ict.activeOrderBlock && ict.activeOrderBlock.type === 'BEARISH OB');
         dir = smcBull && !smcBear ? 'LONG' : (smcBear && !smcBull ? 'SHORT' : (d.direction === 'LONG' ? 'LONG' : 'SHORT'));
-        conf = Math.min(95, 58 + (bos && bos.confirmed ? 14 : 0) + (obCount > 0 ? 10 : 0) + (fvgCount > 0 ? 8 : 0) + (sweepCount > 0 ? 5 : 0));
+        conf = Math.min(98, 58 + (bos && bos.confirmed ? 16 : 0) + (obCount > 0 ? 10 : 0) + (fvgCount > 0 ? 8 : 0) + (sweepCount > 0 ? 6 : 0));
         const maxLim = tf === '1h' ? 3.0 : (tf === '4h' ? 4.5 : (tf === '1d' ? 6.0 : 2.0));
         orderType = dir === 'LONG' ? 'BUY LIMIT (OB/FVG)' : 'SELL LIMIT (OB/FVG)';
         if (dir === 'LONG') {
@@ -2404,7 +2404,7 @@ TELEGRAM_MIN_SCORE=90</pre>
     function _pushStrategyActiveToTelegram(rowKey, stratName, tf, d, e, act) {
       if (!act || !d || !e || e.dir === 'NO_TRADE') return;
       if (!['15m', '1h', '4h'].includes(String(tf || '').toLowerCase())) return;
-      if (Number(e.conf || 0) < 68) return;
+      if (Number(e.conf || 0) < 96) return;
 
       const pushKey = rowKey + '_' + act.dir;
       const last = window.__stratTgPushed[pushKey] || 0;
@@ -2423,7 +2423,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           stopLoss: act.sl,
           tp1: act.tp1,
           tp2: act.tp2,
-          confidence: Math.min(96, Math.round(e.conf || 75)),
+          confidence: Math.min(98, Math.round(e.conf || 96)),
           confirmed100: true,
           reason: e.reason,
         }),

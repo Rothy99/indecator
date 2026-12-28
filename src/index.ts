@@ -1085,8 +1085,8 @@ async function pushStrategyActivatedTelegram(payload: {
   if (!ALLOWED_STRATEGY_TG_TFS.has(tfLow)) {
     return { success: false, skipped: true, reason: 'Only 15M, 1H, 4H, 1D strategy alerts enabled' };
   }
-  if (Number(payload.confidence || 0) < 68) {
-    return { success: false, skipped: true, reason: 'Confidence below 68% threshold' };
+  if (Number(payload.confidence || 0) < 96) {
+    return { success: false, skipped: true, reason: 'Confidence below 96% threshold' };
   }
 
   const dirNorm = payload.direction === 'LONG' || payload.direction === 'BUY' ? 'BUY' : 'SELL';
@@ -1114,7 +1114,7 @@ async function pushStrategyActivatedTelegram(payload: {
     `━━━━━━━━━━━━━━━━━━━━`,
     `🪙 <b>${esc(sym)}</b> | ⏱ <b>${esc(tfUp)}</b>`,
     `${dirIcon} • <code>${esc(payload.orderType || 'ACTIVE')}</code>`,
-    `📊 <b>Strategy:</b> ${esc(payload.strategy)} (<b>${Math.min(96, Math.round(Number(payload.confidence || 75)))}% Conf</b>)`,
+    `📊 <b>Strategy:</b> ${esc(payload.strategy)} (<b>${Math.min(98, Math.round(Number(payload.confidence || 96)))}% Conf</b>)`,
     ``,
     `📍 <b>Entry:</b> <code>$${entry.toFixed(2)}</code>`,
     `🛑 <b>SL:</b> <code>$${sl.toFixed(2)}</code> (-$${risk.toFixed(2)})`,
@@ -1516,7 +1516,7 @@ async function runAutonomousTelegramScanner() {
           }
 
           for (const sc of stratChecks) {
-            if (sc.conf < 68) continue;
+            if (sc.conf < 96) continue;
             const sl = sc.dir === 'LONG' ? sc.entry - risk : sc.entry + risk;
             const tp1 = sc.dir === 'LONG' ? sc.entry + risk * 2 : sc.entry - risk * 2;
             const tp2 = sc.dir === 'LONG' ? sc.entry + risk * 3 : sc.entry - risk * 3;
@@ -1530,7 +1530,7 @@ async function runAutonomousTelegramScanner() {
               stopLoss: sl,
               tp1,
               tp2,
-              confidence: Math.min(96, Math.round(sc.conf)),
+              confidence: Math.min(98, Math.round(sc.conf)),
               reason: sc.reason,
               confirmed100: true,
             });
