@@ -492,6 +492,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <button onclick="resetChartZoom()" class="px-1.5 py-0.5 rounded font-black bg-slate-800 text-amber-300 transition">Fit</button>
               </div>
 
+              <!-- Active Chart Strategy Indicator -->
+              <span id="chartActiveStrategyBadge" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-black mono bg-amber-400 text-slate-950 shrink-0 whitespace-nowrap shadow-sm">
+                CHART: 🎯 ICT + SNR
+              </span>
               <!-- Feature Toggles -->
               <button onclick="toggleFvgZones()" id="toggleFvgBtn" class="px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition hover:bg-emerald-500/30 shrink-0 whitespace-nowrap" title="Toggle FVG Shaded Zones">
                 📦 FVG: ON
@@ -2092,6 +2096,10 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (window.__lastMtfPayload) {
         if (mode === 'heatmap') renderHeatmapTab(window.__lastMtfPayload);
         else if (['activated', 'entrytable', 'ict', 'tbs', 'smc', 'orderflow', 'priceaction'].includes(mode)) renderStrategyTabs(window.__lastMtfPayload);
+      }
+      if (['ict', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction'].includes(mode)) {
+        window.__activeChartStrategy = mode;
+        try { syncChartToActiveStrategy(); } catch (e) {}
       }
     }
 
@@ -4560,6 +4568,114 @@ TELEGRAM_MIN_SCORE=90</pre>
         });
       }
 
+      if (typeof scheduleRRBoxOverlay === 'function') scheduleRRBoxOverlay();
+    }
+
+    window.__activeChartStrategy = 'ict';
+
+    function _addStratLine(price, color, title, style, width) {
+      if (!candleSeries || !price || !isFinite(Number(price)) || Number(price) <= 0) return;
+      activePriceLines.push(
+        candleSeries.createPriceLine({
+          price: Number(price),
+          color: color,
+          lineWidth: width || 1,
+          lineStyle: style != null ? style : LightweightCharts.LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: title,
+        })
+      );
+    }
+
+    function syncChartToActiveStrategy() {
+      const strat = window.__activeChartStrategy || 'ict';
+      const meta = {
+        ict:         { label: '🎯 ICT + SNR',        cls: 'bg-amber-400 text-slate-950' },
+        tbs:         { label: '📐 TBS (Trend+BOS+S/D)', cls: 'bg-cyan-400 text-slate-950' },
+        smc:         { label: '🏛️ SMC (Smart Money)', cls: 'bg-sky-400 text-slate-950' },
+        orderflow:   { label: '🌊 Order Flow',       cls: 'bg-emerald-400 text-slate-950' },
+        heatmap:     { label: '🔥 Liquidity Heatmap', cls: 'bg-orange-400 text-slate-950' },
+        priceaction: { label: '📈 Price Action & EMA', cls: 'bg-purple-400 text-slate-950' },
+      }[strat] || { label: '🎯 ICT + SNR', cls: 'bg-amber-400 text-slate-950' };
+
+      const badge = document.getElementById('chartActiveStrategyBadge');
+      if (badge) {
+        badge.textContent = 'CHART: ' + meta.label;
+        badge.className = 'px-2 py-1 rounded-md text-[10px] sm:text-xs font-black mono shrink-0 whitespace-nowrap shadow-sm ' + meta.cls;
+      }
+
+      // Sync EMA 50/200 visibility for TBS & Price Action
+      const wantEma = (strat === 'tbs' || strat === 'priceaction');
+      if (typeof showEmaLines !== 'undefined' && currentAnalysis && currentAnalysis.series && ema50Series && ema200Series) {
+        if (wantEma && !showEmaLines) {
+          showEmaLines = true;
+          if (typeof updateEmaBtnUI === 'function') updateEmaBtnUI();
+          const e50 = currentAnalysis.series.ema50 || [];
+          const e200 = currentAnalysis.series.ema200 || [];
+          ema50Series.setData(e50);
+          ema200Series.setData(e200);
+        }
+      }
+
+      if (!candleSeries || !window.__lastMtfPayload || !window.__lastMtfPayload.timeframes) return;
+      const mtf = window.__lastMtfPayload;
+      const tf = mtf.timeframes[currentTf] ? currentTf : '15m';
+      const d = mtf.timeframes[tf];
+      if (!d) return;
+      const sig = _computeStrategyEntry(strat, tf, d);
+      if (!sig) return;
+
+      clearSetupPriceLines();
+
+      // 1. Core Strategy Entry / SL / TP1 / TP2 Lines
+      const dirArrow = sig.dir === 'LONG' ? '🟢 BUY' : '🔴 SELL';
+      _addStratLine(sig.entry, '#fbbf24', meta.label + ' ' + dirArrow + ' ENTRY $' + sig.entry.toFixed(2), LightweightCharts.LineStyle.Dashed, 2);
+      _addStratLine(sig.sl, '#fb7185', '🛑 SL $' + sig.sl.toFixed(2), LightweightCharts.LineStyle.Solid, 1);
+      _addStratLine(sig.tp1, '#34d399', '🎯 TP1 (1:2) $' + sig.tp1.toFixed(2), LightweightCharts.LineStyle.Dashed, 1);
+      _addStratLine(sig.tp2, '#38bdf8', '🚀 TP2 (1:3) $' + sig.tp2.toFixed(2), LightweightCharts.LineStyle.Dashed, 1);
+
+      // 2. Strategy-Specific Structural Overlays on Chart
+      const ict = d.ictStructure || {};
+      const liq = d.liquidityLevels || {};
+      const hm = d.volumeHeatmap || {};
+      const sm = d.smartMoney || {};
+      const d1h = mtf.timeframes['1h'] || d;
+      const h1Liq = d1h.liquidityLevels || liq;
+
+      if (strat === 'ict') {
+        _addStratLine(liq.majorResistance, 'rgba(251,113,133,0.75)', 'R1 SUPPLY $' + Number(liq.majorResistance || 0).toFixed(2), LightweightCharts.LineStyle.Dotted, 1);
+        _addStratLine(liq.majorSupport, 'rgba(52,211,153,0.75)', 'S1 DEMAND $' + Number(liq.majorSupport || 0).toFixed(2), LightweightCharts.LineStyle.Dotted, 1);
+        if (ict.activeFvgZone) _addStratLine((ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2, 'rgba(251,191,36,0.75)', 'ICT FVG 50%', LightweightCharts.LineStyle.Dotted, 1);
+      } else if (strat === 'tbs') {
+        _addStratLine(h1Liq.majorResistance, 'rgba(251,113,133,0.85)', 'TBS H1 SUPPLY $' + Number(h1Liq.majorResistance || 0).toFixed(2), LightweightCharts.LineStyle.Solid, 1);
+        _addStratLine(h1Liq.majorSupport, 'rgba(52,211,153,0.85)', 'TBS H1 DEMAND $' + Number(h1Liq.majorSupport || 0).toFixed(2), LightweightCharts.LineStyle.Solid, 1);
+        if (sm.activeBos && sm.activeBos.brokenLevel) _addStratLine(sm.activeBos.brokenLevel, '#22d3ee', '📐 TBS BOS $' + Number(sm.activeBos.brokenLevel).toFixed(2), LightweightCharts.LineStyle.Dashed, 1);
+      } else if (strat === 'smc') {
+        if (ict.activeOrderBlock) _addStratLine((ict.activeOrderBlock.top + ict.activeOrderBlock.bottom) / 2, '#a855f7', '🏛️ SMC OB', LightweightCharts.LineStyle.Solid, 1);
+        if (ict.activeFvgZone) _addStratLine((ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2, '#38bdf8', '🏛️ SMC FVG', LightweightCharts.LineStyle.Dotted, 1);
+        _addStratLine(liq.pdh, 'rgba(251,113,133,0.65)', 'BSL (PDH)', LightweightCharts.LineStyle.Dotted, 1);
+        _addStratLine(liq.pdl, 'rgba(52,211,153,0.65)', 'SSL (PDL)', LightweightCharts.LineStyle.Dotted, 1);
+      } else if (strat === 'orderflow' || strat === 'heatmap') {
+        const poc = hm.poc != null ? hm.poc : hm.pocPrice;
+        _addStratLine(poc, '#fbbf24', '⚖️ POC $' + Number(poc || 0).toFixed(2), LightweightCharts.LineStyle.Solid, 2);
+        if (hm.nearestSellWall && hm.nearestSellWall.price) _addStratLine(hm.nearestSellWall.price, '#fb7185', '🔴 SELL WALL', LightweightCharts.LineStyle.Dotted, 1);
+        if (hm.nearestBuyWall && hm.nearestBuyWall.price) _addStratLine(hm.nearestBuyWall.price, '#34d399', '🟢 BUY WALL', LightweightCharts.LineStyle.Dotted, 1);
+        if (hm.prediction && hm.prediction.targetPrice) _addStratLine(hm.prediction.targetPrice, '#c084fc', '🔮 TARGET MAGNET', LightweightCharts.LineStyle.Dashed, 1);
+      } else if (strat === 'priceaction') {
+        _addStratLine(d.ema50, '#a855f7', 'EMA 50', LightweightCharts.LineStyle.Dotted, 1);
+        _addStratLine(d.ema200, '#38bdf8', 'EMA 200', LightweightCharts.LineStyle.Dotted, 1);
+      }
+
+      // 3. Sync Chart Green/Red Risk:Reward Box to Active Strategy
+      selectedRRSetup = {
+        direction: sig.dir,
+        entry: sig.entry,
+        stopLoss: sig.sl,
+        tp1: sig.tp1,
+        tp2: sig.tp2,
+        isLocked: true,
+        label: meta.label,
+      };
       if (typeof scheduleRRBoxOverlay === 'function') scheduleRRBoxOverlay();
     }
 
@@ -7086,6 +7202,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           updateChartSmartMoneyMarkers(data);
           renderConfirmation5Bar(data);
           drawSetupPriceLines(ts, data.liquidityLevels);
+          try { syncChartToActiveStrategy(); } catch (e) {}
           if (typeof scheduleRRBoxOverlay === 'function') scheduleRRBoxOverlay();
         } catch (chartErr) {
           console.warn('Chart render error:', chartErr);
