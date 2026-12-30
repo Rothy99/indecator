@@ -1225,10 +1225,19 @@ type TrackedSheetTrade = {
   risk: number;
   confidence: number;
   beSet?: boolean;
+  openedAt?: number;
   result: SheetTradeResult;
 };
 
 const activeSilverBulletTrades = new Map<string, TrackedSheetTrade>();
+const sheetActivationCooldown = new Map<string, number>();
+
+function getSheetCooldownMs(tf: string): number {
+  const t = String(tf || '').toLowerCase();
+  if (t === '4h') return 4 * 60 * 60 * 1000;
+  if (t === '1h') return 60 * 60 * 1000;
+  return 15 * 60 * 1000; // 15M: max 1 entry per 15-min candle
+}
 
 function loadPersistedSheetTrades() {
   try {
@@ -1255,6 +1264,7 @@ function loadPersistedSheetTrades() {
         risk: Number(item.risk || 0),
         confidence: Number(item.confidence || 0),
         beSet: Boolean(item.beSet || res === 'BE(SET)' || res === 'TP1'),
+        openedAt: Number(item.openedAt || Date.now()),
         result: res,
       });
     }
@@ -1818,22 +1828,22 @@ async function runAutonomousTelegramScanner() {
 
           // Real-time lifecycle monitor for ALL Sheet-activated trades (Silver Bullet & TBS):
           // ACTIVE -> BE(SET) (+1R) -> TP1 (+2R) -> TP2 (+3R) | BE(HIT) (0R) | SL (-1R)
-          const lastBar = candles[candles.length - 1];
-          const barHigh = Math.max(px, Number(lastBar?.high || px));
-          const barLow = Math.min(px, Number(lastBar?.low || px));
+          // IMPORTANT: Check LIVE spot price `px` ONLY (never historical candle high/low from before entry!)
+          const nowMs = Date.now();
           for (const [trackKey, existingTr] of Array.from(activeSilverBulletTrades.entries())) {
             if (existingTr.symbol !== symbol) continue;
             if (existingTr.result === 'TP2' || existingTr.result === 'SL' || existingTr.result === 'BE(HIT)') continue;
+            if (existingTr.openedAt && (nowMs - existingTr.openedAt) < 10000) continue;
 
             const isBuy = existingTr.direction === 'BUY';
             const rDist = Math.max(0.5, existingTr.risk || Math.abs(existingTr.entry - existingTr.sl));
             const beTrigger = isBuy ? (existingTr.entry + rDist) : (existingTr.entry - rDist);
 
-            const hitTp2 = isBuy ? barHigh >= existingTr.tp2 : barLow <= existingTr.tp2;
-            const hitTp1 = isBuy ? barHigh >= existingTr.tp1 : barLow <= existingTr.tp1;
-            const hitBeTrigger = isBuy ? barHigh >= beTrigger : barLow <= beTrigger;
-            const hitBeStop = isBuy ? barLow <= existingTr.entry : barHigh >= existingTr.entry;
-            const hitSl = isBuy ? barLow <= existingTr.sl : barHigh >= existingTr.sl;
+            const hitTp2 = isBuy ? px >= existingTr.tp2 : px <= existingTr.tp2;
+            const hitTp1 = isBuy ? px >= existingTr.tp1 : px <= existingTr.tp1;
+            const hitBeTrigger = isBuy ? px >= beTrigger : px <= beTrigger;
+            const hitBeStop = isBuy ? px <= existingTr.entry : px >= existingTr.entry;
+            const hitSl = isBuy ? px <= existingTr.sl : px >= existingTr.sl;
 
             let nextRes: SheetTradeResult = existingTr.result;
             let exitPx = px;
@@ -1933,11 +1943,15 @@ async function runAutonomousTelegramScanner() {
             if (isAllowedSheetStrategy(sc.strategy) && Math.round(sc.conf) >= 95) {
               const stratNorm = normalizeSheetStrategy(sc.strategy);
               const trackKey = `${stratNorm}|${symbol}|${tf.toUpperCase()}`;
+              const lastActMs = sheetActivationCooldown.get(trackKey) || 0;
+              const cdMs = getSheetCooldownMs(tf);
 
-              if (!activeSilverBulletTrades.has(trackKey)) {
+              if (!activeSilverBulletTrades.has(trackKey) && (Date.now() - lastActMs >= cdMs)) {
                 const dirBS: 'BUY' | 'SELL' = sc.dir === 'LONG' ? 'BUY' : 'SELL';
                 const prefix = stratNorm === 'TBS' ? 'TBS' : 'SB';
-                const tradeId = `${prefix}-${tf.toUpperCase()}-${dirBS}-${Date.now()}`;
+                const openedAt = Date.now();
+                const tradeId = `${prefix}-${tf.toUpperCase()}-${dirBS}-${openedAt}`;
+                sheetActivationCooldown.set(trackKey, openedAt);
                 activeSilverBulletTrades.set(trackKey, {
                   tradeId,
                   strategy: stratNorm,
@@ -1953,6 +1967,7 @@ async function runAutonomousTelegramScanner() {
                   risk,
                   confidence: Math.min(98, Math.round(sc.conf)),
                   beSet: false,
+                  openedAt,
                   result: 'ACTIVE',
                 });
                 savePersistedSheetTrades();
