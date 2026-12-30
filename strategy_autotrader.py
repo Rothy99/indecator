@@ -52,7 +52,8 @@ DRY_RUN = "--dry-run" in sys.argv
 ANY_ACCOUNT = "--any-account" in sys.argv
 
 STRATEGIES = [
-    {"key": "ict",         "name": "ICT+SNR",    "tag": "ICT", "magic": 992701},
+    {"key": "ict",         "name": "ICT",        "tag": "ICT", "magic": 992701},
+    {"key": "snr",         "name": "SNR",        "tag": "SNR", "magic": 992707},
     {"key": "tbs",         "name": "GoldTBS",    "tag": "TBS", "magic": 992706},
     {"key": "smc",         "name": "SMC",        "tag": "SMC", "magic": 992702},
     {"key": "orderflow",   "name": "OrderFlow",  "tag": "OF",  "magic": 992703},
@@ -250,6 +251,29 @@ def compute_strategy_signal(strat_key, tf, d, live_px, mtf_all=None):
         flow_bonus = 8.0 if ((direction == "LONG" and buy_pct >= 56.0) or (direction == "SHORT" and sell_pct >= 56.0)) else (-10.0 if ((direction == "LONG" and sell_pct >= 62.0) or (direction == "SHORT" and buy_pct >= 62.0)) else 0.0)
         conf = min(96.0, max(45.0, base_conf + flow_bonus))
         reason = f"{c7.get('passedCount', 0)}/7 ICT {snr_tag} PD:{pd_pct:.0f}% B:{buy_pct:.0f}%"
+
+    elif strat_key == "snr":
+        maj_res = float(liq.get("majorResistance") or 0)
+        maj_sup = float(liq.get("majorSupport") or 0)
+        buy_pct = float(hm.get("buyerPressurePct") if hm.get("buyerPressurePct") is not None else 50.0)
+        sell_pct = 100.0 - buy_pct
+        struct = str(ict.get("marketStructure") or "")
+        sup_broken = maj_sup > 0 and px < maj_sup - 0.50
+        res_broken = maj_res > 0 and px > maj_res + 0.50
+        near_sup = maj_sup > 0 and -0.50 <= (px - maj_sup) <= 3.50
+        near_res = maj_res > 0 and -0.50 <= (maj_res - px) <= 3.50
+        if sup_broken and ("DOWNTREND" in struct or sell_pct >= 55.0):
+            direction, entry, snr_tag = "SHORT", px, "S->R FLIP"
+        elif res_broken and ("UPTREND" in struct or buy_pct >= 55.0):
+            direction, entry, snr_tag = "LONG", px, "R->S FLIP"
+        elif near_sup and sell_pct < 60.0:
+            direction, entry, snr_tag = "LONG", maj_sup, "S1 SUPPORT"
+        elif near_res and buy_pct < 60.0:
+            direction, entry, snr_tag = "SHORT", maj_res, "R1 RESIST"
+        else:
+            return None
+        conf = min(96.0, 66.0 + (16.0 if (sup_broken or res_broken or near_sup or near_res) else 0.0) + (14.0 if ((direction == "LONG" and buy_pct >= 55.0) or (direction == "SHORT" and sell_pct >= 55.0)) else 0.0))
+        reason = f"SNR {snr_tag} S1:{maj_sup:.1f} R1:{maj_res:.1f}"
 
     elif strat_key == "tbs":
         # GOLD PRECISION TBS: H4 x H1 MUST AGREE + M15 Sweep + BOS + Retest

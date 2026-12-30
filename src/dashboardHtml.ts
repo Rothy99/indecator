@@ -891,7 +891,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               📋 Entry Table
             </button>
             <button id="btnViewIct" onclick="setMtfView('ict')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-black bg-amber-400 text-slate-950 transition shadow-sm">
-              🎯 ICT + SNR
+              🎯 ICT
+            </button>
+            <button id="btnViewSnr" onclick="setMtfView('snr')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-rose-300 hover:text-white transition">
+              🧱 SNR
             </button>
             <button id="btnViewTbs" onclick="setMtfView('tbs')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-cyan-300 hover:text-white transition">
               📐 TBS
@@ -927,9 +930,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <div class="text-xs text-slate-400 mono py-3">Loading clean strategy entry table...</div>
       </div>
 
-      <!-- STRATEGY TAB 1: 🎯 ICT (7-Element Institutional Checklist + Premium/Discount + Killzones) -->
+      <!-- STRATEGY TAB 1: 🎯 ICT (Pure Institutional ICT — 7-Element Checklist + Premium/Discount + FVG/OB) -->
       <div id="tabIctContainer" class="space-y-3.5">
         <div class="text-xs text-slate-400 mono py-3">Loading live ICT institutional analysis...</div>
+      </div>
+
+      <!-- STRATEGY TAB 1A: 🧱 SNR (Pure Support & Resistance — R1/S1, PDH/PDL, Asian H/L, S->R / R->S Flips) -->
+      <div id="tabSnrContainer" class="space-y-3.5 hidden">
+        <div class="text-xs text-slate-400 mono py-3">Loading live SNR (Support &amp; Resistance) analysis...</div>
       </div>
 
       <!-- STRATEGY TAB 1B: 📐 TBS (Trend, Break of Structure & Supply/Demand Top-Down Workflow) -->
@@ -2045,13 +2053,13 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     try {
       const savedMode = localStorage.getItem('indecator_view_mode');
-      if (savedMode && ['activated', 'entrytable', 'ict', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(savedMode)) {
+      if (savedMode && ['activated', 'entrytable', 'ict', 'snr', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(savedMode)) {
         mtfViewMode = savedMode;
       }
     } catch {}
 
     function setMtfView(mode) {
-      if (!['activated', 'entrytable', 'ict', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(mode)) {
+      if (!['activated', 'entrytable', 'ict', 'snr', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(mode)) {
         mode = 'ict';
       }
       mtfViewMode = mode;
@@ -2060,6 +2068,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         activated: document.getElementById('tabActivatedContainer'),
         entrytable: document.getElementById('tabEntryTableContainer'),
         ict: document.getElementById('tabIctContainer'),
+        snr: document.getElementById('tabSnrContainer'),
         tbs: document.getElementById('tabTbsContainer'),
         smc: document.getElementById('tabSmcContainer'),
         orderflow: document.getElementById('tabOrderflowContainer'),
@@ -2071,6 +2080,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         activated: document.getElementById('btnViewActivated'),
         entrytable: document.getElementById('btnViewEntryTable'),
         ict: document.getElementById('btnViewIct'),
+        snr: document.getElementById('btnViewSnr'),
         tbs: document.getElementById('btnViewTbs'),
         smc: document.getElementById('btnViewSmc'),
         orderflow: document.getElementById('btnViewOrderflow'),
@@ -2095,9 +2105,9 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       if (window.__lastMtfPayload) {
         if (mode === 'heatmap') renderHeatmapTab(window.__lastMtfPayload);
-        else if (['activated', 'entrytable', 'ict', 'tbs', 'smc', 'orderflow', 'priceaction'].includes(mode)) renderStrategyTabs(window.__lastMtfPayload);
+        else if (['activated', 'entrytable', 'ict', 'snr', 'tbs', 'smc', 'orderflow', 'priceaction'].includes(mode)) renderStrategyTabs(window.__lastMtfPayload);
       }
-      if (['ict', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction'].includes(mode)) {
+      if (['ict', 'snr', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction'].includes(mode)) {
         window.__activeChartStrategy = mode;
         try { syncChartToActiveStrategy(); } catch (e) {}
       }
@@ -2239,6 +2249,45 @@ TELEGRAM_MIN_SCORE=90</pre>
         const flowBonus = ((dir === 'LONG' && buyPct >= 56) || (dir === 'SHORT' && sellPct >= 56)) ? 8 : (((dir === 'LONG' && sellPct >= 62) || (dir === 'SHORT' && buyPct >= 62)) ? -10 : 0);
         conf = Math.min(96, Math.max(45, baseConf + flowBonus));
         reason = c7.passedCount + '/7 ICT • ' + snrTag + ' • PD:' + pdPct.toFixed(0) + '% • B:' + buyPct.toFixed(0) + '% • S:' + _fmtPx(majSup) + ' / R:' + _fmtPx(majRes);
+      } else if (stratKey === 'snr') {
+        // PURE SNR — Support & Resistance (R1 Major Supply, S1 Major Demand, PDH/PDL, Asian H/L, S->R / R->S Flips)
+        const majRes = Number(liq.majorResistance || 0);
+        const majSup = Number(liq.majorSupport || 0);
+        const buyPct = Number(hm.buyerPressurePct != null ? hm.buyerPressurePct : 50);
+        const sellPct = 100 - buyPct;
+        const struct = String(ict.marketStructure || '');
+        const supBroken = majSup > 0 && px < majSup - 0.50;
+        const resBroken = majRes > 0 && px > majRes + 0.50;
+        const nearSup = majSup > 0 && (px - majSup) >= -0.50 && (px - majSup) <= 3.5;
+        const nearRes = majRes > 0 && (majRes - px) >= -0.50 && (majRes - px) <= 3.5;
+        let snrTag = 'SNR';
+        if (supBroken && (struct.includes('DOWNTREND') || sellPct >= 55)) {
+          dir = 'SHORT'; snrTag = 'S→R FLIP';
+        } else if (resBroken && (struct.includes('UPTREND') || buyPct >= 55)) {
+          dir = 'LONG'; snrTag = 'R→S FLIP';
+        } else if (nearSup && sellPct < 60) {
+          dir = 'LONG'; snrTag = 'S1 SUPPORT BOUNCE';
+        } else if (nearRes && buyPct < 60) {
+          dir = 'SHORT'; snrTag = 'R1 RESIST REJECT';
+        } else if (majSup > 0 && majRes > 0) {
+          dir = (px - majSup) <= (majRes - px) ? 'LONG' : 'SHORT';
+          snrTag = dir === 'LONG' ? 'S1 DEMAND LIMIT' : 'R1 SUPPLY LIMIT';
+        } else {
+          dir = 'NO_TRADE';
+          orderType = 'NO TRADE (NO KEY SNR)';
+        }
+        const maxLim = tf === '1h' ? 3.5 : (tf === '4h' ? 5.0 : 2.2);
+        if (dir === 'LONG') {
+          orderType = 'BUY LIMIT (' + snrTag + ')';
+          entry = (resBroken && buyPct >= 58) ? px : (majSup > 0 && majSup < px ? Math.max(majSup + 0.25, px - maxLim) : px);
+          if (Math.abs(entry - px) <= 0.65) orderType = 'BUY MARKET (' + snrTag + ')';
+        } else if (dir === 'SHORT') {
+          orderType = 'SELL LIMIT (' + snrTag + ')';
+          entry = (supBroken && sellPct >= 58) ? px : (majRes > 0 && majRes > px ? Math.min(majRes - 0.25, px + maxLim) : px);
+          if (Math.abs(entry - px) <= 0.65) orderType = 'SELL MARKET (' + snrTag + ')';
+        }
+        conf = dir === 'NO_TRADE' ? 40 : Math.min(96, 62 + ((nearSup || nearRes || supBroken || resBroken) ? 20 : 8) + (((dir === 'LONG' && buyPct >= 55) || (dir === 'SHORT' && sellPct >= 55)) ? 14 : 0));
+        reason = snrTag + ' • S1:' + _fmtPx(majSup) + ' / R1:' + _fmtPx(majRes) + ' • PDH:' + _fmtPx(liq.pdh) + ' / PDL:' + _fmtPx(liq.pdl);
       } else if (stratKey === 'tbs') {
         // GOLD PRECISION TBS — Strict H4 Trend + H1 Structure/S&D + M15 Pullback/Sweep/BOS/Retest
         const mtfAll = (window.__lastMtfPayload && window.__lastMtfPayload.timeframes) ? window.__lastMtfPayload.timeframes : {};
@@ -2480,7 +2529,8 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (!el || !mtf || !mtf.timeframes) return;
       const order = ['15m', '1h', '4h'];
       const defs = [
-        ['ict', '🎯 ICT + SNR', 'bg-amber-400/15 text-amber-300 border-amber-400/35'],
+        ['ict', '🎯 ICT', 'bg-amber-400/15 text-amber-300 border-amber-400/35'],
+        ['snr', '🧱 SNR', 'bg-rose-400/15 text-rose-300 border-rose-400/35'],
         ['tbs', '📐 TBS', 'bg-cyan-400/15 text-cyan-300 border-cyan-400/35'],
         ['smc', '🏛️ SMC', 'bg-sky-400/15 text-sky-300 border-sky-400/35'],
         ['orderflow', '🌊 Order Flow', 'bg-emerald-400/15 text-emerald-300 border-emerald-400/35'],
@@ -2562,7 +2612,8 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (!mtf || !mtf.timeframes) return;
       const order = ['15m', '1h', '4h'];
       const defs = [
-        ['ict', 'btnViewIct', '🎯 ICT + SNR'],
+        ['ict', 'btnViewIct', '🎯 ICT'],
+        ['snr', 'btnViewSnr', '🧱 SNR'],
         ['tbs', 'btnViewTbs', '📐 TBS'],
         ['smc', 'btnViewSmc', '🏛️ SMC'],
         ['orderflow', 'btnViewOrderflow', '🌊 Order Flow'],
@@ -2682,7 +2733,8 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (!el || !mtf || !mtf.timeframes) return;
       const tfs = window.__entryTableTfs === 'ALL' ? ['15m', '1h', '4h'] : ['15m', '1h', '4h'];
       const defs = [
-        ['ict', '🎯 ICT + SNR', 'bg-amber-400/15 text-amber-300 border-amber-400/35'],
+        ['ict', '🎯 ICT', 'bg-amber-400/15 text-amber-300 border-amber-400/35'],
+        ['snr', '🧱 SNR', 'bg-rose-400/15 text-rose-300 border-rose-400/35'],
         ['tbs', '📐 TBS', 'bg-cyan-400/15 text-cyan-300 border-cyan-400/35'],
         ['smc', '🏛️ SMC', 'bg-sky-400/15 text-sky-300 border-sky-400/35'],
         ['orderflow', '🌊 Order Flow', 'bg-emerald-400/15 text-emerald-300 border-emerald-400/35'],
@@ -2833,34 +2885,76 @@ TELEGRAM_MIN_SCORE=90</pre>
 
         const ictTop = _computeStrategyEntry('ict', activeTf, r);
         const ictEntryCard = ictTop
-          ? _buildStrategyEntryCard('ict', '🎯 ICT + SNR', activeTf, px, ictTop.dir, ictTop.orderType, ictTop.entry, ictTop.sl, ictTop.tp1, ictTop.tp2, ictTop.conf, ictTop.reason)
+          ? _buildStrategyEntryCard('ict', '🎯 ICT', activeTf, px, ictTop.dir, ictTop.orderType, ictTop.entry, ictTop.sl, ictTop.tp1, ictTop.tp2, ictTop.conf, ictTop.reason)
           : '';
 
         ictEl.innerHTML = ''
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
-          + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[10px] mono uppercase">🎯 ICT + SNR (SUPPORT &amp; RESISTANCE)</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + pdCls + '">' + pdLabel + ' (' + pdPct.toFixed(0) + '%)</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + snrVerdictCls + '">' + snrVerdict + '</span></div>'
+          + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[10px] mono uppercase">🎯 ICT INSTITUTIONAL STRATEGY</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + pdCls + '">' + pdLabel + ' (' + pdPct.toFixed(0) + '%)</span></div>'
           + tfBar + '</div>'
           + ictEntryCard
-          + _buildStrategyEntryListTable('ict', '🎯 ICT + SNR', mtf, activeTf)
+          + _buildStrategyEntryListTable('ict', '🎯 ICT', mtf, activeTf)
           + '<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">'
           + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2.5">'
-          + '<div class="text-[10px] font-black text-amber-300 uppercase mono">🧱 Key SNR (Support &amp; Resistance) Ladder</div>'
-          + '<div class="space-y-1.5 mono text-[11px]">'
-          + '<div class="flex items-center justify-between px-2 py-1.5 rounded bg-rose-500/15 border border-rose-500/30"><span class="text-rose-300 font-bold">R1 Major Supply</span><span class="text-white font-black">' + _fmtPx(majRes) + ' <span class="text-[10px] text-rose-300">(' + _distTxt(majRes) + ')</span></span></div>'
-          + '<div class="flex items-center justify-between px-2 py-1.5 rounded bg-rose-500/10 border border-rose-500/20"><span class="text-rose-200">PDH / Asian Hi</span><span class="text-slate-200 font-bold">' + _fmtPx(liq.pdh) + ' / ' + _fmtPx(liq.asianHigh) + '</span></div>'
-          + '<div class="flex items-center justify-between px-2 py-1.5 rounded bg-amber-500/15 border border-amber-500/35"><span class="text-amber-300 font-bold">EQ (50%) / POC</span><span class="text-amber-200 font-black">' + _fmtPx(eq) + ' / ' + _fmtPx(hm.pocPrice) + '</span></div>'
-          + '<div class="flex items-center justify-between px-2 py-1.5 rounded bg-emerald-500/10 border border-emerald-500/20"><span class="text-emerald-200">PDL / Asian Lo</span><span class="text-slate-200 font-bold">' + _fmtPx(liq.pdl) + ' / ' + _fmtPx(liq.asianLow) + '</span></div>'
-          + '<div class="flex items-center justify-between px-2 py-1.5 rounded bg-emerald-500/15 border border-emerald-500/30"><span class="text-emerald-300 font-bold">S1 Major Demand</span><span class="text-white font-black">' + _fmtPx(majSup) + ' <span class="text-[10px] text-emerald-300">(' + _distTxt(majSup) + ')</span></span></div>'
+          + '<div class="text-[10px] font-black text-amber-300 uppercase mono">⚖️ ICT Premium / Discount Dealing Range</div>'
+          + '<div class="grid grid-cols-3 gap-1.5 mono text-center text-[11px]">'
+          + '<div class="p-2 rounded bg-rose-500/10 border border-rose-500/25"><div class="text-[9px] text-rose-300">HIGH (100%)</div><div class="font-black text-white">' + _fmtPx(hi) + '</div></div>'
+          + '<div class="p-2 rounded bg-amber-500/10 border border-amber-500/25"><div class="text-[9px] text-amber-300">EQ (50%)</div><div class="font-black text-white">' + _fmtPx(eq) + '</div></div>'
+          + '<div class="p-2 rounded bg-emerald-500/10 border border-emerald-500/25"><div class="text-[9px] text-emerald-300">LOW (0%)</div><div class="font-black text-white">' + _fmtPx(lo) + '</div></div>'
           + '</div>'
           + '<div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full ' + (pdPct >= 55 ? 'bg-rose-400' : (pdPct <= 45 ? 'bg-emerald-400' : 'bg-amber-400')) + '" style="width:' + pdPct.toFixed(0) + '%"></div></div>'
-          + '<div class="text-[10px] text-slate-400 mono">FVG: <span class="text-white font-bold">' + (ict.activeFvgZone ? (ict.activeFvgZone.type + ' ' + _fmtPx(ict.activeFvgZone.bottom) + '–' + _fmtPx(ict.activeFvgZone.top)) : 'None') + '</span></div>'
-          + '<div class="text-[10px] text-slate-400 mono">OB: <span class="text-white font-bold">' + (ict.activeOrderBlock ? (ict.activeOrderBlock.type + ' ' + _fmtPx(ict.activeOrderBlock.bottom) + '–' + _fmtPx(ict.activeOrderBlock.top)) : 'None') + '</span> • Sweep: <span class="text-amber-300 font-bold">' + (liq.sweptLevel || 'Watching') + '</span></div>'
+          + '<div class="text-[10px] text-slate-400 mono">Active FVG: <span class="text-white font-bold">' + (ict.activeFvgZone ? (ict.activeFvgZone.type + ' ' + _fmtPx(ict.activeFvgZone.bottom) + '–' + _fmtPx(ict.activeFvgZone.top)) : 'None') + '</span></div>'
+          + '<div class="text-[10px] text-slate-400 mono">Active OB: <span class="text-white font-bold">' + (ict.activeOrderBlock ? (ict.activeOrderBlock.type + ' ' + _fmtPx(ict.activeOrderBlock.bottom) + '–' + _fmtPx(ict.activeOrderBlock.top)) : 'None') + '</span></div>'
+          + '<div class="text-[10px] text-slate-400 mono">Sweep: <span class="text-amber-300 font-bold">' + (liq.sweptLevel || 'Watching Liquidity') + '</span></div>'
           + '</div>'
           + '<div class="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-amber-300 uppercase mono">✅ 7-Element ICT + SNR Institutional Checklist</span><span class="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-black mono">' + c7.gradeLabel + '</span></div>'
-          + '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' + (itemsHtml || '<div class="text-xs text-slate-500">Waiting for ICT + SNR data...</div>') + '</div>'
+          + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-amber-300 uppercase mono">✅ 7-Element ICT Institutional Checklist (Min 5/7)</span><span class="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-black mono">' + c7.gradeLabel + '</span></div>'
+          + '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' + (itemsHtml || '<div class="text-xs text-slate-500">Waiting for ICT data...</div>') + '</div>'
           + '</div></div>'
           + '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + mtfIctHtml + '</div>';
+      }
+
+      // 1A. 🧱 SNR (PURE SUPPORT & RESISTANCE + S->R / R->S FLIPS) STRATEGY TAB
+      const snrEl = document.getElementById('tabSnrContainer');
+      if (snrEl) {
+        const ictS = r.ictStructure || {};
+        const liqS = r.liquidityLevels || {};
+        const hmS = r.volumeHeatmap || {};
+        const majResS = Number(liqS.majorResistance || ictS.lastSwingHigh || 0);
+        const majSupS = Number(liqS.majorSupport || ictS.lastSwingLow || 0);
+        const eqS = (majResS > majSupS && majResS > 0) ? (majResS + majSupS) / 2 : 0;
+        const pocS = Number(hmS.poc != null ? hmS.poc : (hmS.pocPrice || 0));
+        const _distS = (lvl) => {
+          const n = Number(lvl || 0);
+          if (!n || !px) return '--';
+          const d = n - px;
+          return (d >= 0 ? '+$' : '-$') + Math.abs(d).toFixed(2);
+        };
+        const supBroken = majSupS > 0 && px < majSupS - 0.50;
+        const resBroken = majResS > 0 && px > majResS + 0.50;
+        const snrModeTxt = supBroken ? '🔥 S→R BREAKDOWN FLIP (SELL RETEST)' : (resBroken ? '🔥 R→S BREAKOUT FLIP (BUY RETEST)' : ((px - majSupS) <= (majResS - px) ? '🟢 NEAR S1 MAJOR DEMAND (SUPPORT)' : '🔴 NEAR R1 MAJOR SUPPLY (RESISTANCE)'));
+        const snrModeCls = snrModeTxt.includes('BUY') || snrModeTxt.includes('SUPPORT') ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/35' : 'text-rose-300 bg-rose-500/15 border-rose-500/35';
+
+        const snrTop = _computeStrategyEntry('snr', activeTf, r);
+        const snrEntryCard = snrTop
+          ? _buildStrategyEntryCard('snr', '🧱 SNR (Support & Resistance)', activeTf, px, snrTop.dir, snrTop.orderType, snrTop.entry, snrTop.sl, snrTop.tp1, snrTop.tp2, snrTop.conf, snrTop.reason)
+          : '';
+
+        snrEl.innerHTML = ''
+          + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
+          + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-rose-400 text-slate-950 font-black text-[10px] mono uppercase">🧱 SNR — SUPPORT &amp; RESISTANCE</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + snrModeCls + '">' + snrModeTxt + '</span></div>'
+          + tfBar + '</div>'
+          + snrEntryCard
+          + _buildStrategyEntryListTable('snr', '🧱 SNR', mtf, activeTf)
+          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
+          + '<div class="text-[10px] font-black text-rose-300 uppercase mono">🧱 Key Institutional SNR Ladder (Supply, PDH/PDL, Asian H/L, EQ/POC &amp; Demand)</div>'
+          + '<div class="grid grid-cols-1 md:grid-cols-5 gap-2 mono text-[11px]">'
+          + '<div class="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30"><div class="text-[9px] text-rose-300 font-bold">R1 MAJOR SUPPLY</div><div class="text-sm font-black text-white">' + _fmtPx(majResS) + '</div><div class="text-[10px] text-rose-300">' + _distS(majResS) + '</div></div>'
+          + '<div class="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/20"><div class="text-[9px] text-rose-200">PDH / ASIAN HI</div><div class="text-xs font-black text-white">' + _fmtPx(liqS.pdh) + '</div><div class="text-[10px] text-slate-400">Asian: ' + _fmtPx(liqS.asianHigh) + '</div></div>'
+          + '<div class="p-2.5 rounded-lg bg-amber-500/15 border border-amber-500/35"><div class="text-[9px] text-amber-300 font-bold">EQ (50%) / POC</div><div class="text-sm font-black text-amber-200">' + _fmtPx(eqS) + '</div><div class="text-[10px] text-amber-300">POC: ' + _fmtPx(pocS) + '</div></div>'
+          + '<div class="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20"><div class="text-[9px] text-emerald-200">PDL / ASIAN LO</div><div class="text-xs font-black text-white">' + _fmtPx(liqS.pdl) + '</div><div class="text-[10px] text-slate-400">Asian: ' + _fmtPx(liqS.asianLow) + '</div></div>'
+          + '<div class="p-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30"><div class="text-[9px] text-emerald-300 font-bold">S1 MAJOR DEMAND</div><div class="text-sm font-black text-white">' + _fmtPx(majSupS) + '</div><div class="text-[10px] text-emerald-300">' + _distS(majSupS) + '</div></div>'
+          + '</div></div>';
       }
 
       // 1B. 📐 GOLD PRECISION TBS (H4 Trend + H1 Structure/S&D + M15 Sweep/BOS/Retest + 12-Point Checklist)
@@ -4704,13 +4798,14 @@ TELEGRAM_MIN_SCORE=90</pre>
     function syncChartToActiveStrategy() {
       const strat = window.__activeChartStrategy || 'ict';
       const meta = {
-        ict:         { label: '🎯 ICT + SNR',        cls: 'bg-amber-400 text-slate-950' },
+        ict:         { label: '🎯 ICT (Institutional)', cls: 'bg-amber-400 text-slate-950' },
+        snr:         { label: '🧱 SNR (Support & Resist)', cls: 'bg-rose-400 text-slate-950' },
         tbs:         { label: '📐 TBS (Trend+BOS+S/D)', cls: 'bg-cyan-400 text-slate-950' },
         smc:         { label: '🏛️ SMC (Smart Money)', cls: 'bg-sky-400 text-slate-950' },
         orderflow:   { label: '🌊 Order Flow',       cls: 'bg-emerald-400 text-slate-950' },
         heatmap:     { label: '🔥 Liquidity Heatmap', cls: 'bg-orange-400 text-slate-950' },
         priceaction: { label: '📈 Price Action & EMA', cls: 'bg-purple-400 text-slate-950' },
-      }[strat] || { label: '🎯 ICT + SNR', cls: 'bg-amber-400 text-slate-950' };
+      }[strat] || { label: '🎯 ICT (Institutional)', cls: 'bg-amber-400 text-slate-950' };
 
       const badge = document.getElementById('chartActiveStrategyBadge');
       if (badge) {
@@ -4759,9 +4854,15 @@ TELEGRAM_MIN_SCORE=90</pre>
       const h1Liq = d1h.liquidityLevels || liq;
 
       if (strat === 'ict') {
-        _addStratLine(liq.majorResistance, 'rgba(251,113,133,0.75)', 'R1 SUPPLY $' + Number(liq.majorResistance || 0).toFixed(2), LightweightCharts.LineStyle.Dotted, 1);
-        _addStratLine(liq.majorSupport, 'rgba(52,211,153,0.75)', 'S1 DEMAND $' + Number(liq.majorSupport || 0).toFixed(2), LightweightCharts.LineStyle.Dotted, 1);
-        if (ict.activeFvgZone) _addStratLine((ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2, 'rgba(251,191,36,0.75)', 'ICT FVG 50%', LightweightCharts.LineStyle.Dotted, 1);
+        if (ict.activeFvgZone) _addStratLine((ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2, 'rgba(251,191,36,0.85)', '🎯 ICT FVG 50%', LightweightCharts.LineStyle.Dashed, 1);
+        if (ict.activeOrderBlock) _addStratLine((ict.activeOrderBlock.top + ict.activeOrderBlock.bottom) / 2, '#a855f7', '🎯 ICT OCL OB', LightweightCharts.LineStyle.Dotted, 1);
+        _addStratLine(liq.asianHigh, 'rgba(251,191,36,0.5)', 'ASIAN HI', LightweightCharts.LineStyle.Dotted, 1);
+        _addStratLine(liq.asianLow, 'rgba(251,191,36,0.5)', 'ASIAN LO', LightweightCharts.LineStyle.Dotted, 1);
+      } else if (strat === 'snr') {
+        _addStratLine(liq.majorResistance, '#fb7185', '🧱 R1 MAJOR SUPPLY $' + Number(liq.majorResistance || 0).toFixed(2), LightweightCharts.LineStyle.Solid, 2);
+        _addStratLine(liq.majorSupport, '#34d399', '🧱 S1 MAJOR DEMAND $' + Number(liq.majorSupport || 0).toFixed(2), LightweightCharts.LineStyle.Solid, 2);
+        _addStratLine(liq.pdh, 'rgba(251,113,133,0.65)', 'PDH', LightweightCharts.LineStyle.Dotted, 1);
+        _addStratLine(liq.pdl, 'rgba(52,211,153,0.65)', 'PDL', LightweightCharts.LineStyle.Dotted, 1);
       } else if (strat === 'tbs') {
         _addStratLine(h1Liq.majorResistance, 'rgba(251,113,133,0.85)', 'TBS H1 SUPPLY $' + Number(h1Liq.majorResistance || 0).toFixed(2), LightweightCharts.LineStyle.Solid, 1);
         _addStratLine(h1Liq.majorSupport, 'rgba(52,211,153,0.85)', 'TBS H1 DEMAND $' + Number(h1Liq.majorSupport || 0).toFixed(2), LightweightCharts.LineStyle.Solid, 1);
@@ -9419,7 +9520,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         togglePriceLines();
       } else if (key === 'T') {
         e.preventDefault();
-        const modes = ['activated', 'entrytable', 'ict', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'];
+        const modes = ['activated', 'entrytable', 'ict', 'snr', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'];
         const nextIdx = (modes.indexOf(mtfViewMode) + 1) % modes.length;
         setMtfView(modes[nextIdx]);
         showToast('📑 Tab: ' + modes[nextIdx].toUpperCase());

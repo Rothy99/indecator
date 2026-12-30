@@ -454,7 +454,8 @@ app.get('/api/strategies', async (c: any) => {
 
     const riskMap: Record<string, number> = { '15m': 4.8, '1h': 7.5, '4h': 10.0 };
     const stratDefs = [
-      { id: 'ict_snr',       magic: 992701, key: 'ict' },
+      { id: 'ict',           magic: 992701, key: 'ict' },
+      { id: 'snr',           magic: 992707, key: 'snr' },
       { id: 'gold_tbs',      magic: 992706, key: 'tbs' },
       { id: 'smc',           magic: 992702, key: 'smc' },
       { id: 'order_flow',    magic: 992703, key: 'orderflow' },
@@ -510,6 +511,22 @@ app.get('/api/strategies', async (c: any) => {
               if (Math.abs(entryPrice - px) <= 0.65) { entryPrice = px; entryType = 'MARKET'; }
             }
             confidence = Math.min(96, Math.round((c7.passedCount / 7) * 100));
+          }
+        } else if (s.key === 'snr') {
+          const majRes = Number(liq.majorResistance || 0);
+          const majSup = Number(liq.majorSupport || 0);
+          const supBroken = majSup > 0 && px < majSup - 0.5;
+          const resBroken = majRes > 0 && px > majRes + 0.5;
+          const nearSup = majSup > 0 && px - majSup >= -0.5 && px - majSup <= 3.5;
+          const nearRes = majRes > 0 && majRes - px >= -0.5 && majRes - px <= 3.5;
+          if (supBroken && sellPct >= 55) {
+            direction = 'SELL'; entryType = 'MARKET'; entryPrice = px; confidence = 86;
+          } else if (resBroken && buyPct >= 55) {
+            direction = 'BUY'; entryType = 'MARKET'; entryPrice = px; confidence = 86;
+          } else if (nearSup && sellPct < 60) {
+            direction = 'BUY'; entryType = Math.abs(px - majSup) <= 0.65 ? 'MARKET' : 'LIMIT'; entryPrice = entryType === 'MARKET' ? px : majSup; confidence = 82;
+          } else if (nearRes && buyPct < 60) {
+            direction = 'SELL'; entryType = Math.abs(majRes - px) <= 0.65 ? 'MARKET' : 'LIMIT'; entryPrice = entryType === 'MARKET' ? px : majRes; confidence = 82;
           }
         } else if (s.key === 'tbs' && d4h && d1h && d15) {
           const h4B = (Number(d4h.currentPrice) > Number(d4h.indicators?.ema200) && Number(d4h.indicators?.ema50) > Number(d4h.indicators?.ema200)) || String(d4h.ictStructure?.marketStructure || '').includes('UPTREND');
