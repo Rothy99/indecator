@@ -337,8 +337,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       <!-- FULL-WIDTH CHART & STRATEGY DESK (100% WIDTH) -->
       <div id="mainLeftColumn" class="xl:col-span-12 2xl:col-span-12 space-y-3.5 transition-all">
 
-        <!-- 6-Timeframe Interactive Ribbon (Top of Chart) -->
-        <div id="mtfEasyContainer" class="panel-clean rounded-xl p-2.5 sm:p-3 space-y-2 border border-slate-800/80">
+        <!-- 6-Timeframe Interactive Ribbon hidden for ultra-clean chart -->
+        <div id="mtfEasyContainer" class="hidden panel-clean rounded-xl p-2.5 sm:p-3 space-y-2 border border-slate-800/80">
           <div class="flex items-center justify-between text-xs border-b border-slate-800/60 pb-1.5">
             <span class="font-extrabold uppercase tracking-wider text-[11px] text-amber-300 flex items-center gap-2">
               <span>⚡ Multi-Timeframe Status Strip</span>
@@ -527,8 +527,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
           </div>
 
-          <!-- Active Institutional 6-Element SMC Telemetry Strip (Single Swipeable Row on Mobile) -->
-          <div id="chartSmartMoneyStrip" class="flex overflow-x-auto scrollbar-none gap-1.5 sm:grid sm:grid-cols-3 lg:grid-cols-6 sm:gap-2 text-xs">
+          <!-- Hidden telemetry/confirmation/heatmap bars for ultra-clean chart canvas -->
+          <div id="chartSmartMoneyStrip" class="hidden flex overflow-x-auto scrollbar-none gap-1.5 sm:grid sm:grid-cols-3 lg:grid-cols-6 sm:gap-2 text-xs">
             <!-- 1. Liquidity Sweep Telemetry -->
             <div id="chartActiveSweepCard" class="p-1.5 sm:p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-1.5 shrink-0 min-w-[155px] max-w-[225px] sm:min-w-0 sm:max-w-none">
               <div class="flex items-center gap-1 min-w-0">
@@ -585,7 +585,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
 
           <!-- 5-Point High-Probability Confirmation Strip (ALL SESSIONS 24/7) -->
-          <div id="confirmation5Bar" class="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-1 px-2 rounded-lg bg-slate-950/80 border border-slate-800/90 text-[10px] mono shrink-0">
+          <div id="confirmation5Bar" class="hidden flex items-center gap-1.5 overflow-x-auto scrollbar-none py-1 px-2 rounded-lg bg-slate-950/80 border border-slate-800/90 text-[10px] mono shrink-0">
             <span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-black shrink-0 whitespace-nowrap">🌐 ALL SESSIONS</span>
             <span id="conf5GradeBadge" class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black shrink-0 whitespace-nowrap">Scanning 5/5...</span>
             <div id="conf5Pills" class="flex items-center gap-1 shrink-0"></div>
@@ -593,7 +593,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
 
           <!-- Clear Institutional Liquidity Heatmap Analysis Panel -->
-          <div id="heatmapAnalysisBar" class="flex flex-col gap-1 py-1.5 px-2.5 rounded-lg bg-slate-950/90 border border-amber-500/25 text-[10px] mono shrink-0">
+          <div id="heatmapAnalysisBar" class="hidden flex flex-col gap-1 py-1.5 px-2.5 rounded-lg bg-slate-950/90 border border-amber-500/25 text-[10px] mono shrink-0">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-black shrink-0">🔥 HEATMAP</span>
               <span id="hmPosBadge" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-bold shrink-0">VALUE AREA</span>
@@ -632,12 +632,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
           </div>
 
-          <!-- Big Pro Chart Canvas -->
-          <div id="priceChart" style="touch-action: pan-y;" class="w-full h-[430px] sm:h-[580px] lg:h-[650px] rounded-lg overflow-hidden bg-white border border-slate-200 transition-all relative"></div>
+          <!-- Big Pro Clean Chart Canvas -->
+          <div id="priceChart" style="touch-action: pan-y;" class="w-full h-[460px] sm:h-[600px] lg:h-[660px] rounded-lg overflow-hidden bg-white border border-slate-200 transition-all relative"></div>
         </div>
 
-        <!-- Strategy Confluence & 100-Point Quantitative Matrix (Collapsible Clean Bar) -->
-        <details id="confluenceDetails" class="panel rounded-xl p-3 border border-slate-800/80 space-y-2 group transition-all">
+        <!-- Strategy Confluence Matrix hidden for clean chart-to-tabs flow -->
+        <details id="confluenceDetails" class="hidden panel rounded-xl p-3 border border-slate-800/80 space-y-2 group transition-all">
           <summary class="flex items-center justify-between cursor-pointer list-none select-none">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="px-2 py-0.5 rounded text-[10px] font-black mono bg-amber-400 text-slate-950 uppercase">V3.0 STRATEGY</span>
