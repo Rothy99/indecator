@@ -2893,25 +2893,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black text-[10px] mono uppercase">🎯 ICT INSTITUTIONAL STRATEGY</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + pdCls + '">' + pdLabel + ' (' + pdPct.toFixed(0) + '%)</span></div>'
           + tfBar + '</div>'
           + ictEntryCard
-          + _buildStrategyEntryListTable('ict', '🎯 ICT', mtf, activeTf)
-          + '<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2.5">'
-          + '<div class="text-[10px] font-black text-amber-300 uppercase mono">⚖️ ICT Premium / Discount Dealing Range</div>'
-          + '<div class="grid grid-cols-3 gap-1.5 mono text-center text-[11px]">'
-          + '<div class="p-2 rounded bg-rose-500/10 border border-rose-500/25"><div class="text-[9px] text-rose-300">HIGH (100%)</div><div class="font-black text-white">' + _fmtPx(hi) + '</div></div>'
-          + '<div class="p-2 rounded bg-amber-500/10 border border-amber-500/25"><div class="text-[9px] text-amber-300">EQ (50%)</div><div class="font-black text-white">' + _fmtPx(eq) + '</div></div>'
-          + '<div class="p-2 rounded bg-emerald-500/10 border border-emerald-500/25"><div class="text-[9px] text-emerald-300">LOW (0%)</div><div class="font-black text-white">' + _fmtPx(lo) + '</div></div>'
-          + '</div>'
-          + '<div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full ' + (pdPct >= 55 ? 'bg-rose-400' : (pdPct <= 45 ? 'bg-emerald-400' : 'bg-amber-400')) + '" style="width:' + pdPct.toFixed(0) + '%"></div></div>'
-          + '<div class="text-[10px] text-slate-400 mono">Active FVG: <span class="text-white font-bold">' + (ict.activeFvgZone ? (ict.activeFvgZone.type + ' ' + _fmtPx(ict.activeFvgZone.bottom) + '–' + _fmtPx(ict.activeFvgZone.top)) : 'None') + '</span></div>'
-          + '<div class="text-[10px] text-slate-400 mono">Active OB: <span class="text-white font-bold">' + (ict.activeOrderBlock ? (ict.activeOrderBlock.type + ' ' + _fmtPx(ict.activeOrderBlock.bottom) + '–' + _fmtPx(ict.activeOrderBlock.top)) : 'None') + '</span></div>'
-          + '<div class="text-[10px] text-slate-400 mono">Sweep: <span class="text-amber-300 font-bold">' + (liq.sweptLevel || 'Watching Liquidity') + '</span></div>'
-          + '</div>'
-          + '<div class="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-amber-300 uppercase mono">✅ 7-Element ICT Institutional Checklist (Min 5/7)</span><span class="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-black mono">' + c7.gradeLabel + '</span></div>'
-          + '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' + (itemsHtml || '<div class="text-xs text-slate-500">Waiting for ICT data...</div>') + '</div>'
-          + '</div></div>'
-          + '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + mtfIctHtml + '</div>';
+          + _buildStrategyEntryListTable('ict', '🎯 ICT', mtf, activeTf);
       }
 
       // 1A. 🧱 SNR (PURE SUPPORT & RESISTANCE + S->R / R->S FLIPS) STRATEGY TAB
@@ -2945,16 +2927,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-rose-400 text-slate-950 font-black text-[10px] mono uppercase">🧱 SNR — SUPPORT &amp; RESISTANCE</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span><span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + snrModeCls + '">' + snrModeTxt + '</span></div>'
           + tfBar + '</div>'
           + snrEntryCard
-          + _buildStrategyEntryListTable('snr', '🧱 SNR', mtf, activeTf)
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="text-[10px] font-black text-rose-300 uppercase mono">🧱 Key Institutional SNR Ladder (Supply, PDH/PDL, Asian H/L, EQ/POC &amp; Demand)</div>'
-          + '<div class="grid grid-cols-1 md:grid-cols-5 gap-2 mono text-[11px]">'
-          + '<div class="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30"><div class="text-[9px] text-rose-300 font-bold">R1 MAJOR SUPPLY</div><div class="text-sm font-black text-white">' + _fmtPx(majResS) + '</div><div class="text-[10px] text-rose-300">' + _distS(majResS) + '</div></div>'
-          + '<div class="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/20"><div class="text-[9px] text-rose-200">PDH / ASIAN HI</div><div class="text-xs font-black text-white">' + _fmtPx(liqS.pdh) + '</div><div class="text-[10px] text-slate-400">Asian: ' + _fmtPx(liqS.asianHigh) + '</div></div>'
-          + '<div class="p-2.5 rounded-lg bg-amber-500/15 border border-amber-500/35"><div class="text-[9px] text-amber-300 font-bold">EQ (50%) / POC</div><div class="text-sm font-black text-amber-200">' + _fmtPx(eqS) + '</div><div class="text-[10px] text-amber-300">POC: ' + _fmtPx(pocS) + '</div></div>'
-          + '<div class="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20"><div class="text-[9px] text-emerald-200">PDL / ASIAN LO</div><div class="text-xs font-black text-white">' + _fmtPx(liqS.pdl) + '</div><div class="text-[10px] text-slate-400">Asian: ' + _fmtPx(liqS.asianLow) + '</div></div>'
-          + '<div class="p-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30"><div class="text-[9px] text-emerald-300 font-bold">S1 MAJOR DEMAND</div><div class="text-sm font-black text-white">' + _fmtPx(majSupS) + '</div><div class="text-[10px] text-emerald-300">' + _distS(majSupS) + '</div></div>'
-          + '</div></div>';
+          + _buildStrategyEntryListTable('snr', '🧱 SNR', mtf, activeTf);
       }
 
       // 1B. 📐 GOLD PRECISION TBS (H4 Trend + H1 Structure/S&D + M15 Sweep/BOS/Retest + 12-Point Checklist)
@@ -3085,18 +3058,10 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '<span class="px-2 py-0.5 rounded bg-cyan-400 text-slate-950 font-black text-[10px] mono uppercase">📐 GOLD PRECISION TBS</span>'
           + '<span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + decisionCls + '">' + decisionTxt + '</span>'
           + '<span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-black mono ' + (sessPrime ? 'text-emerald-300' : 'text-slate-300') + '">' + khSess + '</span>'
-          + '<span class="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[10px] font-black mono">' + pass12 + '/12 PRE-TRADE</span>'
           + '</div>'
           + tfBar + '</div>'
           + tbsEntryCard
-          + _buildStrategyEntryListTable('tbs', '📐 TBS (Trend + BOS + S/D)', mtf, activeTf)
-          + '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1"><div class="text-[10px] font-black text-cyan-300 uppercase mono">1. Market Structure</div><div class="text-xs font-black text-white">' + (ictA.marketStructure || 'Analyzing...') + '</div><div class="text-[10px] mono text-slate-400">EMA50: ' + _fmtPx(r.ema50) + ' • EMA200: ' + _fmtPx(r.ema200) + '</div></div>'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1"><div class="text-[10px] font-black text-cyan-300 uppercase mono">2. BOS &amp; CHoCH</div><div class="text-xs font-black text-white">' + (smA.activeBos && smA.activeBos.confirmed ? ('BOS @ ' + _fmtPx(smA.activeBos.brokenLevel)) : ((smA.bosList || []).length + ' BOS / ' + (smA.mssList || []).length + ' CHoCH')) + '</div><div class="text-[10px] mono text-slate-400">Candle-close confirmation</div></div>'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1"><div class="text-[10px] font-black text-cyan-300 uppercase mono">3. Supply &amp; Demand</div><div class="text-[11px] font-black text-rose-300 mono">Supply: ' + _fmtPx(liqA.majorResistance) + '</div><div class="text-[11px] font-black text-emerald-300 mono">Demand: ' + _fmtPx(liqA.majorSupport) + '</div><div class="text-[10px] text-slate-400 truncate">' + (liqA.sweptLevel || 'Watching liquidity sweeps') + '</div></div>'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1"><div class="text-[10px] font-black text-cyan-300 uppercase mono">4. Price Action</div><div class="text-xs font-black text-white">' + (patA.name || 'Standard Candle') + '</div><div class="text-[10px] mono text-amber-300">' + (patA.bias || 'NEUTRAL') + ' • ' + (ictA.candleConfirmation || 'Waiting Rejection') + '</div></div>'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1"><div class="text-[10px] font-black text-cyan-300 uppercase mono">5. Risk (1% Rule)</div><div class="text-[11px] font-black text-emerald-300 mono">$1k Acct: ' + lot1000.toFixed(2) + 'L | $500: ' + lot500.toFixed(2) + 'L</div><div class="text-[10px] mono text-slate-400">SL Risk: $' + riskUsd.toFixed(2) + ' • Target 1:2 / 1:3</div></div>'
-          + '</div>';
+          + _buildStrategyEntryListTable('tbs', '📐 TBS (Trend + BOS + S/D)', mtf, activeTf);
       }
 
       // 2. 🏛️ SMC (SMART MONEY CONCEPTS) TAB
@@ -3158,36 +3123,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-sky-400 text-slate-950 font-black text-[10px] mono uppercase">🏛️ SMART MONEY CONCEPTS (SMC)</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span></div>'
           + tfBar + '</div>'
           + smcEntryCard
-          + _buildStrategyEntryListTable('smc', '🏛️ SMC (Smart Money)', mtf, activeTf)
-          + '<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="text-[10px] font-black text-sky-300 uppercase mono">📐 Market Structure (BOS / CHoCH / CISD)</div>'
-          + '<div class="text-xs font-black text-white">' + (ict.marketStructure || 'Analyzing...') + '</div>'
-          + '<div class="grid grid-cols-2 gap-2 mono text-[11px]">'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">BOS STATUS</div><div class="font-black ' + (bos && bos.confirmed ? 'text-emerald-300' : 'text-slate-300') + '">' + (bos && bos.confirmed ? ('CONFIRMED @ ' + _fmtPx(bos.brokenLevel)) : 'Waiting BOS') + '</div></div>'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">MSS / CHoCH</div><div class="font-black text-amber-300">' + mssCount + ' Detected</div></div>'
-          + '</div>'
-          + '<div class="text-[10px] text-slate-400 mono">CISD Shift: <span class="text-white font-bold">' + (cisd && cisd.confirmed ? (cisd.direction + ' @ ' + _fmtPx(cisd.level)) : 'Pending') + '</span></div>'
-          + '</div>'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="text-[10px] font-black text-sky-300 uppercase mono">🧱 Order Blocks, FVG &amp; iFVG Zones</div>'
-          + '<div class="grid grid-cols-3 gap-1.5 mono text-center text-[11px]">'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">OBs</div><div class="font-black text-white">' + obCount + '</div></div>'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">FVGs</div><div class="font-black text-amber-300">' + fvgCount + '</div></div>'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">iFVGs</div><div class="font-black text-sky-300">' + ifvgCount + '</div></div>'
-          + '</div>'
-          + '<div class="text-[10px] text-slate-400 mono">Nearest OB: <span class="text-white font-bold">' + (ict.activeOrderBlock ? (ict.activeOrderBlock.type + ' ' + _fmtPx(ict.activeOrderBlock.bottom) + '–' + _fmtPx(ict.activeOrderBlock.top)) : 'None') + '</span></div>'
-          + '<div class="text-[10px] text-slate-400 mono">Nearest FVG: <span class="text-white font-bold">' + (ict.activeFvgZone ? (ict.activeFvgZone.type + ' ' + _fmtPx(ict.activeFvgZone.bottom) + '–' + _fmtPx(ict.activeFvgZone.top)) : 'None') + '</span></div>'
-          + '</div>'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="text-[10px] font-black text-sky-300 uppercase mono">💧 Liquidity Pools (BSL / SSL / Sweeps)</div>'
-          + '<div class="grid grid-cols-2 gap-1.5 mono text-[11px]">'
-          + '<div class="p-2 rounded bg-rose-500/10 border border-rose-500/25"><div class="text-[9px] text-rose-300">PDH / ASIAN HI</div><div class="font-black text-white">' + _fmtPx(liq.pdh) + ' / ' + _fmtPx(liq.asianHigh) + '</div></div>'
-          + '<div class="p-2 rounded bg-emerald-500/10 border border-emerald-500/25"><div class="text-[9px] text-emerald-300">PDL / ASIAN LO</div><div class="font-black text-white">' + _fmtPx(liq.pdl) + ' / ' + _fmtPx(liq.asianLow) + '</div></div>'
-          + '</div>'
-          + '<div class="text-[10px] text-slate-400 mono">Sweeps (' + sweepCount + '): <span class="text-amber-300 font-bold">' + (liq.sweptLevel || 'Watching Liquidity Pools') + '</span></div>'
-          + '</div></div>'
-          + '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + mtfSmcHtml + '</div>';
+          + _buildStrategyEntryListTable('smc', '🏛️ SMC (Smart Money)', mtf, activeTf);
       }
 
       // 3. 🌊 ORDER FLOW TAB
@@ -3257,34 +3193,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-emerald-400 text-slate-950 font-black text-[10px] mono uppercase">🌊 INSTITUTIONAL ORDER FLOW &amp; VOLUME DELTA</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span></div>'
           + tfBar + '</div>'
           + ofEntryCard
-          + _buildStrategyEntryListTable('orderflow', '🌊 Order Flow', mtf, activeTf)
-          + '<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-emerald-300 uppercase mono">⚖️ Buyer vs Seller Volume</span><span class="text-[10px] font-black mono text-white">' + (hm.dominantSide || hm.volumeVerdict || 'BALANCED') + '</span></div>'
-          + '<div class="flex items-center justify-between mono text-xs font-black"><span class="text-emerald-300">BUY ' + buyPct.toFixed(1) + '%</span><span class="text-rose-300">SELL ' + sellPct.toFixed(1) + '%</span></div>'
-          + '<div class="w-full h-3 rounded-full bg-rose-500/60 overflow-hidden"><div class="h-full bg-emerald-400 transition-all" style="width:' + buyPct.toFixed(1) + '%"></div></div>'
-          + '<div class="grid grid-cols-3 gap-1.5 mono text-[10px] text-center">'
-          + '<div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-slate-400">BUY VOL</div><div class="font-black text-emerald-300">' + Math.round(buyVol).toLocaleString() + '</div></div>'
-          + '<div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-slate-400">SELL VOL</div><div class="font-black text-rose-300">' + Math.round(sellVol).toLocaleString() + '</div></div>'
-          + '<div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-slate-400">NET Δ</div><div class="font-black ' + (netDelta >= 0 ? 'text-emerald-300' : 'text-rose-300') + '">' + (netDelta >= 0 ? '+' : '') + Math.round(netDelta).toLocaleString() + '</div></div>'
-          + '</div></div>'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="text-[10px] font-black text-amber-300 uppercase mono">🎯 Value Area &amp; Liquidity Walls</div>'
-          + '<div class="grid grid-cols-3 gap-1.5 mono text-center text-[11px]">'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">VAH</div><div class="font-black text-white">' + _fmtPx(vahVal) + '</div></div>'
-          + '<div class="p-2 rounded bg-amber-500/15 border border-amber-500/35"><div class="text-[9px] text-amber-300">POC</div><div class="font-black text-amber-300">' + _fmtPx(pocVal) + '</div></div>'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">VAL</div><div class="font-black text-white">' + _fmtPx(valVal) + '</div></div>'
-          + '</div>'
-          + '<div class="text-[10px] mono text-slate-400">Sell Wall: <span class="text-rose-300 font-bold">' + (hm.nearestSellWall ? _fmtPx(hm.nearestSellWall.price) : '--') + '</span> • Buy Wall: <span class="text-emerald-300 font-bold">' + (hm.nearestBuyWall ? _fmtPx(hm.nearestBuyWall.price) : '--') + '</span></div>'
-          + '<div class="text-[10px] mono text-slate-400">Magnet: <span class="text-amber-300 font-bold">' + (hm.magnetDirection || 'BALANCED') + '</span></div>'
-          + '</div>'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="text-[10px] font-black text-purple-300 uppercase mono">🔮 Live Next-Move Prediction</div>'
-          + '<div class="flex items-center justify-between"><span class="text-sm font-black mono ' + predCls + '">' + predDir + '</span><span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-black mono text-white">' + predConf + '% CONF</span></div>'
-          + '<div class="text-[11px] mono text-slate-300">Target: <span class="text-amber-300 font-black">' + _fmtPx(pred.targetPrice) + '</span></div>'
-          + '<div class="text-[10px] text-slate-400 leading-relaxed">' + (pred.detail || pred.headline || pred.summary || hm.clearAnalysis || 'Analyzing institutional order-flow balance...') + '</div>'
-          + '</div></div>'
-          + '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + mtfOfHtml + '</div>';
+          + _buildStrategyEntryListTable('orderflow', '🌊 Order Flow', mtf, activeTf);
       }
 
       // 4. 📈 PRICE ACTION & EMA TAB
@@ -3342,27 +3251,7 @@ TELEGRAM_MIN_SCORE=90</pre>
           + '<div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded bg-purple-400 text-slate-950 font-black text-[10px] mono uppercase">📈 PRICE ACTION, EMA &amp; CANDLESTICK PATTERNS</span><span class="text-xs font-bold text-slate-300">Active: ' + activeTf.toUpperCase() + ' • ' + _fmtPx(px) + '</span></div>'
           + tfBar + '</div>'
           + paEntryCard
-          + _buildStrategyEntryListTable('priceaction', '📈 Price Action & EMA', mtf, activeTf)
-          + '<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="text-[10px] font-black text-purple-300 uppercase mono">📊 50 &amp; 200 EMA Trend + RSI(14)</div>'
-          + '<div class="text-xs font-black ' + emaCls + '">' + emaBias + '</div>'
-          + '<div class="grid grid-cols-3 gap-1.5 mono text-center text-[11px]">'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">EMA 50</div><div class="font-black text-amber-300">' + _fmtPx(ema50) + '</div></div>'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">EMA 200</div><div class="font-black text-sky-300">' + _fmtPx(ema200) + '</div></div>'
-          + '<div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">RSI 14</div><div class="font-black ' + (rsi >= 60 ? 'text-emerald-300' : (rsi <= 40 ? 'text-rose-300' : 'text-white')) + '">' + rsi.toFixed(1) + '</div></div>'
-          + '</div></div>'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="text-[10px] font-black text-purple-300 uppercase mono">🕯️ Live Candlestick Pattern Scanner</div>'
-          + '<div class="text-xs font-black text-white">Current: ' + (curPat.name || 'Standard Candle') + ' <span class="text-amber-300">(' + (curPat.bias || 'NEUTRAL') + ')</span></div>'
-          + '<div class="space-y-1.5">' + (patsHtml || '<div class="text-[10px] text-slate-500">No recent reversal patterns.</div>') + '</div>'
-          + '</div>'
-          + '<div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">'
-          + '<div class="flex items-center justify-between"><span class="text-[10px] font-black text-purple-300 uppercase mono">🛡️ 5-Gate Strategy Score</span><span class="text-[10px] font-black mono text-amber-300">' + (c5.passedCount || 0) + '/5 GATES</span></div>'
-          + '<div class="text-xs text-slate-300 leading-relaxed">' + (r.summaryReason || 'Monitoring price action & EMA structure...') + '</div>'
-          + '<div class="text-[10px] mono text-slate-400">Historical Win Rate: <span class="text-emerald-300 font-black">' + Number(r.winRate || 0).toFixed(1) + '%</span> (' + (r.wins || 0) + 'W / ' + (r.losses || 0) + 'L)</div>'
-          + '</div></div>'
-          + '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' + mtfPaHtml + '</div>';
+          + _buildStrategyEntryListTable('priceaction', '📈 Price Action & EMA', mtf, activeTf);
       }
     }
 
