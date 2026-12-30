@@ -1358,6 +1358,8 @@ async function pushSilverBulletToGoogleSheet(payload: {
     const result = normalizeSbResult(r.result || r.status || payload.result || payload.status);
     const rawStrat = r.strategy || payload.strategy || 'Silver Bullet';
     if (!isAllowedSheetStrategy(rawStrat)) continue;
+    const confNum = Math.round(Number(r.confidence ?? payload.confidence ?? 0));
+    if (result === 'ACTIVE' && confNum < 95) continue;
     const strategy = normalizeSheetStrategy(rawStrat);
     const prefix = strategy === 'TBS' ? 'TBS' : 'SB';
     const tradeId = String(r.tradeId || payload.tradeId || `${prefix}-${tf}-${dir}-${now}`);
@@ -1909,7 +1911,8 @@ async function runAutonomousTelegramScanner() {
             const sbEntry = sbFvg ? (fvgTop + fvgBot) / 2 : px;
             const sbClose = Math.abs(sbEntry - px) <= Math.max(0.85, risk * 0.25);
             const sbConf = Math.min(98, (sbInWin ? 35 : 18) + (sbBos ? 25 : 0) + (sbFvg ? 22 : 0) + (c5.passedCount >= 4 ? 16 : 8));
-            if (sbClose && sbConf >= 75) {
+            // Strictly require INSIDE Silver Bullet Session Window AND >= 95% Confidence!
+            if (sbInWin && sbClose && sbConf >= 95) {
               const sbOrderType = sbDir === 'LONG' ? 'BUY MARKET (SB FVG/BOS)' : 'SELL MARKET (SB FVG/BOS)';
               const sbReason = `${sbSession} • ${sbBos ? sbBos.direction : 'Structure'} • ${sbFvg ? 'FVG CE' : 'Spot'}`;
               stratChecks.push({
@@ -1929,7 +1932,7 @@ async function runAutonomousTelegramScanner() {
             const tp1 = sc.dir === 'LONG' ? sc.entry + risk * 2 : sc.entry - risk * 2;
             const tp2 = sc.dir === 'LONG' ? sc.entry + risk * 3 : sc.entry - risk * 3;
 
-            if (isAllowedSheetStrategy(sc.strategy)) {
+            if (isAllowedSheetStrategy(sc.strategy) && Math.round(sc.conf) >= 95) {
               const stratNorm = normalizeSheetStrategy(sc.strategy);
               const trackKey = `${stratNorm}|${symbol}|${tf.toUpperCase()}`;
 

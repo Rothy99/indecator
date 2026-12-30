@@ -2623,6 +2623,8 @@ TELEGRAM_MIN_SCORE=90</pre>
           if (!d) continue;
           const e = _computeStrategyEntry(st.key, tf, d);
           if (!e || e.dir === 'NO_TRADE') continue;
+          if (Math.round(e.conf || 0) < 95) continue;
+          if (st.key === 'silverbullet' && !sbWin.active) continue;
           const rowKey = st.key + '_' + tf;
           const act = _resolveStrategyActivation(rowKey, d, e, st.label, tf);
           // Only insert ACTIVATED / TP1 / TP2 / SL trades (never unactivated WAITING setups)
@@ -2681,6 +2683,12 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (!_isSheetTrackedRowKey(rowKey)) return;
       if (!['15m', '1h', '4h'].includes(String(tf || '').toLowerCase())) return;
       const meta = _sheetStrategyFromRowKey(rowKey);
+      const sbWin = _getSilverBulletWindowUtc7();
+      // Strictly log ONLY >= 95% confidence (and inside Silver Bullet window for SB activations)
+      if (resultLabel === 'ACTIVE') {
+        if (Math.round(e.conf || 0) < 95) return;
+        if (meta.name === 'Silver Bullet' && !sbWin.active) return;
+      }
       const dirBS = act.dir === 'LONG' ? 'BUY' : 'SELL';
       if (!act.tradeId) act.tradeId = meta.prefix + '-' + String(tf).toUpperCase() + '-' + dirBS + '-' + (act.at || Date.now());
       if (act.sheetSentState === resultLabel) return;
@@ -2694,7 +2702,6 @@ TELEGRAM_MIN_SCORE=90</pre>
       const webhookUrl = _getSbSheetUrl();
       if (!webhookUrl && !window.__sbServerSheetConfigured) return;
 
-      const sbWin = _getSilverBulletWindowUtc7();
       fetch('/api/sheets/silver-bullet', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
