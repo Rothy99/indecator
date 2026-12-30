@@ -1,6 +1,10 @@
 import { serve } from '@hono/node-server';
 import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { Hono } from 'hono';
+
+const execFileAsync = promisify(execFile);
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 
@@ -1423,6 +1427,157 @@ async function pushSilverBulletToGoogleSheet(payload: {
 app.get('/api/sheets/silver-bullet/status', (c: any) => {
   const configured = Boolean(getSilverBulletSheetWebhookUrl());
   return c.json({ configured });
+});
+
+// Real-Time Google Sheet Reader (for Live Sheet Log & Win Rate UI)
+const DEFAULT_SHEET_ID = process.env.GOOGLE_SHEET_ID || '1iAw83IVmTzOV2IY8UtCywDXvOPhXoZ0I_ktdEjPTNgQ';
+let liveSheetCache: { ts: number; data: any } | null = null;
+
+function buildSheetSummary(trades: any[], spotPrice: number) {
+  let active = 0, tp1 = 0, tp2 = 0, sl = 0, netR = 0;
+  const byStrat: Record<string, { name: string; total: number; active: number; tp1: number; tp2: number; sl: number; netR: number; winRate: number }> = {
+    'Silver Bullet': { name: 'Silver Bullet', total: 0, active: 0, tp1: 0, tp2: 0, sl: 0, netR: 0, winRate: 0 },
+    'TBS':           { name: 'TBS',           total: 0, active: 0, tp1: 0, tp2: 0, sl: 0, netR: 0, winRate: 0 },
+  };
+  const byTf: Record<string, { tf: string; total: number; active: number; tp1: number; tp2: number; sl: number; netR: number; winRate: number }> = {
+    '15M': { tf: '15M', total: 0, active: 0, tp1: 0, tp2: 0, sl: 0, netR: 0, winRate: 0 },
+    '1H':  { tf: '1H',  total: 0, active: 0, tp1: 0, tp2: 0, sl: 0, netR: 0, winRate: 0 },
+    '4H':  { tf: '4H',  total: 0, active: 0, tp1: 0, tp2: 0, sl: 0, netR: 0, winRate: 0 },
+  };
+
+  const enriched = trades.map((t) => {
+    const res = normalizeSbResult(t.result);
+    const strat = String(t.tradeId || '').startsWith('TBS-') || String(t.strategy || '').toLowerCase().includes('tbs') ? 'TBS' : 'Silver Bullet';
+    const tf = String(t.timeframe || '').toUpperCase();
+    const entry = Number(t.entry || 0);
+    const rVal = res === 'TP2' ? 3 : (res === 'TP1' ? 2 : (res === 'SL' ? -1 : null));
+    const floatPnl = (res === 'ACTIVE' && spotPrice > 0 && entry > 0)
+      ? Math.round(((String(t.direction).toUpperCase() === 'BUY' ? (spotPrice - entry) : (entry - spotPrice)) * 100)) / 100
+      : null;
+
+    if (res === 'TP2') { tp2++; netR += 3; }
+    else if (res === 'TP1') { tp1++; netR += 2; }
+    else if (res === 'SL') { sl++; netR -= 1; }
+    else active++;
+
+    const sb = byStrat[strat];
+    if (sb) {
+      sb.total++;
+      if (res === 'TP2') { sb.tp2++; sb.netR += 3; }
+      else if (res === 'TP1') { sb.tp1++; sb.netR += 2; }
+      else if (res === 'SL') { sb.sl++; sb.netR -= 1; }
+      else sb.active++;
+    }
+    const tb = byTf[tf];
+    if (tb) {
+      tb.total++;
+      if (res === 'TP2') { tb.tp2++; tb.netR += 3; }
+      else if (res === 'TP1') { tb.tp1++; tb.netR += 2; }
+      else if (res === 'SL') { tb.sl++; tb.netR -= 1; }
+      else tb.active++;
+    }
+
+    return { ...t, strategy: strat, result: res, resultR: rVal, floatPnl };
+  });
+
+  const wins = tp1 + tp2;
+  const closed = wins + sl;
+  const winRate = closed > 0 ? Math.round((wins / closed) * 1000) / 10 : 0;
+
+  for (const k of Object.keys(byStrat)) {
+    const b = byStrat[k];
+    const c = b.tp1 + b.tp2 + b.sl;
+    b.winRate = c > 0 ? Math.round(((b.tp1 + b.tp2) / c) * 1000) / 10 : 0;
+  }
+  for (const k of Object.keys(byTf)) {
+    const b = byTf[k];
+    const c = b.tp1 + b.tp2 + b.sl;
+    b.winRate = c > 0 ? Math.round(((b.tp1 + b.tp2) / c) * 1000) / 10 : 0;
+  }
+
+  return {
+    summary: { total: enriched.length, active, closed, tp1, tp2, wins, sl, winRate, netR },
+    byStrategy: Object.values(byStrat),
+    byTimeframe: Object.values(byTf),
+    trades: enriched.reverse(), // newest first
+  };
+}
+
+app.get('/api/sheets/live', async (c: any) => {
+  try {
+    const force = c.req.query('refresh') === '1';
+    if (!force && liveSheetCache && Date.now() - liveSheetCache.ts < 10000) {
+      return c.json(liveSheetCache.data);
+    }
+
+    const sq: any = getLatestSpotQuote('XAUUSD');
+    const spot = Number(sq?.bid ?? sq?.mid ?? sq?.price ?? 0);
+    let rawTrades: any[] = [];
+    let readSource = 'Apps Script';
+
+    // 1. Try Apps Script ?action=read first (works 24/7 on Vercel + locally)
+    const webhookUrl = getSilverBulletSheetWebhookUrl(c.req.query('webhookUrl'));
+    if (webhookUrl) {
+      try {
+        const sep = webhookUrl.includes('?') ? '&' : '?';
+        const resp = await fetch(`${webhookUrl}${sep}action=read`, { redirect: 'follow' });
+        if (resp.ok) {
+          const json: any = await resp.json();
+          if (json && json.ok && Array.isArray(json.trades)) {
+            rawTrades = json.trades;
+          }
+        }
+      } catch { /* fallback to gsheets CLI */ }
+    }
+
+    // 2. Fallback: read directly via gsheets CLI (instant local real-time sync)
+    if (rawTrades.length === 0 && !process.env.VERCEL && DEFAULT_SHEET_ID) {
+      try {
+        const { stdout } = await execFileAsync('gsheets', ['readonly', 'read', DEFAULT_SHEET_ID, '"Silver Bullet!A1:R250"'], { shell: true, timeout: 10000 });
+        const lines = String(stdout || '').split(/\r?\n/).filter(Boolean);
+        for (let i = 1; i < lines.length; i++) {
+          const cols = lines[i].split('\t');
+          const tid = String(cols[0] || '').trim();
+          if (!tid || (!tid.startsWith('SB-') && !tid.startsWith('TBS-'))) continue;
+          rawTrades.push({
+            tradeId: tid,
+            activatedAt: String(cols[1] || ''),
+            symbol: String(cols[2] || 'XAUUSD'),
+            timeframe: String(cols[3] || ''),
+            session: String(cols[4] || ''),
+            direction: String(cols[5] || ''),
+            orderType: String(cols[6] || ''),
+            entry: Number(cols[7] || 0),
+            sl: Number(cols[8] || 0),
+            tp1: Number(cols[9] || 0),
+            tp2: Number(cols[10] || 0),
+            risk: Number(cols[11] || 0),
+            confidence: Number(cols[12] || 0),
+            result: String(cols[13] || 'ACTIVE'),
+            exitPrice: cols[14] ? Number(cols[14]) : null,
+            resultR: cols[15] !== undefined && cols[15] !== '' ? Number(cols[15]) : null,
+            closedAt: String(cols[16] || ''),
+            strategy: String(cols[17] || (tid.startsWith('TBS-') ? 'TBS' : 'Silver Bullet')),
+          });
+        }
+        readSource = 'Google Sheets Live';
+      } catch { /* ignore if gsheets CLI unavailable */ }
+    }
+
+    const built = buildSheetSummary(rawTrades, spot);
+    const payload = {
+      ok: true,
+      readSource,
+      spotPrice: spot,
+      sheetUrl: `https://docs.google.com/spreadsheets/d/${DEFAULT_SHEET_ID}/edit`,
+      updatedAt: formatUtc7Now(),
+      ...built,
+    };
+    liveSheetCache = { ts: Date.now(), data: payload };
+    return c.json(payload);
+  } catch (err: any) {
+    return c.json({ ok: false, error: err?.message || 'Failed to read Google Sheet' }, 500);
+  }
 });
 
 app.post('/api/sheets/silver-bullet', async (c: any) => {

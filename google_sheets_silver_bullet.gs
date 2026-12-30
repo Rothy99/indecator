@@ -227,8 +227,53 @@ function doPost(e) {
   }
 }
 
-function doGet() {
-  return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, sheetName: LOG_SHEET_NAME, summarySheet: SUMMARY_SHEET_NAME }))
-    .setMimeType(ContentService.MimeType.JSON);
+function doGet(e) {
+  try {
+    const action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : '';
+    if (action === 'read') {
+      const sheet = getOrCreateLogSheet_();
+      const lastRow = sheet.getLastRow();
+      const trades = [];
+      if (lastRow >= 2) {
+        const cols = Math.max(18, sheet.getLastColumn());
+        const vals = sheet.getRange(2, 1, lastRow - 1, cols).getDisplayValues();
+        for (let i = 0; i < vals.length; i++) {
+          const r = vals[i];
+          if (!r[0]) continue;
+          const tid = String(r[0]);
+          const strat = String(r[17] || (tid.indexOf('TBS-') === 0 ? 'TBS' : 'Silver Bullet'));
+          trades.push({
+            tradeId: tid,
+            activatedAt: String(r[1] || ''),
+            symbol: String(r[2] || 'XAUUSD'),
+            timeframe: String(r[3] || ''),
+            session: String(r[4] || ''),
+            direction: String(r[5] || ''),
+            orderType: String(r[6] || ''),
+            entry: Number(r[7] || 0),
+            sl: Number(r[8] || 0),
+            tp1: Number(r[9] || 0),
+            tp2: Number(r[10] || 0),
+            risk: Number(r[11] || 0),
+            confidence: Number(r[12] || 0),
+            result: normalizeResult_(r[13]),
+            exitPrice: r[14] ? Number(r[14]) : null,
+            resultR: r[15] !== '' ? Number(r[15]) : null,
+            closedAt: String(r[16] || ''),
+            strategy: strat,
+          });
+        }
+      }
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: true, sheetName: LOG_SHEET_NAME, trades: trades }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: true, sheetName: LOG_SHEET_NAME, summarySheet: SUMMARY_SHEET_NAME }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: false, error: String(err && err.message ? err.message : err) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
 }

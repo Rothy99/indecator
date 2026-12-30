@@ -890,6 +890,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <button id="btnViewEntryTable" onclick="setMtfView('entrytable')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-amber-300 hover:text-white transition">
               📋 Entry Table
             </button>
+            <button id="btnViewSheetLog" onclick="setMtfView('sheetlog')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-emerald-300 hover:text-white transition">
+              📊 Sheet Log
+            </button>
             <button id="btnViewIct" onclick="setMtfView('ict')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-black bg-amber-400 text-slate-950 transition shadow-sm">
               🎯 ICT
             </button>
@@ -931,6 +934,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       <!-- STRATEGY TAB 0B: 📋 CLEAN ENTRY TABLE BY STRATEGY ONLY -->
       <div id="tabEntryTableContainer" class="space-y-3 hidden">
         <div class="text-xs text-slate-400 mono py-3">Loading clean strategy entry table...</div>
+      </div>
+
+      <!-- STRATEGY TAB 0C: 📊 REAL-TIME GOOGLE SHEET LOG & WIN RATE -->
+      <div id="tabSheetLogContainer" class="space-y-3.5 hidden">
+        <div class="text-xs text-slate-400 mono py-3">Loading real-time Google Sheet trade log &amp; Win Rate...</div>
       </div>
 
       <!-- STRATEGY TAB 1: 🎯 ICT (Pure Institutional ICT — 7-Element Checklist + Premium/Discount + FVG/OB) -->
@@ -2061,13 +2069,13 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     try {
       const savedMode = localStorage.getItem('indecator_view_mode');
-      if (savedMode && ['activated', 'entrytable', 'ict', 'snr', 'tbs', 'silverbullet', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(savedMode)) {
+      if (savedMode && ['activated', 'entrytable', 'sheetlog', 'ict', 'snr', 'tbs', 'silverbullet', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(savedMode)) {
         mtfViewMode = savedMode;
       }
     } catch {}
 
     function setMtfView(mode) {
-      if (!['activated', 'entrytable', 'ict', 'snr', 'tbs', 'silverbullet', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(mode)) {
+      if (!['activated', 'entrytable', 'sheetlog', 'ict', 'snr', 'tbs', 'silverbullet', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(mode)) {
         mode = 'ict';
       }
       mtfViewMode = mode;
@@ -2075,6 +2083,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       const tabPanes = {
         activated: document.getElementById('tabActivatedContainer'),
         entrytable: document.getElementById('tabEntryTableContainer'),
+        sheetlog: document.getElementById('tabSheetLogContainer'),
         ict: document.getElementById('tabIctContainer'),
         snr: document.getElementById('tabSnrContainer'),
         tbs: document.getElementById('tabTbsContainer'),
@@ -2088,6 +2097,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       const tabBtns = {
         activated: document.getElementById('btnViewActivated'),
         entrytable: document.getElementById('btnViewEntryTable'),
+        sheetlog: document.getElementById('btnViewSheetLog'),
         ict: document.getElementById('btnViewIct'),
         snr: document.getElementById('btnViewSnr'),
         tbs: document.getElementById('btnViewTbs'),
@@ -2112,6 +2122,8 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       if (mode === 'journal') {
         fetchD1History();
+      } else if (mode === 'sheetlog') {
+        fetchLiveSheetLog(false);
       }
       if (window.__lastMtfPayload) {
         if (mode === 'heatmap') renderHeatmapTab(window.__lastMtfPayload);
@@ -2787,6 +2799,170 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       return { state, pnl, waitDist: 0, entry: act.entry, sl: act.sl, tp1: act.tp1, tp2: act.tp2, orderType: act.orderType || e.orderType };
     }
+
+    window.__sheetLogFilter = 'ALL';
+    window.__sheetLogData = null;
+
+    function setSheetLogFilter(f) {
+      window.__sheetLogFilter = f;
+      if (window.__sheetLogData) renderSheetLogTab(window.__sheetLogData);
+    }
+
+    async function fetchLiveSheetLog(forceRefresh) {
+      const el = document.getElementById('tabSheetLogContainer');
+      try {
+        const wh = _getSbSheetUrl();
+        const qs = '?refresh=' + (forceRefresh ? '1' : '0') + (wh ? '&webhookUrl=' + encodeURIComponent(wh) : '');
+        const resp = await fetch('/api/sheets/live' + qs);
+        const data = await resp.json();
+        if (data && data.ok) {
+          window.__sheetLogData = data;
+          renderSheetLogTab(data);
+          // Update Sheet Log tab badge with live Win Rate
+          const btn = document.getElementById('btnViewSheetLog');
+          if (btn && data.summary) {
+            const s = data.summary;
+            btn.innerHTML = '📊 Sheet Log <span class="ml-1 px-1.5 py-0.5 rounded-full text-[9px] font-black ' + (s.winRate >= 60 ? 'bg-emerald-500 text-slate-950' : 'bg-amber-400 text-slate-950') + '">' + s.winRate.toFixed(0) + '%</span>';
+          }
+        } else if (el) {
+          el.innerHTML = '<div class="p-4 rounded-xl bg-rose-950/30 border border-rose-500/30 text-xs text-rose-300 mono">Failed to load Google Sheet: ' + ((data && data.error) || 'Unknown error') + '</div>';
+        }
+      } catch (err) {
+        if (el) el.innerHTML = '<div class="p-4 rounded-xl bg-rose-950/30 border border-rose-500/30 text-xs text-rose-300 mono">Network error loading Google Sheet live data.</div>';
+      }
+    }
+
+    function renderSheetLogTab(data) {
+      const el = document.getElementById('tabSheetLogContainer');
+      if (!el || !data) return;
+      const s = data.summary || { total: 0, active: 0, closed: 0, tp1: 0, tp2: 0, wins: 0, sl: 0, winRate: 0, netR: 0 };
+      const filter = window.__sheetLogFilter || 'ALL';
+      const allTrades = Array.isArray(data.trades) ? data.trades : [];
+      const trades = allTrades.filter((t) => {
+        if (filter === 'ALL') return true;
+        if (filter === 'SB') return t.strategy === 'Silver Bullet';
+        if (filter === 'TBS') return t.strategy === 'TBS';
+        if (filter === 'ACTIVE') return t.result === 'ACTIVE';
+        if (filter === 'WIN') return t.result === 'TP1' || t.result === 'TP2';
+        if (filter === 'SL') return t.result === 'SL';
+        return true;
+      });
+
+      const pill = (key, label) => {
+        const on = filter === key;
+        return '<button onclick="setSheetLogFilter(\\'' + key + '\\')" class="px-2.5 py-1 rounded-md text-[10px] font-black mono border transition ' + (on ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900/90 text-slate-300 border-slate-700 hover:border-slate-500') + '">' + label + '</button>';
+      };
+
+      const stratRows = (data.byStrategy || []).map((b) => {
+        const icon = b.name === 'TBS' ? '📐 TBS' : '🔫 Silver Bullet';
+        return '<tr class="border-t border-slate-800/80 text-xs mono">'
+          + '<td class="px-3 py-2 font-black text-slate-100">' + icon + '</td>'
+          + '<td class="px-2 py-2 text-center text-slate-300">' + b.total + '</td>'
+          + '<td class="px-2 py-2 text-center text-cyan-300 font-bold">' + b.active + '</td>'
+          + '<td class="px-2 py-2 text-center text-emerald-300 font-bold">' + b.tp1 + '</td>'
+          + '<td class="px-2 py-2 text-center text-emerald-400 font-black">' + b.tp2 + '</td>'
+          + '<td class="px-2 py-2 text-center text-rose-400 font-bold">' + b.sl + '</td>'
+          + '<td class="px-3 py-2 text-right font-black ' + (b.winRate >= 60 ? 'text-emerald-300' : 'text-amber-300') + '">' + b.winRate.toFixed(1) + '%</td>'
+          + '<td class="px-3 py-2 text-right font-black ' + (b.netR >= 0 ? 'text-emerald-300' : 'text-rose-400') + '">' + (b.netR >= 0 ? '+' : '') + b.netR + 'R</td>'
+          + '</tr>';
+      }).join('');
+
+      const tfRows = (data.byTimeframe || []).map((b) => {
+        return '<tr class="border-t border-slate-800/80 text-xs mono">'
+          + '<td class="px-3 py-2 font-black text-amber-300">' + b.tf + '</td>'
+          + '<td class="px-2 py-2 text-center text-slate-300">' + b.total + '</td>'
+          + '<td class="px-2 py-2 text-center text-cyan-300 font-bold">' + b.active + '</td>'
+          + '<td class="px-2 py-2 text-center text-emerald-300 font-bold">' + b.tp1 + '</td>'
+          + '<td class="px-2 py-2 text-center text-emerald-400 font-black">' + b.tp2 + '</td>'
+          + '<td class="px-2 py-2 text-center text-rose-400 font-bold">' + b.sl + '</td>'
+          + '<td class="px-3 py-2 text-right font-black ' + (b.winRate >= 60 ? 'text-emerald-300' : 'text-amber-300') + '">' + b.winRate.toFixed(1) + '%</td>'
+          + '</tr>';
+      }).join('');
+
+      const tradeRows = trades.length === 0
+        ? '<tr><td colspan="12" class="px-4 py-6 text-center text-xs text-slate-400 mono">No matching trades in Google Sheet yet.</td></tr>'
+        : trades.map((t) => {
+            const isBuy = String(t.direction || '').toUpperCase() === 'BUY';
+            const dirBadge = isBuy
+              ? '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black text-[10px]">🟢 BUY</span>'
+              : '<span class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-black text-[10px]">🔴 SELL</span>';
+            const stratBadge = t.strategy === 'TBS'
+              ? '<span class="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-black text-[10px]">📐 TBS</span>'
+              : '<span class="px-2 py-0.5 rounded bg-slate-200/15 text-slate-100 border border-slate-400/30 font-black text-[10px]">🔫 SB</span>';
+            let resBadge = '<span class="px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/40 font-black text-[10px]">⚡ ACTIVE</span>';
+            if (t.result === 'TP2') resBadge = '<span class="px-2 py-0.5 rounded bg-emerald-500/30 text-emerald-200 border border-emerald-400/60 font-black text-[10px]">🚀 TP2 (+3R)</span>';
+            else if (t.result === 'TP1') resBadge = '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black text-[10px]">🎯 TP1 (+2R)</span>';
+            else if (t.result === 'SL') resBadge = '<span class="px-2 py-0.5 rounded bg-rose-500/25 text-rose-300 border border-rose-500/50 font-black text-[10px]">🛑 SL (-1R)</span>';
+
+            const pnlCell = t.result === 'ACTIVE' && t.floatPnl != null
+              ? '<span class="font-black ' + (t.floatPnl >= 0 ? 'text-emerald-300' : 'text-rose-400') + '">' + (t.floatPnl >= 0 ? '+' : '') + '$' + Number(t.floatPnl).toFixed(2) + '</span>'
+              : (t.exitPrice ? '<span class="text-slate-300">$' + Number(t.exitPrice).toFixed(2) + '</span>' : '<span class="text-slate-500">--</span>');
+
+            const rCell = t.resultR != null
+              ? '<span class="font-black ' + (t.resultR > 0 ? 'text-emerald-300' : 'text-rose-400') + '">' + (t.resultR > 0 ? '+' : '') + t.resultR + 'R</span>'
+              : '<span class="text-cyan-300">LIVE</span>';
+
+            return '<tr class="border-t border-slate-800/70 hover:bg-slate-900/60 text-[11px] mono">'
+              + '<td class="px-2.5 py-2">' + stratBadge + '</td>'
+              + '<td class="px-2 py-2 font-black text-amber-300">' + t.timeframe + '</td>'
+              + '<td class="px-2 py-2">' + dirBadge + '</td>'
+              + '<td class="px-2 py-2">' + resBadge + '</td>'
+              + '<td class="px-2 py-2 text-right font-bold text-slate-100">$' + Number(t.entry || 0).toFixed(2) + '</td>'
+              + '<td class="px-2 py-2 text-right text-rose-300">$' + Number(t.sl || 0).toFixed(2) + '</td>'
+              + '<td class="px-2 py-2 text-right text-emerald-300">$' + Number(t.tp1 || 0).toFixed(2) + '</td>'
+              + '<td class="px-2 py-2 text-right text-emerald-400 font-bold">$' + Number(t.tp2 || 0).toFixed(2) + '</td>'
+              + '<td class="px-2 py-2 text-right">' + pnlCell + '</td>'
+              + '<td class="px-2 py-2 text-right">' + rCell + '</td>'
+              + '<td class="px-2 py-2 text-slate-400 text-[10px]">' + (t.activatedAt || '--') + '</td>'
+              + '<td class="px-2 py-2 text-slate-400 text-[10px]">' + (t.closedAt || '--') + '</td>'
+              + '</tr>';
+          }).join('');
+
+      el.innerHTML = ''
+        + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
+        + '<div class="flex items-center gap-2 flex-wrap">'
+        + '<span class="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black text-[10px] mono uppercase">📊 LIVE GOOGLE SHEET JOURNAL</span>'
+        + '<span class="text-[10px] text-slate-400 mono">Spot: <b class="text-amber-300">$' + Number(data.spotPrice || 0).toFixed(2) + '</b> • Updated: ' + (data.updatedAt || '--') + ' UTC+7</span>'
+        + '</div>'
+        + '<div class="flex items-center gap-1.5 flex-wrap">'
+        + '<button onclick="fetchLiveSheetLog(true)" class="px-2.5 py-1 rounded text-[10px] font-black mono bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 transition">🔄 Refresh</button>'
+        + '<a href="' + (data.sheetUrl || '#') + '" target="_blank" rel="noopener" class="px-2.5 py-1 rounded text-[10px] font-black mono bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 transition">Open Google Sheet ↗</a>'
+        + '</div></div>'
+
+        + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">'
+        + '<div class="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/40"><div class="text-[10px] text-emerald-300/80 mono font-bold uppercase">Win Rate</div><div class="text-2xl font-black mono text-emerald-300 mt-0.5">' + s.winRate.toFixed(1) + '%</div><div class="text-[10px] text-slate-400 mono">' + s.wins + 'W / ' + s.sl + 'L (' + s.closed + ' closed)</div></div>'
+        + '<div class="p-3 rounded-xl bg-blue-950/40 border border-blue-500/40"><div class="text-[10px] text-blue-300/80 mono font-bold uppercase">Total Net R</div><div class="text-2xl font-black mono ' + (s.netR >= 0 ? 'text-emerald-300' : 'text-rose-400') + ' mt-0.5">' + (s.netR >= 0 ? '+' : '') + s.netR + 'R</div><div class="text-[10px] text-slate-400 mono">TP1 +2R • TP2 +3R • SL -1R</div></div>'
+        + '<div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800"><div class="text-[10px] text-slate-400 mono font-bold uppercase">Total Trades</div><div class="text-2xl font-black mono text-white mt-0.5">' + s.total + '</div><div class="text-[10px] text-slate-400 mono">Silver Bullet + TBS</div></div>'
+        + '<div class="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/30"><div class="text-[10px] text-cyan-300/80 mono font-bold uppercase">Active Now</div><div class="text-2xl font-black mono text-cyan-300 mt-0.5">' + s.active + '</div><div class="text-[10px] text-slate-400 mono">Real-time 15s check</div></div>'
+        + '<div class="p-3 rounded-xl bg-emerald-950/25 border border-emerald-500/30"><div class="text-[10px] text-emerald-300/80 mono font-bold uppercase">TP1 / TP2 Wins</div><div class="text-2xl font-black mono text-emerald-400 mt-0.5">' + s.tp1 + ' / ' + s.tp2 + '</div><div class="text-[10px] text-slate-400 mono">' + s.wins + ' Total Wins</div></div>'
+        + '<div class="p-3 rounded-xl bg-rose-950/25 border border-rose-500/30"><div class="text-[10px] text-rose-300/80 mono font-bold uppercase">Stop Loss</div><div class="text-2xl font-black mono text-rose-400 mt-0.5">' + s.sl + '</div><div class="text-[10px] text-slate-400 mono">-1R per SL</div></div>'
+        + '</div>'
+
+        + '<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">'
+        + '<div class="rounded-xl bg-slate-950/70 border border-slate-800 overflow-x-auto"><div class="px-3 py-2 text-[10px] font-black mono uppercase text-slate-300 bg-slate-900/90 border-b border-slate-800">Strategy Breakdown</div><table class="w-full text-left"><thead><tr class="text-[10px] text-slate-400 mono bg-slate-900/40"><th class="px-3 py-1.5">Strategy</th><th class="px-2 py-1.5 text-center">Tot</th><th class="px-2 py-1.5 text-center">Act</th><th class="px-2 py-1.5 text-center">TP1</th><th class="px-2 py-1.5 text-center">TP2</th><th class="px-2 py-1.5 text-center">SL</th><th class="px-3 py-1.5 text-right">WR</th><th class="px-3 py-1.5 text-right">Net R</th></tr></thead><tbody>' + stratRows + '</tbody></table></div>'
+        + '<div class="rounded-xl bg-slate-950/70 border border-slate-800 overflow-x-auto"><div class="px-3 py-2 text-[10px] font-black mono uppercase text-slate-300 bg-slate-900/90 border-b border-slate-800">Timeframe Breakdown</div><table class="w-full text-left"><thead><tr class="text-[10px] text-slate-400 mono bg-slate-900/40"><th class="px-3 py-1.5">TF</th><th class="px-2 py-1.5 text-center">Tot</th><th class="px-2 py-1.5 text-center">Act</th><th class="px-2 py-1.5 text-center">TP1</th><th class="px-2 py-1.5 text-center">TP2</th><th class="px-2 py-1.5 text-center">SL</th><th class="px-3 py-1.5 text-right">WR</th></tr></thead><tbody>' + tfRows + '</tbody></table></div>'
+        + '</div>'
+
+        + '<div class="flex items-center gap-1.5 flex-wrap">'
+        + pill('ALL', 'ALL (' + allTrades.length + ')')
+        + pill('SB', '🔫 Silver Bullet')
+        + pill('TBS', '📐 TBS')
+        + pill('ACTIVE', '⚡ ACTIVE (' + s.active + ')')
+        + pill('WIN', '🚀 TP1/TP2 (' + s.wins + ')')
+        + pill('SL', '🛑 SL (' + s.sl + ')')
+        + '</div>'
+
+        + '<div class="rounded-xl bg-slate-950/80 border border-slate-800 overflow-x-auto">'
+        + '<table class="w-full text-left"><thead><tr class="text-[10px] text-slate-400 mono uppercase bg-slate-900/90">'
+        + '<th class="px-2.5 py-2">Strat</th><th class="px-2 py-2">TF</th><th class="px-2 py-2">Dir</th><th class="px-2 py-2">Result</th>'
+        + '<th class="px-2 py-2 text-right">Entry</th><th class="px-2 py-2 text-right">SL</th><th class="px-2 py-2 text-right">TP1</th><th class="px-2 py-2 text-right">TP2</th>'
+        + '<th class="px-2 py-2 text-right">Exit / Live</th><th class="px-2 py-2 text-right">R</th><th class="px-2 py-2">Activated</th><th class="px-2 py-2">Closed</th>'
+        + '</tr></thead><tbody>' + tradeRows + '</tbody></table></div>';
+    }
+
+    // Auto-refresh Google Sheet Live UI every 15s (and fetch once on load for tab badge)
+    setTimeout(() => { fetchLiveSheetLog(false); }, 1500);
+    setInterval(() => { if (mtfViewMode === 'sheetlog') fetchLiveSheetLog(false); }, 15000);
 
     window.__activatedFilter = 'ALL';
 
