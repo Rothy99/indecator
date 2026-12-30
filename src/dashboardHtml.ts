@@ -22,6 +22,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       --bg-panel-elevated: #111728;
       --border-subtle: rgba(255, 255, 255, 0.07);
     }
+    html, body {
+      overflow-x: hidden;
+      max-width: 100vw;
+    }
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
       background-color: var(--bg-main);
@@ -71,11 +75,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 9999px; }
     ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.25); }
     .scrollbar-none::-webkit-scrollbar { display: none; }
-    .scrollbar-none { -ms-overflow-style: none; scrollbar-width: none; }
+    .scrollbar-none { -ms-overflow-style: none; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    .overflow-x-auto { -webkit-overflow-scrolling: touch; }
     .safe-pb { padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px)); }
     .safe-pt { padding-top: max(0.5rem, env(safe-area-inset-top, 0px)); }
     @media (max-width: 640px) {
-      body { padding-bottom: 4.5rem; }
+      body { padding-bottom: 5.5rem; }
+      main { padding-left: 0.5rem !important; padding-right: 0.5rem !important; padding-top: 0.5rem !important; }
+      .panel, .panel-clean { border-radius: 0.75rem; }
     }
   </style>
 </head>
@@ -354,8 +361,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
         </div>
 
-        <!-- Real-Time Candle Identification & Smart Money Anatomy -->
-        <div id="liveCandleIdentifierBox" class="panel-clean rounded-xl p-3 border border-slate-800/80 space-y-2.5 shadow-sm">
+        <!-- Real-Time Candle Identification & Smart Money Anatomy (Desktop/Tablet) -->
+        <div id="liveCandleIdentifierBox" class="hidden sm:block panel-clean rounded-xl p-3 border border-slate-800/80 space-y-2.5 shadow-sm">
           <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800/60 pb-2">
             <div class="flex items-center gap-2">
               <span id="candlePatternIcon" class="text-base sm:text-lg">🕯️</span>
@@ -633,7 +640,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           </div>
 
           <!-- Big Pro Clean Chart Canvas -->
-          <div id="priceChart" style="touch-action: pan-y;" class="w-full h-[460px] sm:h-[600px] lg:h-[660px] rounded-lg overflow-hidden bg-white border border-slate-200 transition-all relative"></div>
+          <div id="priceChart" style="touch-action: pan-y;" class="w-full h-[350px] sm:h-[560px] lg:h-[660px] rounded-lg overflow-hidden bg-white border border-slate-200 transition-all relative"></div>
         </div>
 
         <!-- Strategy Confluence Matrix hidden for clean chart-to-tabs flow -->
@@ -1570,38 +1577,29 @@ TELEGRAM_MIN_SCORE=90</pre>
     </div>
   </div>
 
-  <!-- Fixed Mobile Bottom Quick-Action Bar (sm:hidden) -->
-  <div id="mobileBottomBar" class="fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 px-3 py-2 safe-pb flex items-center justify-between shadow-2xl sm:hidden">
-    <div class="flex items-center gap-2">
-      <div onclick="switchTimeframe(getNextTimeframe())" class="cursor-pointer px-2 py-1 rounded bg-slate-800 border border-slate-700 text-amber-300 font-black mono text-xs uppercase flex items-center gap-1 active:scale-95 transition" title="Tap to switch timeframe">
-        <span id="mobTfBadge">15M</span>
-        <span class="text-[9px] text-slate-400">▼</span>
+  <!-- Fixed Mobile Bottom Native App Dock (sm:hidden) -->
+  <div id="mobileBottomBar" class="fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-800/90 px-2 pt-1.5 pb-1.5 safe-pb shadow-2xl sm:hidden">
+    <div class="flex items-center justify-between gap-2 pb-1.5 mb-1 border-b border-slate-800/70 px-1">
+      <div class="flex items-center gap-1.5 min-w-0">
+        <button onclick="switchTimeframe(getNextTimeframe())" class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-amber-300 font-black mono text-[10px] uppercase flex items-center gap-1 active:scale-95 shrink-0">
+          <span id="mobTfBadge">15M</span><span class="text-[8px] text-slate-400">▼</span>
+        </button>
+        <span id="mobSignalType" class="px-1.5 py-0.5 rounded text-[9px] font-black mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">BUY</span>
+        <span id="mobPrice" class="mono text-xs font-black text-white truncate">$----.--</span>
+        <span id="mobGradeScore" class="text-[9px] mono text-amber-300 font-bold hidden xs:inline">A+</span>
+        <span id="mobPnl" class="text-[9px] mono font-bold text-emerald-400 shrink-0">+$0.00</span>
       </div>
-      <div>
-        <div class="flex items-center gap-1.5">
-          <span id="mobSignalType" class="px-1.5 py-0.2 rounded text-[10px] font-black mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">BUY</span>
-          <span id="mobPrice" class="mono text-xs font-black text-white">$----.--</span>
-        </div>
-        <div class="flex items-center gap-1 text-[9px] mono text-slate-400">
-          <span id="mobGradeScore" class="text-amber-300 font-bold">A+ 95%</span>
-          <span>•</span>
-          <span id="mobPnl" class="font-bold text-emerald-400">+$0.00</span>
-        </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button onclick="toggleChartFocusMode()" class="px-2 py-1 rounded-md bg-slate-800 border border-amber-400/40 text-amber-300 font-black text-[10px] active:scale-95" title="Fullscreen">⛶</button>
+        <button onclick="copyTradeSignal()" class="px-2 py-1 rounded-md bg-amber-400 text-slate-950 font-black text-[10px] active:scale-95">📋 Copy</button>
       </div>
     </div>
-    <div class="flex items-center gap-1">
-      <button onclick="toggleChartFocusMode()" class="px-2 py-1.5 rounded-lg bg-slate-800 border border-amber-400/40 text-amber-300 font-black text-xs transition active:scale-95" title="Fullscreen Chart">
-        <span>⛶</span>
-      </button>
-      <button onclick="copyTradeSignal()" class="px-2.5 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-black text-xs transition active:scale-95 shadow-md flex items-center gap-1">
-        <span>📋</span><span>Copy</span>
-      </button>
-      <button onclick="broadcastCurrentToTelegram()" class="px-2 py-1.5 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/40 font-bold text-xs transition active:scale-95" title="Push to Telegram">
-        <span>📢</span>
-      </button>
-      <button onclick="window.scrollTo({top: 0, behavior: 'smooth'})" class="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-white text-xs active:scale-95" title="Back to top">
-        <span>⬆️</span>
-      </button>
+    <div class="grid grid-cols-5 gap-1 text-center">
+      <button onclick="window.scrollTo({top: 0, behavior: 'smooth'})" class="py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px] font-bold text-slate-200 active:scale-95">📈 Chart</button>
+      <button onclick="setMtfView('silverbullet'); document.getElementById('tabSilverbulletContainer')?.scrollIntoView({behavior:'smooth', block:'start'});" class="py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px] font-bold text-slate-100 active:scale-95">🔫 SB</button>
+      <button onclick="setMtfView('tbs'); document.getElementById('tabTbsContainer')?.scrollIntoView({behavior:'smooth', block:'start'});" class="py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px] font-bold text-cyan-300 active:scale-95">📐 TBS</button>
+      <button onclick="setMtfView('sheetlog'); document.getElementById('tabSheetLogContainer')?.scrollIntoView({behavior:'smooth', block:'start'});" class="py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-[10px] font-black text-emerald-300 active:scale-95">📊 Sheet</button>
+      <button onclick="setMtfView('activated'); document.getElementById('tabActivatedContainer')?.scrollIntoView({behavior:'smooth', block:'start'});" class="py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px] font-bold text-amber-300 active:scale-95">⚡ Active</button>
     </div>
   </div>
 
@@ -2925,6 +2923,39 @@ TELEGRAM_MIN_SCORE=90</pre>
               + '</tr>';
           }).join('');
 
+      const mobileCards = trades.length === 0
+        ? '<div class="p-4 text-center text-xs text-slate-400 mono rounded-xl bg-slate-950/80 border border-slate-800">No matching trades in Google Sheet yet.</div>'
+        : trades.map((t) => {
+            const isBuy = String(t.direction || '').toUpperCase() === 'BUY';
+            const dirBadge = isBuy
+              ? '<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black text-[10px]">🟢 BUY</span>'
+              : '<span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-black text-[10px]">🔴 SELL</span>';
+            const stratBadge = t.strategy === 'TBS'
+              ? '<span class="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-black text-[10px]">📐 TBS</span>'
+              : '<span class="px-1.5 py-0.5 rounded bg-slate-200/15 text-slate-100 border border-slate-400/30 font-black text-[10px]">🔫 SB</span>';
+            let resBadge = '<span class="px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/40 font-black text-[10px]">⚡ ACTIVE</span>';
+            if (t.result === 'TP2') resBadge = '<span class="px-2 py-0.5 rounded bg-emerald-500/30 text-emerald-200 border border-emerald-400/60 font-black text-[10px]">🚀 TP2 (+3R)</span>';
+            else if (t.result === 'TP1') resBadge = '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black text-[10px]">🎯 TP1 (+2R)</span>';
+            else if (t.result === 'SL') resBadge = '<span class="px-2 py-0.5 rounded bg-rose-500/25 text-rose-300 border border-rose-500/50 font-black text-[10px]">🛑 SL (-1R)</span>';
+
+            const pnlStr = t.result === 'ACTIVE' && t.floatPnl != null
+              ? '<span class="font-black ' + (t.floatPnl >= 0 ? 'text-emerald-300' : 'text-rose-400') + '">' + (t.floatPnl >= 0 ? '+' : '') + '$' + Number(t.floatPnl).toFixed(2) + '</span>'
+              : (t.exitPrice ? '<span class="text-slate-300">Exit $' + Number(t.exitPrice).toFixed(2) + '</span>' : '');
+
+            return '<div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800/90 space-y-2 mono">'
+              + '<div class="flex items-center justify-between gap-1.5">'
+              + '<div class="flex items-center gap-1.5">' + stratBadge + '<span class="text-xs font-black text-amber-300">' + t.timeframe + '</span>' + dirBadge + '</div>'
+              + resBadge + '</div>'
+              + '<div class="grid grid-cols-2 gap-1.5 text-[11px]">'
+              + '<div class="p-1.5 rounded bg-slate-900/90 flex justify-between"><span class="text-slate-400">Entry</span><span class="font-black text-white">$' + Number(t.entry || 0).toFixed(2) + '</span></div>'
+              + '<div class="p-1.5 rounded bg-slate-900/90 flex justify-between"><span class="text-slate-400">SL</span><span class="font-bold text-rose-300">$' + Number(t.sl || 0).toFixed(2) + '</span></div>'
+              + '<div class="p-1.5 rounded bg-slate-900/90 flex justify-between"><span class="text-slate-400">TP1</span><span class="font-bold text-emerald-300">$' + Number(t.tp1 || 0).toFixed(2) + '</span></div>'
+              + '<div class="p-1.5 rounded bg-slate-900/90 flex justify-between"><span class="text-slate-400">TP2</span><span class="font-black text-emerald-400">$' + Number(t.tp2 || 0).toFixed(2) + '</span></div>'
+              + '</div>'
+              + '<div class="flex items-center justify-between text-[10px] text-slate-400 pt-0.5 border-t border-slate-800/60">'
+              + '<span>' + (t.activatedAt || '--') + '</span>' + pnlStr + '</div></div>';
+          }).join('');
+
       el.innerHTML = ''
         + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
         + '<div class="flex items-center gap-2 flex-wrap">'
@@ -2936,13 +2967,13 @@ TELEGRAM_MIN_SCORE=90</pre>
         + '<a href="' + (data.sheetUrl || '#') + '" target="_blank" rel="noopener" class="px-2.5 py-1 rounded text-[10px] font-black mono bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 transition">Open Google Sheet ↗</a>'
         + '</div></div>'
 
-        + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">'
-        + '<div class="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/40"><div class="text-[10px] text-emerald-300/80 mono font-bold uppercase">Win Rate</div><div class="text-2xl font-black mono text-emerald-300 mt-0.5">' + s.winRate.toFixed(1) + '%</div><div class="text-[10px] text-slate-400 mono">' + s.wins + 'W / ' + s.sl + 'L (' + s.closed + ' closed)</div></div>'
-        + '<div class="p-3 rounded-xl bg-blue-950/40 border border-blue-500/40"><div class="text-[10px] text-blue-300/80 mono font-bold uppercase">Total Net R</div><div class="text-2xl font-black mono ' + (s.netR >= 0 ? 'text-emerald-300' : 'text-rose-400') + ' mt-0.5">' + (s.netR >= 0 ? '+' : '') + s.netR + 'R</div><div class="text-[10px] text-slate-400 mono">TP1 +2R • TP2 +3R • SL -1R</div></div>'
-        + '<div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800"><div class="text-[10px] text-slate-400 mono font-bold uppercase">Total Trades</div><div class="text-2xl font-black mono text-white mt-0.5">' + s.total + '</div><div class="text-[10px] text-slate-400 mono">Silver Bullet + TBS</div></div>'
-        + '<div class="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/30"><div class="text-[10px] text-cyan-300/80 mono font-bold uppercase">Active Now</div><div class="text-2xl font-black mono text-cyan-300 mt-0.5">' + s.active + '</div><div class="text-[10px] text-slate-400 mono">Real-time 15s check</div></div>'
-        + '<div class="p-3 rounded-xl bg-emerald-950/25 border border-emerald-500/30"><div class="text-[10px] text-emerald-300/80 mono font-bold uppercase">TP1 / TP2 Wins</div><div class="text-2xl font-black mono text-emerald-400 mt-0.5">' + s.tp1 + ' / ' + s.tp2 + '</div><div class="text-[10px] text-slate-400 mono">' + s.wins + ' Total Wins</div></div>'
-        + '<div class="p-3 rounded-xl bg-rose-950/25 border border-rose-500/30"><div class="text-[10px] text-rose-300/80 mono font-bold uppercase">Stop Loss</div><div class="text-2xl font-black mono text-rose-400 mt-0.5">' + s.sl + '</div><div class="text-[10px] text-slate-400 mono">-1R per SL</div></div>'
+        + '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">'
+        + '<div class="p-2.5 sm:p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/40"><div class="text-[10px] text-emerald-300/80 mono font-bold uppercase">Win Rate</div><div class="text-xl sm:text-2xl font-black mono text-emerald-300 mt-0.5">' + s.winRate.toFixed(1) + '%</div><div class="text-[10px] text-slate-400 mono">' + s.wins + 'W / ' + s.sl + 'L (' + s.closed + ' closed)</div></div>'
+        + '<div class="p-2.5 sm:p-3 rounded-xl bg-blue-950/40 border border-blue-500/40"><div class="text-[10px] text-blue-300/80 mono font-bold uppercase">Total Net R</div><div class="text-xl sm:text-2xl font-black mono ' + (s.netR >= 0 ? 'text-emerald-300' : 'text-rose-400') + ' mt-0.5">' + (s.netR >= 0 ? '+' : '') + s.netR + 'R</div><div class="text-[10px] text-slate-400 mono">TP1 +2R • TP2 +3R • SL -1R</div></div>'
+        + '<div class="p-2.5 sm:p-3 rounded-xl bg-slate-900/80 border border-slate-800"><div class="text-[10px] text-slate-400 mono font-bold uppercase">Total Trades</div><div class="text-xl sm:text-2xl font-black mono text-white mt-0.5">' + s.total + '</div><div class="text-[10px] text-slate-400 mono">Silver Bullet + TBS</div></div>'
+        + '<div class="p-2.5 sm:p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/30"><div class="text-[10px] text-cyan-300/80 mono font-bold uppercase">Active Now</div><div class="text-xl sm:text-2xl font-black mono text-cyan-300 mt-0.5">' + s.active + '</div><div class="text-[10px] text-slate-400 mono">Real-time 15s check</div></div>'
+        + '<div class="p-2.5 sm:p-3 rounded-xl bg-emerald-950/25 border border-emerald-500/30"><div class="text-[10px] text-emerald-300/80 mono font-bold uppercase">TP1 / TP2 Wins</div><div class="text-xl sm:text-2xl font-black mono text-emerald-400 mt-0.5">' + s.tp1 + ' / ' + s.tp2 + '</div><div class="text-[10px] text-slate-400 mono">' + s.wins + ' Total Wins</div></div>'
+        + '<div class="p-2.5 sm:p-3 rounded-xl bg-rose-950/25 border border-rose-500/30"><div class="text-[10px] text-rose-300/80 mono font-bold uppercase">Stop Loss</div><div class="text-xl sm:text-2xl font-black mono text-rose-400 mt-0.5">' + s.sl + '</div><div class="text-[10px] text-slate-400 mono">-1R per SL</div></div>'
         + '</div>'
 
         + '<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">'
@@ -2950,7 +2981,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         + '<div class="rounded-xl bg-slate-950/70 border border-slate-800 overflow-x-auto"><div class="px-3 py-2 text-[10px] font-black mono uppercase text-slate-300 bg-slate-900/90 border-b border-slate-800">Timeframe Breakdown</div><table class="w-full text-left"><thead><tr class="text-[10px] text-slate-400 mono bg-slate-900/40"><th class="px-3 py-1.5">TF</th><th class="px-2 py-1.5 text-center">Tot</th><th class="px-2 py-1.5 text-center">Act</th><th class="px-2 py-1.5 text-center">TP1</th><th class="px-2 py-1.5 text-center">TP2</th><th class="px-2 py-1.5 text-center">SL</th><th class="px-3 py-1.5 text-right">WR</th></tr></thead><tbody>' + tfRows + '</tbody></table></div>'
         + '</div>'
 
-        + '<div class="flex items-center gap-1.5 flex-wrap">'
+        + '<div class="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none pb-0.5 sm:flex-wrap">'
         + pill('ALL', 'ALL (' + allTrades.length + ')')
         + pill('SB', '🔫 Silver Bullet')
         + pill('TBS', '📐 TBS')
@@ -2959,7 +2990,9 @@ TELEGRAM_MIN_SCORE=90</pre>
         + pill('SL', '🛑 SL (' + s.sl + ')')
         + '</div>'
 
-        + '<div class="rounded-xl bg-slate-950/80 border border-slate-800 overflow-x-auto">'
+        + '<div class="sm:hidden space-y-2">' + mobileCards + '</div>'
+
+        + '<div class="hidden sm:block rounded-xl bg-slate-950/80 border border-slate-800 overflow-x-auto">'
         + '<table class="w-full text-left"><thead><tr class="text-[10px] text-slate-400 mono uppercase bg-slate-900/90">'
         + '<th class="px-2.5 py-2">Strat</th><th class="px-2 py-2">TF</th><th class="px-2 py-2">Dir</th><th class="px-2 py-2">Result</th>'
         + '<th class="px-2 py-2 text-right">Entry</th><th class="px-2 py-2 text-right">SL</th><th class="px-2 py-2 text-right">TP1</th><th class="px-2 py-2 text-right">TP2</th>'
