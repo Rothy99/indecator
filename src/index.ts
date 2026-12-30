@@ -1201,9 +1201,12 @@ app.post('/api/telegram/strategy-alert', async (c: any) => {
 });
 
 // Google Sheets Trade Logger — Silver Bullet & TBS ONLY (Activation Insert + TP1/TP2/SL Outcome Update)
+// Persisted to data/sheet_active_trades.json so server restarts NEVER lose track of locked/active sheet rows!
 const silverBulletSheetCache = new Map<string, number>();
 const SILVER_BULLET_SHEET_COOLDOWN_MS = 30 * 60 * 1000;
-const activeSilverBulletTrades = new Map<string, {
+const SHEET_ACTIVE_TRADES_FILE = 'data/sheet_active_trades.json';
+
+type TrackedSheetTrade = {
   tradeId: string;
   strategy: 'Silver Bullet' | 'TBS';
   symbol: string;
@@ -1218,7 +1221,48 @@ const activeSilverBulletTrades = new Map<string, {
   risk: number;
   confidence: number;
   result: 'ACTIVE' | 'TP1' | 'TP2' | 'SL';
-}>();
+};
+
+const activeSilverBulletTrades = new Map<string, TrackedSheetTrade>();
+
+function loadPersistedSheetTrades() {
+  try {
+    if (!fs.existsSync(SHEET_ACTIVE_TRADES_FILE)) return;
+    const raw = fs.readFileSync(SHEET_ACTIVE_TRADES_FILE, 'utf8');
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return;
+    for (const item of arr) {
+      if (!item || !item.tradeId || !item.trackKey) continue;
+      if (item.result === 'TP2' || item.result === 'SL') continue;
+      activeSilverBulletTrades.set(String(item.trackKey), {
+        tradeId: String(item.tradeId),
+        strategy: item.strategy === 'TBS' ? 'TBS' : 'Silver Bullet',
+        symbol: String(item.symbol || 'XAUUSD'),
+        timeframe: String(item.timeframe || '15M'),
+        session: String(item.session || 'Silver Bullet'),
+        direction: item.direction === 'BUY' ? 'BUY' : 'SELL',
+        orderType: String(item.orderType || 'MARKET'),
+        entry: Number(item.entry || 0),
+        sl: Number(item.sl || 0),
+        tp1: Number(item.tp1 || 0),
+        tp2: Number(item.tp2 || 0),
+        risk: Number(item.risk || 0),
+        confidence: Number(item.confidence || 0),
+        result: item.result === 'TP1' ? 'TP1' : 'ACTIVE',
+      });
+    }
+  } catch { /* ignore read errors on read-only FS */ }
+}
+
+function savePersistedSheetTrades() {
+  try {
+    if (!fs.existsSync('data')) fs.mkdirSync('data', { recursive: true });
+    const rows = Array.from(activeSilverBulletTrades.entries()).map(([trackKey, tr]) => ({ trackKey, ...tr }));
+    fs.writeFileSync(SHEET_ACTIVE_TRADES_FILE, JSON.stringify(rows, null, 2), 'utf8');
+  } catch { /* ignore write errors on read-only FS (e.g. Vercel) */ }
+}
+
+loadPersistedSheetTrades();
 
 function isAllowedSheetStrategy(raw: any): boolean {
   const s = String(raw || '').toLowerCase();
@@ -1485,7 +1529,8 @@ let isScanningTelegram = false;
 async function runAutonomousTelegramScanner() {
   if (isScanningTelegram) return;
   const cfg = getTelegramStatus();
-  if (!cfg.enabled || !cfg.autoBroadcast) return;
+  const hasSheet = Boolean(getSilverBulletSheetWebhookUrl());
+  if ((!cfg.enabled || !cfg.autoBroadcast) && !hasSheet) return;
 
   isScanningTelegram = true;
   try {
@@ -1646,46 +1691,49 @@ async function runAutonomousTelegramScanner() {
 
           // (SMC, SNR, Order Flow, Heatmap, Price Action excluded from Telegram — only Silver Bullet, ICT, and TBS push to Telegram)
 
-          // Track & update TP1 / TP2 / SL for Sheet strategies ONLY (Silver Bullet & TBS)
-          for (const stratTag of ['Silver Bullet', 'TBS'] as const) {
-            const trackKey = `${stratTag}|${symbol}|${tf.toUpperCase()}`;
-            const existingTr = activeSilverBulletTrades.get(trackKey);
-            if (existingTr && existingTr.result !== 'TP2' && existingTr.result !== 'SL') {
-              const hitTp2 = (existingTr.direction === 'BUY' && px >= existingTr.tp2) || (existingTr.direction === 'SELL' && px <= existingTr.tp2);
-              const hitTp1 = (existingTr.direction === 'BUY' && px >= existingTr.tp1) || (existingTr.direction === 'SELL' && px <= existingTr.tp1);
-              const hitSl = (existingTr.direction === 'BUY' && px <= existingTr.sl) || (existingTr.direction === 'SELL' && px >= existingTr.sl);
-              let nextRes: 'ACTIVE' | 'TP1' | 'TP2' | 'SL' = existingTr.result;
-              if (hitTp2) nextRes = 'TP2';
-              else if (hitSl && existingTr.result === 'ACTIVE') nextRes = 'SL';
-              else if (hitTp1 && existingTr.result === 'ACTIVE') nextRes = 'TP1';
+          // Real-time check & update TP1 / TP2 / SL for ALL locked/active trades in the Sheet (Silver Bullet & TBS)
+          const lastBar = candles[candles.length - 1];
+          const barHigh = Math.max(px, Number(lastBar?.high || px));
+          const barLow = Math.min(px, Number(lastBar?.low || px));
+          for (const [trackKey, existingTr] of Array.from(activeSilverBulletTrades.entries())) {
+            if (existingTr.symbol !== symbol) continue;
+            if (existingTr.result === 'TP2' || existingTr.result === 'SL') continue;
+            const hitTp2 = (existingTr.direction === 'BUY' && barHigh >= existingTr.tp2) || (existingTr.direction === 'SELL' && barLow <= existingTr.tp2);
+            const hitTp1 = (existingTr.direction === 'BUY' && barHigh >= existingTr.tp1) || (existingTr.direction === 'SELL' && barLow <= existingTr.tp1);
+            const hitSl = (existingTr.direction === 'BUY' && barLow <= existingTr.sl) || (existingTr.direction === 'SELL' && barHigh >= existingTr.sl);
+            let nextRes: 'ACTIVE' | 'TP1' | 'TP2' | 'SL' = existingTr.result;
+            let exitPx = px;
+            if (hitTp2) { nextRes = 'TP2'; exitPx = existingTr.tp2; }
+            else if (hitSl && existingTr.result === 'ACTIVE') { nextRes = 'SL'; exitPx = existingTr.sl; }
+            else if (hitTp1 && existingTr.result === 'ACTIVE') { nextRes = 'TP1'; exitPx = existingTr.tp1; }
 
-              if (nextRes !== existingTr.result) {
-                existingTr.result = nextRes;
-                if (getSilverBulletSheetWebhookUrl()) {
-                  pushSilverBulletToGoogleSheet({
-                    tradeId: existingTr.tradeId,
-                    strategy: existingTr.strategy,
-                    symbol: existingTr.symbol,
-                    timeframe: existingTr.timeframe,
-                    session: existingTr.session,
-                    direction: existingTr.direction,
-                    orderType: existingTr.orderType,
-                    entry: existingTr.entry,
-                    stopLoss: existingTr.sl,
-                    tp1: existingTr.tp1,
-                    tp2: existingTr.tp2,
-                    risk: existingTr.risk,
-                    confidence: existingTr.confidence,
-                    result: nextRes,
-                    exitPrice: px,
-                    source: '24/7 Server Scanner',
-                    auto: true,
-                  }).catch(() => {});
-                }
-                if (nextRes === 'TP2' || nextRes === 'SL') {
-                  activeSilverBulletTrades.delete(trackKey);
-                }
+            if (nextRes !== existingTr.result) {
+              existingTr.result = nextRes;
+              if (getSilverBulletSheetWebhookUrl()) {
+                pushSilverBulletToGoogleSheet({
+                  tradeId: existingTr.tradeId,
+                  strategy: existingTr.strategy,
+                  symbol: existingTr.symbol,
+                  timeframe: existingTr.timeframe,
+                  session: existingTr.session,
+                  direction: existingTr.direction,
+                  orderType: existingTr.orderType,
+                  entry: existingTr.entry,
+                  stopLoss: existingTr.sl,
+                  tp1: existingTr.tp1,
+                  tp2: existingTr.tp2,
+                  risk: existingTr.risk,
+                  confidence: existingTr.confidence,
+                  result: nextRes,
+                  exitPrice: exitPx,
+                  source: '24/7 Real-Time Monitor',
+                  auto: true,
+                }).catch(() => {});
               }
+              if (nextRes === 'TP2' || nextRes === 'SL') {
+                activeSilverBulletTrades.delete(trackKey);
+              }
+              savePersistedSheetTrades();
             }
           }
 
@@ -1750,6 +1798,7 @@ async function runAutonomousTelegramScanner() {
                   confidence: Math.min(98, Math.round(sc.conf)),
                   result: 'ACTIVE',
                 });
+                savePersistedSheetTrades();
                 if (getSilverBulletSheetWebhookUrl()) {
                   pushSilverBulletToGoogleSheet({
                     tradeId,
