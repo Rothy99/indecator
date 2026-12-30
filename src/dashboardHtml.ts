@@ -334,8 +334,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     <!-- ========================================================================= -->
     <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
 
-      <!-- LEFT COLUMN: CHART & CONFLUENCE ANALYSIS (~65% WIDTH) -->
-      <div id="mainLeftColumn" class="xl:col-span-7 2xl:col-span-8 space-y-3.5 transition-all">
+      <!-- FULL-WIDTH CHART & STRATEGY DESK (100% WIDTH) -->
+      <div id="mainLeftColumn" class="xl:col-span-12 2xl:col-span-12 space-y-3.5 transition-all">
 
         <!-- 6-Timeframe Interactive Ribbon (Top of Chart) -->
         <div id="mtfEasyContainer" class="panel-clean rounded-xl p-2.5 sm:p-3 space-y-2 border border-slate-800/80">
@@ -678,8 +678,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
       </div>
 
-      <!-- RIGHT COLUMN: THE HERO EXECUTION TICKET (~35% WIDTH) -->
-      <div id="mainRightColumn" class="xl:col-span-5 2xl:col-span-4 space-y-3.5 transition-all">
+      <!-- RIGHT COLUMN: REMOVED / HIDDEN (Replaced by Strategy Tabs) -->
+      <div id="mainRightColumn" class="hidden xl:col-span-5 2xl:col-span-4 space-y-3.5 transition-all">
 
         <section id="heroBanner" class="panel rounded-xl p-3.5 sm:p-4 banner-wait transition-all space-y-3.5 border border-slate-800/90 shadow-lg">
           <!-- Execution Ticket Header -->
