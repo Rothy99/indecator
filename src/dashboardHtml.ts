@@ -2163,10 +2163,11 @@ TELEGRAM_MIN_SCORE=90</pre>
       const isWait = !isLong && !isShort;
       const risk = (entry && sl) ? Math.abs(entry - sl) : 0;
       const dist = (entry && px) ? (entry - px) : 0;
-      const lot500 = _calcRecLot(500, risk);
-      const lot1k = _calcRecLot(1000, risk);
-      const lot5k = _calcRecLot(5000, risk);
-      window.__stratEntries[key] = { strat: stratName, tf, dir, orderType, entry, sl, tp1, tp2, reason, recLot1k: lot1k };
+      const fixedLot = 0.10;
+      const slUsd = (risk * fixedLot * 100).toFixed(2);
+      const tp1Usd = (risk * 2 * fixedLot * 100).toFixed(2);
+      const tp2Usd = (risk * 3 * fixedLot * 100).toFixed(2);
+      window.__stratEntries[key] = { strat: stratName, tf, dir, orderType, entry, sl, tp1, tp2, reason, recLot: '0.10' };
 
       const borderCls = isLong ? 'border-emerald-500/45 bg-emerald-950/25' : (isShort ? 'border-rose-500/45 bg-rose-950/25' : 'border-amber-500/35 bg-slate-950/90');
       const dirBadgeCls = isLong ? 'bg-emerald-400 text-slate-950' : (isShort ? 'bg-rose-400 text-slate-950' : 'bg-amber-400 text-slate-950');
@@ -2191,7 +2192,7 @@ TELEGRAM_MIN_SCORE=90</pre>
             + '<div class="p-2 rounded-lg bg-sky-500/10 border border-sky-500/30"><div class="text-[9px] text-sky-300 font-bold">🚀 TP2 (1:3 • +$' + (risk * 3).toFixed(2) + ')</div><div class="text-sm font-black text-sky-200">' + _fmtPx(tp2) + '</div></div>'
             + '</div>'
             + '<div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">'
-            + '<span class="px-2 py-0.5 rounded bg-amber-400/10 border border-amber-400/30 text-[10px] font-black mono text-amber-200">⚖️ Rec. Lot (1% Risk): $500→' + lot500 + 'L • $1K→' + lot1k + 'L • $5K→' + lot5k + 'L</span>'
+            + '<span class="px-2 py-0.5 rounded bg-amber-400/10 border border-amber-400/30 text-[10px] font-black mono text-amber-200">⚖️ Rec. Lot: 0.10L (Fixed) • SL -$' + slUsd + ' / TP1 +$' + tp1Usd + ' / TP2 +$' + tp2Usd + '</span>'
             + '<span class="text-[10px] text-slate-400 mono">💡 ' + reason + '</span>'
             + '</div>')
         + '</div>';
@@ -2960,7 +2961,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
             const rDist = Number(t.risk || Math.abs(Number(t.entry || 0) - Number(t.sl || 0)));
             const lotBadge = (t.result === 'ACTIVE' || t.result === 'BE(SET)')
-              ? '<div class="px-2 py-1 rounded bg-amber-400/10 border border-amber-400/30 text-[10px] font-black text-amber-200">⚖️ Rec. Lot (1%): $500→' + _calcRecLot(500, rDist) + 'L • $1K→' + _calcRecLot(1000, rDist) + 'L • $5K→' + _calcRecLot(5000, rDist) + 'L</div>'
+              ? '<div class="px-2 py-1 rounded bg-amber-400/10 border border-amber-400/30 text-[10px] font-black text-amber-200">⚖️ Rec. Lot: 0.10L (Fixed) • SL -$' + (rDist * 10).toFixed(2) + ' / TP2 +$' + (rDist * 30).toFixed(2) + '</div>'
               : '';
 
             return '<div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800/90 space-y-2 mono">'
