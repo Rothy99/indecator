@@ -1186,6 +1186,144 @@ app.post('/api/telegram/strategy-alert', async (c: any) => {
   }
 });
 
+// Google Sheets Silver Bullet Logger (Manual + 24/7 Auto-Save via Google Apps Script Webhook)
+const silverBulletSheetCache = new Map<string, number>();
+const SILVER_BULLET_SHEET_COOLDOWN_MS = 30 * 60 * 1000;
+
+function getSilverBulletSheetWebhookUrl(customUrl?: string): string {
+  const fromClient = String(customUrl || '').trim();
+  if (fromClient && /^https:\/\/script\.google\.com\/macros\/s\//i.test(fromClient)) {
+    return fromClient;
+  }
+  return String(process.env.GOOGLE_SHEET_WEBHOOK_URL || process.env.SILVER_BULLET_SHEET_URL || '').trim();
+}
+
+function formatUtc7Now(): string {
+  const now = new Date(Date.now() + 7 * 3600 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())}`;
+}
+
+function getSilverBulletSessionUtc7(): string {
+  const h = new Date(Date.now() + 7 * 3600 * 1000).getUTCHours();
+  if (h === 8) return 'Asia Silver Bullet (08:00-09:00 UTC+7)';
+  if (h === 16) return 'London Silver Bullet (16:00-17:00 UTC+7)';
+  if (h === 22) return 'NY AM Silver Bullet (22:00-23:00 UTC+7)';
+  if (h === 3) return 'NY PM Silver Bullet (03:00-04:00 UTC+7)';
+  return 'Outside SB Window';
+}
+
+async function pushSilverBulletToGoogleSheet(payload: {
+  rows?: any[];
+  symbol?: string;
+  timeframe?: string;
+  session?: string;
+  direction?: string;
+  orderType?: string;
+  entry?: number;
+  stopLoss?: number;
+  tp1?: number;
+  tp2?: number;
+  risk?: number;
+  confidence?: number;
+  status?: string;
+  reason?: string;
+  source?: string;
+  auto?: boolean;
+  webhookUrl?: string;
+}) {
+  const webhookUrl = getSilverBulletSheetWebhookUrl(payload.webhookUrl);
+  if (!webhookUrl) {
+    return { success: false, skipped: true, error: 'Google Sheet Webhook URL not configured. Set ⚙️ Sheet URL or GOOGLE_SHEET_WEBHOOK_URL.' };
+  }
+
+  const rawRows = Array.isArray(payload.rows) && payload.rows.length > 0 ? payload.rows : [payload];
+  const now = Date.now();
+  const tsUtc7 = formatUtc7Now();
+  const defSession = getSilverBulletSessionUtc7();
+
+  const preparedRows: any[] = [];
+  for (const r of rawRows) {
+    const sym = String(r.symbol || payload.symbol || 'XAUUSD').toUpperCase();
+    const tf = String(r.timeframe || payload.timeframe || '15M').toUpperCase();
+    const dirRaw = String(r.direction || payload.direction || 'NO TRADE').toUpperCase();
+    const dir = dirRaw === 'LONG' ? 'BUY' : dirRaw === 'SHORT' ? 'SELL' : dirRaw;
+    const entry = Number(r.entry || 0);
+    const sl = Number(r.stopLoss || r.sl || 0);
+    const tp1 = Number(r.tp1 || 0);
+    const tp2 = Number(r.tp2 || 0);
+    const risk = r.risk != null ? Number(r.risk) : Math.abs(entry - sl);
+
+    if (payload.auto) {
+      const dedupeKey = `SB|${sym}|${tf}|${dir}`;
+      const last = silverBulletSheetCache.get(dedupeKey) || 0;
+      if (now - last < SILVER_BULLET_SHEET_COOLDOWN_MS) continue;
+      silverBulletSheetCache.set(dedupeKey, now);
+    }
+
+    preparedRows.push({
+      timestamp: r.timestamp || tsUtc7,
+      symbol: sym,
+      timeframe: tf,
+      session: r.session || payload.session || defSession,
+      direction: dir,
+      orderType: String(r.orderType || payload.orderType || 'LIMIT'),
+      entry: entry ? Number(entry.toFixed(2)) : 0,
+      stopLoss: sl ? Number(sl.toFixed(2)) : 0,
+      tp1: tp1 ? Number(tp1.toFixed(2)) : 0,
+      tp2: tp2 ? Number(tp2.toFixed(2)) : 0,
+      risk: risk ? Number(risk.toFixed(2)) : 0,
+      confidence: Math.round(Number(r.confidence ?? payload.confidence ?? 0)),
+      status: String(r.status || payload.status || (payload.auto ? 'AUTO-ACTIVATED' : 'MANUAL SAVE')),
+      reason: String(r.reason || payload.reason || ''),
+      source: String(r.source || payload.source || 'Silver Bullet (Mano)'),
+    });
+  }
+
+  if (preparedRows.length === 0) {
+    return { success: true, skipped: true, rowsInserted: 0, reason: 'Cooldown active' };
+  }
+
+  const resp = await fetch(webhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    redirect: 'follow',
+    body: JSON.stringify({ rows: preparedRows }),
+  });
+
+  const text = await resp.text();
+  let parsed: any = null;
+  try { parsed = JSON.parse(text); } catch { /* Apps Script may return HTML on auth error */ }
+
+  if (!resp.ok || (parsed && parsed.success === false)) {
+    return {
+      success: false,
+      error: (parsed && parsed.error) ? parsed.error : `HTTP ${resp.status}: Check Apps Script Web App access is set to "Anyone"`,
+    };
+  }
+
+  return {
+    success: true,
+    rowsInserted: parsed?.rowsInserted ?? preparedRows.length,
+    sheetName: parsed?.sheetName || 'Silver Bullet',
+  };
+}
+
+app.get('/api/sheets/silver-bullet/status', (c: any) => {
+  const configured = Boolean(getSilverBulletSheetWebhookUrl());
+  return c.json({ configured });
+});
+
+app.post('/api/sheets/silver-bullet', async (c: any) => {
+  try {
+    const body = await c.req.json();
+    const res = await pushSilverBulletToGoogleSheet(body || {});
+    return c.json(res, res.success || res.skipped ? 200 : 400);
+  } catch (err: any) {
+    return c.json({ success: false, error: err?.message || 'Failed to save to Google Sheet' }, 500);
+  }
+});
+
 // MT5 Real-Time Integration & Bridge Endpoints
 let latestAutoTraderStatus: any = {
   connected: false,
@@ -1545,6 +1683,60 @@ async function runAutonomousTelegramScanner() {
               conf: paConf,
               reason: `${paBull ? 'Price > 50 > 200 EMA' : 'Price < 50 < 200 EMA'} • RSI ${Number(analysis.indicators?.rsi14 || 50).toFixed(1)} • ${analysis.currentCandlePattern?.name || 'Candle'}`,
             });
+          }
+
+          // 6. Silver Bullet By Mano (Auto-log to Google Sheet + Telegram if >= 96%)
+          const sbSession = getSilverBulletSessionUtc7();
+          const sbInWin = !sbSession.startsWith('Outside');
+          const sbFvg: any = (sm?.fvgs || []).find((f: any) => !f.mitigated) || ict.activeFvgZone || null;
+          const sbBos = sm?.activeBos || null;
+          const sbBosDir: 'LONG' | 'SHORT' | null = sbBos
+            ? (sbBos.direction === 'BULLISH_BOS' ? 'LONG' : sbBos.direction === 'BEARISH_BOS' ? 'SHORT' : null)
+            : null;
+          const sbSigDir: 'LONG' | 'SHORT' | null = (analysis.signal === 'BUY' || analysis.signal === 'STRONG BUY')
+            ? 'LONG'
+            : ((analysis.signal === 'SELL' || analysis.signal === 'STRONG SELL') ? 'SHORT' : null);
+          const sbDir: 'LONG' | 'SHORT' | null = sbBosDir || sbSigDir;
+          if (sbDir && (sbBos || sbFvg)) {
+            const fvgTop = Number(sbFvg?.zoneHigh ?? sbFvg?.top ?? px);
+            const fvgBot = Number(sbFvg?.zoneLow ?? sbFvg?.bottom ?? px);
+            const sbEntry = sbFvg ? (fvgTop + fvgBot) / 2 : px;
+            const sbClose = Math.abs(sbEntry - px) <= Math.max(0.85, risk * 0.25);
+            const sbConf = Math.min(98, (sbInWin ? 35 : 18) + (sbBos ? 25 : 0) + (sbFvg ? 22 : 0) + (c5.passedCount >= 4 ? 16 : 8));
+            if (sbClose && sbConf >= 75) {
+              const sbSl = sbDir === 'LONG' ? px - risk : px + risk;
+              const sbTp1 = sbDir === 'LONG' ? px + risk * 2 : px - risk * 2;
+              const sbTp2 = sbDir === 'LONG' ? px + risk * 3 : px - risk * 3;
+              const sbOrderType = sbDir === 'LONG' ? 'BUY MARKET (SB FVG/BOS)' : 'SELL MARKET (SB FVG/BOS)';
+              const sbReason = `${sbSession} • ${sbBos ? sbBos.direction : 'Structure'} • ${sbFvg ? 'FVG CE' : 'Spot'}`;
+              stratChecks.push({
+                strategy: '🔫 Silver Bullet',
+                dir: sbDir,
+                orderType: sbOrderType,
+                entry: px,
+                conf: sbConf,
+                reason: sbReason,
+              });
+              if (getSilverBulletSheetWebhookUrl()) {
+                pushSilverBulletToGoogleSheet({
+                  symbol,
+                  timeframe: tf,
+                  session: sbSession,
+                  direction: sbDir,
+                  orderType: sbOrderType,
+                  entry: px,
+                  stopLoss: sbSl,
+                  tp1: sbTp1,
+                  tp2: sbTp2,
+                  risk,
+                  confidence: sbConf,
+                  status: 'AUTO-ACTIVATED',
+                  reason: sbReason,
+                  source: '24/7 Server Scanner',
+                  auto: true,
+                }).catch(() => {});
+              }
+            }
           }
 
           for (const sc of stratChecks) {

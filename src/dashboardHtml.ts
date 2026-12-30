@@ -2502,6 +2502,142 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     window.__stratActiveMap = {};
     window.__stratTgPushed = {};
+    window.__sbSheetPushed = {};
+    window.__sbServerSheetConfigured = false;
+    fetch('/api/sheets/silver-bullet/status').then(r => r.json()).then(j => {
+      if (j && j.configured) window.__sbServerSheetConfigured = true;
+    }).catch(() => {});
+
+    function _getSbSheetUrl() {
+      try { return String(localStorage.getItem('sbGoogleSheetUrl') || '').trim(); } catch { return ''; }
+    }
+    function _isSbAutoSheetOn() {
+      try { return localStorage.getItem('sbAutoSheet') !== '0'; } catch { return true; }
+    }
+    function configureSilverBulletSheetUrl() {
+      const cur = _getSbSheetUrl();
+      const url = window.prompt(
+        'Paste your Google Apps Script Web App URL (from google_sheets_silver_bullet.gs):\\nExample: https://script.google.com/macros/s/AKfycb.../exec',
+        cur
+      );
+      if (url === null) return;
+      const trimmed = String(url).trim();
+      try {
+        if (trimmed) localStorage.setItem('sbGoogleSheetUrl', trimmed);
+        else localStorage.removeItem('sbGoogleSheetUrl');
+      } catch {}
+      const msgEl = document.getElementById('sbSheetStatusMsg');
+      if (msgEl) msgEl.textContent = trimmed ? '✅ Sheet URL saved' : 'Cleared local Sheet URL';
+      if (window.__lastMtfPayload) renderStrategyTabs(window.__lastMtfPayload);
+    }
+    function toggleSilverBulletAutoSheet() {
+      const next = !_isSbAutoSheetOn();
+      try { localStorage.setItem('sbAutoSheet', next ? '1' : '0'); } catch {}
+      if (window.__lastMtfPayload) renderStrategyTabs(window.__lastMtfPayload);
+    }
+    async function saveSilverBulletToSheet(mode) {
+      const mtf = window.__lastMtfPayload;
+      if (!mtf || !mtf.timeframes) return;
+      const webhookUrl = _getSbSheetUrl();
+      if (!webhookUrl && !window.__sbServerSheetConfigured) {
+        configureSilverBulletSheetUrl();
+        if (!_getSbSheetUrl()) return;
+      }
+      const msgEl = document.getElementById('sbSheetStatusMsg');
+      const btnEl = document.getElementById('btnSbSaveSheet');
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '⏳ Saving...'; }
+      if (msgEl) msgEl.textContent = '';
+
+      const sym = typeof currentSymbol !== 'undefined' ? currentSymbol : 'XAUUSD';
+      const sbWin = _getSilverBulletWindowUtc7();
+      const activeTf = (typeof currentTimeframe !== 'undefined' && ['15m', '1h', '4h'].includes(currentTimeframe)) ? currentTimeframe : '15m';
+      const tfsToSave = mode === 'all' ? ['15m', '1h', '4h'] : [activeTf];
+      const rows = [];
+
+      for (const tf of tfsToSave) {
+        const d = mtf.timeframes[tf];
+        if (!d) continue;
+        const e = _computeStrategyEntry('silverbullet', tf, d);
+        if (!e || e.dir === 'NO_TRADE') continue;
+        const act = _resolveStrategyActivation('silverbullet_' + tf, d, e, '🔫 Silver Bullet', tf);
+        rows.push({
+          symbol: sym,
+          timeframe: tf.toUpperCase(),
+          session: sbWin.name,
+          direction: e.dir === 'LONG' ? 'BUY' : 'SELL',
+          orderType: act.orderType || e.orderType,
+          entry: act.entry || e.entry,
+          stopLoss: act.sl || e.sl,
+          tp1: act.tp1 || e.tp1,
+          tp2: act.tp2 || e.tp2,
+          risk: e.risk,
+          confidence: Math.round(e.conf || 0),
+          status: act.state || 'MANUAL SAVE',
+          reason: e.reason || '',
+          source: 'Web Indecator (Manual)',
+        });
+      }
+
+      if (rows.length === 0) {
+        if (msgEl) msgEl.textContent = '⚠️ No active Silver Bullet setup to save';
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = '📊 Save to Sheet'; }
+        return;
+      }
+
+      try {
+        const resp = await fetch('/api/sheets/silver-bullet', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rows, webhookUrl: _getSbSheetUrl(), auto: false }),
+        });
+        const json = await resp.json();
+        if (json && json.success) {
+          if (msgEl) msgEl.textContent = '✅ Inserted ' + (json.rowsInserted || rows.length) + ' row(s) to Google Sheet';
+        } else {
+          if (msgEl) msgEl.textContent = '❌ ' + ((json && json.error) || 'Failed to save');
+        }
+      } catch (err) {
+        if (msgEl) msgEl.textContent = '❌ Network error';
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = '📊 Save to Sheet'; }
+      }
+    }
+    function _autoPushSilverBulletToSheet(rowKey, tf, e, act) {
+      if (!_isSbAutoSheetOn()) return;
+      if (!act || !e || e.dir === 'NO_TRADE') return;
+      if (!['15m', '1h', '4h'].includes(String(tf || '').toLowerCase())) return;
+      const webhookUrl = _getSbSheetUrl();
+      if (!webhookUrl && !window.__sbServerSheetConfigured) return;
+
+      const pushKey = rowKey + '_' + act.dir;
+      const last = window.__sbSheetPushed[pushKey] || 0;
+      if (Date.now() - last < 30 * 60 * 1000) return;
+      window.__sbSheetPushed[pushKey] = Date.now();
+
+      const sbWin = _getSilverBulletWindowUtc7();
+      fetch('/api/sheets/silver-bullet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: typeof currentSymbol !== 'undefined' ? currentSymbol : 'XAUUSD',
+          timeframe: String(tf).toUpperCase(),
+          session: sbWin.name,
+          direction: act.dir === 'LONG' ? 'BUY' : 'SELL',
+          orderType: act.orderType || e.orderType,
+          entry: act.entry,
+          stopLoss: act.sl,
+          tp1: act.tp1,
+          tp2: act.tp2,
+          risk: e.risk,
+          confidence: Math.round(e.conf || 0),
+          status: 'AUTO-ACTIVATED',
+          reason: e.reason || '',
+          source: 'Web Indecator (Auto)',
+          webhookUrl,
+          auto: true,
+        }),
+      }).catch(() => {});
+    }
 
     function _pushStrategyActiveToTelegram(rowKey, stratName, tf, d, e, act) {
       if (!act || !d || !e || e.dir === 'NO_TRADE') return;
@@ -2552,6 +2688,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         act = { dir: e.dir, entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2, orderType: filledTag, at: Date.now() };
         window.__stratActiveMap[rowKey] = act;
         if (stratName && tf) _pushStrategyActiveToTelegram(rowKey, stratName, tf, d, e, act);
+        if (String(rowKey || '').startsWith('silverbullet_') && tf) _autoPushSilverBulletToSheet(rowKey, tf, e, act);
       }
 
       if (!act) {
@@ -3128,14 +3265,21 @@ TELEGRAM_MIN_SCORE=90</pre>
         const sbEntryCard = sbTop
           ? _buildStrategyEntryCard('silverbullet', '🔫 Silver Bullet (Mano)', activeTf, px, sbTop.dir, sbTop.orderType, sbTop.entry, sbTop.sl, sbTop.tp1, sbTop.tp2, sbTop.conf, sbTop.reason)
           : '';
+        const sbHasSheet = Boolean(_getSbSheetUrl() || window.__sbServerSheetConfigured);
+        const sbAutoOn = _isSbAutoSheetOn();
         sbEl.innerHTML = ''
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
           + '<div class="flex items-center gap-2 flex-wrap">'
           + '<span class="px-2 py-0.5 rounded bg-slate-200 text-slate-950 font-black text-[10px] mono uppercase">🔫 SILVER BULLET BY MANO</span>'
           + '<span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + sbWin.cls + '">' + sbWin.name + '</span>'
-          + '<span class="text-[10px] text-slate-400 mono hidden md:inline">Asia 08-09 • LDN 16-17 • NY AM 22-23 • NY PM 03-04</span>'
+          + '<span class="text-[10px] text-slate-400 mono hidden lg:inline">Asia 08-09 • LDN 16-17 • NY AM 22-23 • NY PM 03-04</span>'
           + '</div>'
-          + tfBar + '</div>'
+          + '<div class="flex items-center gap-1.5 flex-wrap">'
+          + '<button id="btnSbSaveSheet" onclick="saveSilverBulletToSheet(\\'all\\')" class="px-2.5 py-1 rounded text-[10px] font-black mono bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 transition-colors">📊 Save to Sheet</button>'
+          + '<button onclick="toggleSilverBulletAutoSheet()" class="px-2 py-1 rounded text-[10px] font-bold mono border transition-colors ' + (sbAutoOn ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40' : 'bg-slate-900 text-slate-400 border-slate-700') + '">' + (sbAutoOn ? '⚡ Auto-Save: ON' : 'Auto-Save: OFF') + '</button>'
+          + '<button onclick="configureSilverBulletSheetUrl()" class="px-2 py-1 rounded text-[10px] font-bold mono border transition-colors ' + (sbHasSheet ? 'bg-emerald-950/60 text-emerald-300 border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border-amber-500/40') + '">' + (sbHasSheet ? '⚙️ Sheet Connected' : '⚙️ Set Sheet URL') + '</button>'
+          + '<span id="sbSheetStatusMsg" class="text-[10px] mono text-emerald-300"></span>'
+          + tfBar + '</div></div>'
           + sbEntryCard
           + _buildStrategyEntryListTable('silverbullet', '🔫 Silver Bullet', mtf, activeTf);
       }
