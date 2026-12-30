@@ -899,6 +899,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <button id="btnViewTbs" onclick="setMtfView('tbs')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-cyan-300 hover:text-white transition">
               📐 TBS
             </button>
+            <button id="btnViewSilverbullet" onclick="setMtfView('silverbullet')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-slate-200 hover:text-white transition">
+              🔫 Silver Bullet
+            </button>
             <button id="btnViewSmc" onclick="setMtfView('smc')" class="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-md text-xs font-bold text-slate-400 hover:text-white transition">
               🏛️ SMC
             </button>
@@ -943,6 +946,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       <!-- STRATEGY TAB 1B: 📐 TBS (Trend, Break of Structure & Supply/Demand Top-Down Workflow) -->
       <div id="tabTbsContainer" class="space-y-3.5 hidden">
         <div class="text-xs text-slate-400 mono py-3">Loading live TBS (Trend, BOS &amp; Supply/Demand) analysis...</div>
+      </div>
+
+      <!-- STRATEGY TAB 1C: 🔫 SILVER BULLET BY MANO (UTC+7 SB Sessions + BOS/CHoCH + EQH/EQL + FVG) -->
+      <div id="tabSilverbulletContainer" class="space-y-3.5 hidden">
+        <div class="text-xs text-slate-400 mono py-3">Loading live Silver Bullet (Mano) analysis...</div>
       </div>
 
       <!-- STRATEGY TAB 2: 🏛️ SMC (BOS/CHoCH Structure + Order Blocks + Breakers + FVG + BSL/SSL Liquidity) -->
@@ -2053,13 +2061,13 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     try {
       const savedMode = localStorage.getItem('indecator_view_mode');
-      if (savedMode && ['activated', 'entrytable', 'ict', 'snr', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(savedMode)) {
+      if (savedMode && ['activated', 'entrytable', 'ict', 'snr', 'tbs', 'silverbullet', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(savedMode)) {
         mtfViewMode = savedMode;
       }
     } catch {}
 
     function setMtfView(mode) {
-      if (!['activated', 'entrytable', 'ict', 'snr', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(mode)) {
+      if (!['activated', 'entrytable', 'ict', 'snr', 'tbs', 'silverbullet', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'].includes(mode)) {
         mode = 'ict';
       }
       mtfViewMode = mode;
@@ -2070,6 +2078,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         ict: document.getElementById('tabIctContainer'),
         snr: document.getElementById('tabSnrContainer'),
         tbs: document.getElementById('tabTbsContainer'),
+        silverbullet: document.getElementById('tabSilverbulletContainer'),
         smc: document.getElementById('tabSmcContainer'),
         orderflow: document.getElementById('tabOrderflowContainer'),
         heatmap: document.getElementById('tabHeatmapContainer'),
@@ -2082,6 +2091,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         ict: document.getElementById('btnViewIct'),
         snr: document.getElementById('btnViewSnr'),
         tbs: document.getElementById('btnViewTbs'),
+        silverbullet: document.getElementById('btnViewSilverbullet'),
         smc: document.getElementById('btnViewSmc'),
         orderflow: document.getElementById('btnViewOrderflow'),
         heatmap: document.getElementById('btnViewHeatmap'),
@@ -2105,9 +2115,9 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       if (window.__lastMtfPayload) {
         if (mode === 'heatmap') renderHeatmapTab(window.__lastMtfPayload);
-        else if (['activated', 'entrytable', 'ict', 'snr', 'tbs', 'smc', 'orderflow', 'priceaction'].includes(mode)) renderStrategyTabs(window.__lastMtfPayload);
+        else if (['activated', 'entrytable', 'ict', 'snr', 'tbs', 'silverbullet', 'smc', 'orderflow', 'priceaction'].includes(mode)) renderStrategyTabs(window.__lastMtfPayload);
       }
-      if (['ict', 'snr', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction'].includes(mode)) {
+      if (['ict', 'snr', 'tbs', 'silverbullet', 'smc', 'orderflow', 'heatmap', 'priceaction'].includes(mode)) {
         window.__activeChartStrategy = mode;
         try { syncChartToActiveStrategy(); } catch (e) {}
       }
@@ -2163,6 +2173,19 @@ TELEGRAM_MIN_SCORE=90</pre>
             + '</div>'
             + '<div class="text-[10px] text-slate-400 mono">💡 ' + reason + '</div>')
         + '</div>';
+    }
+
+    function _getSilverBulletWindowUtc7() {
+      const now = new Date();
+      const h = (now.getUTCHours() + 7) % 24;
+      const m = now.getUTCMinutes();
+      if (h === 8)  return { active: true,  name: 'Asia Silver Bullet (08:00–09:00 UTC+7)',       cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' };
+      if (h === 16) return { active: true,  name: 'London Silver Bullet (16:00–17:00 UTC+7)',     cls: 'bg-amber-400/20 text-amber-300 border-amber-400/40' };
+      if (h === 22) return { active: true,  name: 'NY AM Silver Bullet (22:00–23:00 UTC+7)',      cls: 'bg-rose-500/20 text-rose-300 border-rose-500/40' };
+      if (h === 3)  return { active: true,  name: 'NY PM Silver Bullet (03:00–04:00 UTC+7)',      cls: 'bg-slate-600/30 text-slate-200 border-slate-500/50' };
+      const nextH = [3, 8, 16, 22].find((x) => x > h) ?? 3;
+      const nextLbl = nextH === 3 ? 'NY PM 03:00' : (nextH === 8 ? 'Asia 08:00' : (nextH === 16 ? 'London 16:00' : 'NY AM 22:00'));
+      return { active: false, name: 'Next SB: ' + nextLbl + ' UTC+7 (' + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ')', cls: 'bg-slate-900 text-slate-400 border-slate-700' };
     }
 
     function _computeStrategyEntry(stratKey, tf, d) {
@@ -2345,6 +2368,36 @@ TELEGRAM_MIN_SCORE=90</pre>
           ? Math.min(96, 56 + (m15Swp ? 12 : 0) + (bosOk ? 14 : 0) + (paOk ? 10 : 0) + ((demZone > 0 && supZone > 0) ? 4 : 0))
           : 42;
         reason = 'H4:' + h4Bias + ' / H1:' + h1Bias + ' • ' + (m15Swp ? 'Sweep✓' : 'Wait Sweep') + ' • ' + (bosOk ? 'M15 BOS✓' : 'Wait BOS') + ' • ' + (paOk ? 'Retest✓' : 'Wait Retest');
+      } else if (stratKey === 'silverbullet') {
+        // SILVER BULLET BY MANO — UTC+7 SB Sessions + Internal/Swing BOS/CHoCH + EQH/EQL + FVG CE 50%
+        const sbWin = _getSilverBulletWindowUtc7();
+        const bos = sm.activeBos || null;
+        const hasStruct = !!(bos && bos.confirmed) || (sm.mssList || []).length > 0 || (sm.bosList || []).length > 0;
+        const fvg = ict.activeFvgZone || null;
+        const hasSwp = (sm.sweeps || []).length > 0 || !!(liq && liq.sweptLevel);
+        const structStr = String(ict.marketStructure || '');
+        const bullFvg = fvg && fvg.type === 'BULLISH FVG';
+        const bearFvg = fvg && fvg.type === 'BEARISH FVG';
+        const maxLim = tf === '1h' ? 3.2 : (tf === '4h' ? 4.8 : 2.0);
+
+        if (!hasStruct && !fvg) {
+          dir = 'NO_TRADE';
+          orderType = 'NO TRADE (WAIT BOS/CHoCH + FVG)';
+          conf = 40;
+        } else if (bullFvg || (structStr.includes('UPTREND') && !bearFvg)) {
+          dir = 'LONG';
+          const ce = bullFvg ? (Number(fvg.top) + Number(fvg.bottom)) / 2 : (px - maxLim * 0.45);
+          entry = ce <= px ? Math.max(ce, px - maxLim) : px;
+          orderType = Math.abs(entry - px) <= 0.55 ? 'BUY MARKET (SB FVG+BOS)' : 'BUY LIMIT (SB FVG CE 50%)';
+          conf = Math.min(98, 60 + (sbWin.active ? 14 : 4) + (hasStruct ? 10 : 0) + (bullFvg ? 8 : 0) + (hasSwp ? 6 : 0));
+        } else {
+          dir = 'SHORT';
+          const ce = bearFvg ? (Number(fvg.top) + Number(fvg.bottom)) / 2 : (px + maxLim * 0.45);
+          entry = ce >= px ? Math.min(ce, px + maxLim) : px;
+          orderType = Math.abs(entry - px) <= 0.55 ? 'SELL MARKET (SB FVG+BOS)' : 'SELL LIMIT (SB FVG CE 50%)';
+          conf = Math.min(98, 60 + (sbWin.active ? 14 : 4) + (hasStruct ? 10 : 0) + (bearFvg ? 8 : 0) + (hasSwp ? 6 : 0));
+        }
+        reason = (sbWin.active ? '🔥 IN SB WINDOW' : sbWin.name) + ' • ' + (hasStruct ? 'BOS/CHoCH✓' : 'Wait Struct') + ' • ' + (fvg ? fvg.type : 'No FVG') + ' • ' + (hasSwp ? 'EQH/EQL Sweep✓' : 'Watching Liq');
       } else if (stratKey === 'smc') {
         const bos = sm.activeBos || null;
         const cisd = sm.activeCisd || null;
@@ -2532,6 +2585,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         ['ict', '🎯 ICT', 'bg-amber-400/15 text-amber-300 border-amber-400/35'],
         ['snr', '🧱 SNR', 'bg-rose-400/15 text-rose-300 border-rose-400/35'],
         ['tbs', '📐 TBS', 'bg-cyan-400/15 text-cyan-300 border-cyan-400/35'],
+        ['silverbullet', '🔫 Silver Bullet', 'bg-slate-200/15 text-slate-200 border-slate-400/40'],
         ['smc', '🏛️ SMC', 'bg-sky-400/15 text-sky-300 border-sky-400/35'],
         ['orderflow', '🌊 Order Flow', 'bg-emerald-400/15 text-emerald-300 border-emerald-400/35'],
         ['heatmap', '🔥 Heatmap', 'bg-orange-400/15 text-orange-300 border-orange-400/35'],
@@ -2615,6 +2669,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         ['ict', 'btnViewIct', '🎯 ICT'],
         ['snr', 'btnViewSnr', '🧱 SNR'],
         ['tbs', 'btnViewTbs', '📐 TBS'],
+        ['silverbullet', 'btnViewSilverbullet', '🔫 Silver Bullet'],
         ['smc', 'btnViewSmc', '🏛️ SMC'],
         ['orderflow', 'btnViewOrderflow', '🌊 Order Flow'],
         ['heatmap', 'btnViewHeatmap', '🔥 Heatmap'],
@@ -2736,6 +2791,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         ['ict', '🎯 ICT', 'bg-amber-400/15 text-amber-300 border-amber-400/35'],
         ['snr', '🧱 SNR', 'bg-rose-400/15 text-rose-300 border-rose-400/35'],
         ['tbs', '📐 TBS', 'bg-cyan-400/15 text-cyan-300 border-cyan-400/35'],
+        ['silverbullet', '🔫 Silver Bullet', 'bg-slate-200/15 text-slate-200 border-slate-400/40'],
         ['smc', '🏛️ SMC', 'bg-sky-400/15 text-sky-300 border-sky-400/35'],
         ['orderflow', '🌊 Order Flow', 'bg-emerald-400/15 text-emerald-300 border-emerald-400/35'],
         ['heatmap', '🔥 Heatmap', 'bg-orange-400/15 text-orange-300 border-orange-400/35'],
@@ -3062,6 +3118,26 @@ TELEGRAM_MIN_SCORE=90</pre>
           + tfBar + '</div>'
           + tbsEntryCard
           + _buildStrategyEntryListTable('tbs', '📐 TBS (Trend + BOS + S/D)', mtf, activeTf);
+      }
+
+      // 1C. 🔫 SILVER BULLET BY MANO TAB
+      const sbEl = document.getElementById('tabSilverbulletContainer');
+      if (sbEl) {
+        const sbWin = _getSilverBulletWindowUtc7();
+        const sbTop = _computeStrategyEntry('silverbullet', activeTf, r);
+        const sbEntryCard = sbTop
+          ? _buildStrategyEntryCard('silverbullet', '🔫 Silver Bullet (Mano)', activeTf, px, sbTop.dir, sbTop.orderType, sbTop.entry, sbTop.sl, sbTop.tp1, sbTop.tp2, sbTop.conf, sbTop.reason)
+          : '';
+        sbEl.innerHTML = ''
+          + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
+          + '<div class="flex items-center gap-2 flex-wrap">'
+          + '<span class="px-2 py-0.5 rounded bg-slate-200 text-slate-950 font-black text-[10px] mono uppercase">🔫 SILVER BULLET BY MANO</span>'
+          + '<span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + sbWin.cls + '">' + sbWin.name + '</span>'
+          + '<span class="text-[10px] text-slate-400 mono hidden md:inline">Asia 08-09 • LDN 16-17 • NY AM 22-23 • NY PM 03-04</span>'
+          + '</div>'
+          + tfBar + '</div>'
+          + sbEntryCard
+          + _buildStrategyEntryListTable('silverbullet', '🔫 Silver Bullet', mtf, activeTf);
       }
 
       // 2. 🏛️ SMC (SMART MONEY CONCEPTS) TAB
@@ -4672,6 +4748,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         ict:         { label: '🎯 ICT (Institutional)', cls: 'bg-amber-400 text-slate-950' },
         snr:         { label: '🧱 SNR (Support & Resist)', cls: 'bg-rose-400 text-slate-950' },
         tbs:         { label: '📐 TBS (Trend+BOS+S/D)', cls: 'bg-cyan-400 text-slate-950' },
+        silverbullet:{ label: '🔫 Silver Bullet (Mano)', cls: 'bg-slate-200 text-slate-950' },
         smc:         { label: '🏛️ SMC (Smart Money)', cls: 'bg-sky-400 text-slate-950' },
         orderflow:   { label: '🌊 Order Flow',       cls: 'bg-emerald-400 text-slate-950' },
         heatmap:     { label: '🔥 Liquidity Heatmap', cls: 'bg-orange-400 text-slate-950' },
@@ -4738,6 +4815,12 @@ TELEGRAM_MIN_SCORE=90</pre>
         _addStratLine(h1Liq.majorResistance, 'rgba(251,113,133,0.85)', 'TBS H1 SUPPLY $' + Number(h1Liq.majorResistance || 0).toFixed(2), LightweightCharts.LineStyle.Solid, 1);
         _addStratLine(h1Liq.majorSupport, 'rgba(52,211,153,0.85)', 'TBS H1 DEMAND $' + Number(h1Liq.majorSupport || 0).toFixed(2), LightweightCharts.LineStyle.Solid, 1);
         if (sm.activeBos && sm.activeBos.brokenLevel) _addStratLine(sm.activeBos.brokenLevel, '#22d3ee', '📐 TBS BOS $' + Number(sm.activeBos.brokenLevel).toFixed(2), LightweightCharts.LineStyle.Dashed, 1);
+      } else if (strat === 'silverbullet') {
+        if (ict.activeFvgZone) _addStratLine((ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2, '#089981', '🔫 SB FVG CE 50%', LightweightCharts.LineStyle.Dashed, 2);
+        _addStratLine(ict.lastSwingHigh, '#f23645', 'STRONG/WEAK HI', LightweightCharts.LineStyle.Solid, 1);
+        _addStratLine(ict.lastSwingLow, '#089981', 'STRONG/WEAK LO', LightweightCharts.LineStyle.Solid, 1);
+        _addStratLine(liq.pdh, 'rgba(148,163,184,0.65)', 'PDH', LightweightCharts.LineStyle.Dotted, 1);
+        _addStratLine(liq.pdl, 'rgba(148,163,184,0.65)', 'PDL', LightweightCharts.LineStyle.Dotted, 1);
       } else if (strat === 'smc') {
         if (ict.activeOrderBlock) _addStratLine((ict.activeOrderBlock.top + ict.activeOrderBlock.bottom) / 2, '#a855f7', '🏛️ SMC OB', LightweightCharts.LineStyle.Solid, 1);
         if (ict.activeFvgZone) _addStratLine((ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2, '#38bdf8', '🏛️ SMC FVG', LightweightCharts.LineStyle.Dotted, 1);
@@ -9391,7 +9474,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         togglePriceLines();
       } else if (key === 'T') {
         e.preventDefault();
-        const modes = ['activated', 'entrytable', 'ict', 'snr', 'tbs', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'];
+        const modes = ['activated', 'entrytable', 'ict', 'snr', 'tbs', 'silverbullet', 'smc', 'orderflow', 'heatmap', 'priceaction', 'journal'];
         const nextIdx = (modes.indexOf(mtfViewMode) + 1) % modes.length;
         setMtfView(modes[nextIdx]);
         showToast('📑 Tab: ' + modes[nextIdx].toUpperCase());

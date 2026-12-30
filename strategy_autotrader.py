@@ -54,7 +54,8 @@ ANY_ACCOUNT = "--any-account" in sys.argv
 STRATEGIES = [
     {"key": "ict",         "name": "ICT",        "tag": "ICT", "magic": 992701},
     {"key": "snr",         "name": "SNR",        "tag": "SNR", "magic": 992707},
-    {"key": "tbs",         "name": "GoldTBS",    "tag": "TBS", "magic": 992706},
+    {"key": "tbs",          "name": "GoldTBS",      "tag": "TBS", "magic": 992706},
+    {"key": "silverbullet", "name": "SilverBullet", "tag": "SB",  "magic": 992708},
     {"key": "smc",         "name": "SMC",        "tag": "SMC", "magic": 992702},
     {"key": "orderflow",   "name": "OrderFlow",  "tag": "OF",  "magic": 992703},
     {"key": "heatmap",     "name": "Heatmap",    "tag": "HM",  "magic": 992704},
@@ -307,6 +308,20 @@ def compute_strategy_signal(strat_key, tf, d, live_px, mtf_all=None):
         entry = px
         conf = 96.0
         reason = f"H4+H1 {direction} • M15 Sweep+BOS+Retest({m15_pat.get('name', 'Candle')})"
+
+    elif strat_key == "silverbullet":
+        kh_h = (datetime.datetime.now(datetime.timezone.utc).hour + 7) % 24
+        in_sb = kh_h in (3, 8, 16, 22)
+        has_struct = bool((sm.get("activeBos") or {}).get("confirmed") or (sm.get("mssList") or []) or (sm.get("bosList") or []))
+        fvg = ict.get("activeFvgZone") or {}
+        has_swp = bool((sm.get("sweeps") or []) or liq.get("sweptLevel"))
+        if not (has_struct or fvg):
+            return None
+        is_bull = (fvg.get("type") == "BULLISH FVG") or ("UPTREND" in str(ict.get("marketStructure") or "") and fvg.get("type") != "BEARISH FVG")
+        direction = "LONG" if is_bull else "SHORT"
+        entry = (float(fvg["top"]) + float(fvg["bottom"])) / 2.0 if fvg.get("top") else px
+        conf = min(98.0, 60.0 + (14.0 if in_sb else 4.0) + (10.0 if has_struct else 0.0) + (8.0 if fvg else 0.0) + (6.0 if has_swp else 0.0))
+        reason = f"{'IN SB' if in_sb else 'OFF SB'} • {'BOS/CHoCH✓' if has_struct else 'Wait'} • {fvg.get('type', 'No FVG')}"
 
     elif strat_key == "smc":
         bos = sm.get("activeBos") or {}

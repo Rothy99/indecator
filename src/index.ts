@@ -457,6 +457,7 @@ app.get('/api/strategies', async (c: any) => {
       { id: 'ict',           magic: 992701, key: 'ict' },
       { id: 'snr',           magic: 992707, key: 'snr' },
       { id: 'gold_tbs',      magic: 992706, key: 'tbs' },
+      { id: 'silver_bullet', magic: 992708, key: 'silverbullet' },
       { id: 'smc',           magic: 992702, key: 'smc' },
       { id: 'order_flow',    magic: 992703, key: 'orderflow' },
       { id: 'heatmap',       magic: 992704, key: 'heatmap' },
@@ -546,6 +547,20 @@ app.get('/api/strategies', async (c: any) => {
             entryType = m15Bos && m15Swp && m15Dir === 'BEARISH' ? 'MARKET' : 'LIMIT';
             entryPrice = entryType === 'MARKET' ? px : Number(d1h.liquidityLevels?.majorResistance || px);
             confidence = Math.min(95, 58 + (m15Swp ? 12 : 0) + (m15Bos ? 14 : 0) + (m15Dir === 'BEARISH' ? 10 : 0));
+          }
+        } else if (s.key === 'silverbullet') {
+          const khH = (new Date().getUTCHours() + 7) % 24;
+          const inSb = khH === 8 || khH === 16 || khH === 22 || khH === 3;
+          const hasStruct = Boolean(sm.activeBos?.confirmed || (sm.mssList || []).length > 0 || (sm.bosList || []).length > 0);
+          const fvg = ict.activeFvgZone;
+          const hasSwp = Boolean((sm.sweeps || []).length > 0 || liq.sweptLevel);
+          if (hasStruct || fvg) {
+            const isBull = fvg?.type === 'BULLISH FVG' || (String(ict.marketStructure || '').includes('UPTREND') && fvg?.type !== 'BEARISH FVG');
+            direction = isBull ? 'BUY' : 'SELL';
+            const ce = fvg ? (fvg.top + fvg.bottom) / 2 : px;
+            entryPrice = ce;
+            entryType = Math.abs(ce - px) <= 0.55 ? 'MARKET' : 'LIMIT';
+            confidence = Math.min(98, 60 + (inSb ? 14 : 4) + (hasStruct ? 10 : 0) + (fvg ? 8 : 0) + (hasSwp ? 6 : 0));
           }
         } else if (s.key === 'smc') {
           const obCnt = (sm.orderBlocks || []).length;
