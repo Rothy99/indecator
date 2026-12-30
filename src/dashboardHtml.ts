@@ -2545,7 +2545,17 @@ TELEGRAM_MIN_SCORE=90</pre>
     function _saveSbJournal(arr) {
       try { localStorage.setItem('sbTradeJournal', JSON.stringify(arr.slice(-200))); } catch {}
     }
-    function _recordSbJournalTrade(tradeId, tf, dir, entry, sl, tp1, tp2, result) {
+    function _isSheetTrackedRowKey(rowKey) {
+      const rk = String(rowKey || '');
+      return rk.startsWith('silverbullet_') || rk.startsWith('ict_') || rk.startsWith('tbs_');
+    }
+    function _sheetStrategyFromRowKey(rowKey) {
+      const rk = String(rowKey || '');
+      if (rk.startsWith('ict_')) return { name: 'ICT', prefix: 'ICT' };
+      if (rk.startsWith('tbs_')) return { name: 'TBS', prefix: 'TBS' };
+      return { name: 'Silver Bullet', prefix: 'SB' };
+    }
+    function _recordSbJournalTrade(tradeId, strategy, tf, dir, entry, sl, tp1, tp2, result) {
       const list = _loadSbJournal();
       const idx = list.findIndex(x => x.tradeId === tradeId);
       if (idx >= 0) {
@@ -2555,7 +2565,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         list[idx].result = result;
         list[idx].updatedAt = Date.now();
       } else {
-        list.push({ tradeId, tf, dir, entry, sl, tp1, tp2, result, createdAt: Date.now() });
+        list.push({ tradeId, strategy: strategy || 'Silver Bullet', tf, dir, entry, sl, tp1, tp2, result, createdAt: Date.now() });
       }
       _saveSbJournal(list);
     }
@@ -2590,38 +2600,46 @@ TELEGRAM_MIN_SCORE=90</pre>
       const sym = typeof currentSymbol !== 'undefined' ? currentSymbol : 'XAUUSD';
       const sbWin = _getSilverBulletWindowUtc7();
       const tfsToSave = mode === 'all' ? ['15m', '1h', '4h'] : [currentTimeframe || '15m'];
+      const sheetStrats = [
+        { key: 'silverbullet', label: '🔫 Silver Bullet', name: 'Silver Bullet', prefix: 'SB' },
+        { key: 'ict',          label: '🎯 ICT',           name: 'ICT',           prefix: 'ICT' },
+        { key: 'tbs',          label: '📐 TBS',           name: 'TBS',           prefix: 'TBS' },
+      ];
       const rows = [];
 
-      for (const tf of tfsToSave) {
-        const d = mtf.timeframes[tf];
-        if (!d) continue;
-        const e = _computeStrategyEntry('silverbullet', tf, d);
-        if (!e || e.dir === 'NO_TRADE') continue;
-        const rowKey = 'silverbullet_' + tf;
-        const act = _resolveStrategyActivation(rowKey, d, e, '🔫 Silver Bullet', tf);
-        // Only insert ACTIVATED / TP1 / TP2 / SL trades (never unactivated WAITING setups)
-        if (!act || act.state === 'WAITING' || act.state === 'NO_TRADE') continue;
-        const resLabel = act.state === 'TP2_HIT' ? 'TP2' : (act.state === 'TP1_HIT' ? 'TP1' : (act.state === 'SL_HIT' ? 'SL' : 'ACTIVE'));
-        const mapEntry = window.__stratActiveMap[rowKey];
-        const tradeId = (mapEntry && mapEntry.tradeId) || ('SB-' + tf.toUpperCase() + '-' + (e.dir === 'LONG' ? 'BUY' : 'SELL') + '-' + Date.now());
-        rows.push({
-          tradeId,
-          symbol: sym,
-          timeframe: tf.toUpperCase(),
-          session: sbWin.name,
-          direction: e.dir === 'LONG' ? 'BUY' : 'SELL',
-          orderType: act.orderType || e.orderType,
-          entry: act.entry || e.entry,
-          stopLoss: act.sl || e.sl,
-          tp1: act.tp1 || e.tp1,
-          tp2: act.tp2 || e.tp2,
-          risk: e.risk,
-          confidence: Math.round(e.conf || 0),
-          result: resLabel,
-          exitPrice: resLabel !== 'ACTIVE' ? e.px : '',
-          reason: e.reason || '',
-          source: 'Web Indecator (Manual)',
-        });
+      for (const st of sheetStrats) {
+        for (const tf of tfsToSave) {
+          const d = mtf.timeframes[tf];
+          if (!d) continue;
+          const e = _computeStrategyEntry(st.key, tf, d);
+          if (!e || e.dir === 'NO_TRADE') continue;
+          const rowKey = st.key + '_' + tf;
+          const act = _resolveStrategyActivation(rowKey, d, e, st.label, tf);
+          // Only insert ACTIVATED / TP1 / TP2 / SL trades (never unactivated WAITING setups)
+          if (!act || act.state === 'WAITING' || act.state === 'NO_TRADE') continue;
+          const resLabel = act.state === 'TP2_HIT' ? 'TP2' : (act.state === 'TP1_HIT' ? 'TP1' : (act.state === 'SL_HIT' ? 'SL' : 'ACTIVE'));
+          const mapEntry = window.__stratActiveMap[rowKey];
+          const tradeId = (mapEntry && mapEntry.tradeId) || (st.prefix + '-' + tf.toUpperCase() + '-' + (e.dir === 'LONG' ? 'BUY' : 'SELL') + '-' + Date.now());
+          rows.push({
+            tradeId,
+            strategy: st.name,
+            symbol: sym,
+            timeframe: tf.toUpperCase(),
+            session: sbWin.name,
+            direction: e.dir === 'LONG' ? 'BUY' : 'SELL',
+            orderType: act.orderType || e.orderType,
+            entry: act.entry || e.entry,
+            stopLoss: act.sl || e.sl,
+            tp1: act.tp1 || e.tp1,
+            tp2: act.tp2 || e.tp2,
+            risk: e.risk,
+            confidence: Math.round(e.conf || 0),
+            result: resLabel,
+            exitPrice: resLabel !== 'ACTIVE' ? e.px : '',
+            reason: e.reason || '',
+            source: 'Web Indecator (Manual)',
+          });
+        }
       }
 
       if (rows.length === 0) {
@@ -2650,15 +2668,17 @@ TELEGRAM_MIN_SCORE=90</pre>
     }
     function _syncSilverBulletLifecycleToSheet(rowKey, tf, e, act, resultLabel, exitPx) {
       if (!act || !e || e.dir === 'NO_TRADE') return;
+      if (!_isSheetTrackedRowKey(rowKey)) return;
       if (!['15m', '1h', '4h'].includes(String(tf || '').toLowerCase())) return;
+      const meta = _sheetStrategyFromRowKey(rowKey);
       const dirBS = act.dir === 'LONG' ? 'BUY' : 'SELL';
-      if (!act.tradeId) act.tradeId = 'SB-' + String(tf).toUpperCase() + '-' + dirBS + '-' + (act.at || Date.now());
+      if (!act.tradeId) act.tradeId = meta.prefix + '-' + String(tf).toUpperCase() + '-' + dirBS + '-' + (act.at || Date.now());
       if (act.sheetSentState === resultLabel) return;
       if (act.sheetSentState === 'TP2' || act.sheetSentState === 'SL') return;
       if (act.sheetSentState === 'TP1' && resultLabel === 'ACTIVE') return;
 
       act.sheetSentState = resultLabel;
-      _recordSbJournalTrade(act.tradeId, String(tf).toUpperCase(), dirBS, act.entry, act.sl, act.tp1, act.tp2, resultLabel);
+      _recordSbJournalTrade(act.tradeId, meta.name, String(tf).toUpperCase(), dirBS, act.entry, act.sl, act.tp1, act.tp2, resultLabel);
 
       if (!_isSbAutoSheetOn()) return;
       const webhookUrl = _getSbSheetUrl();
@@ -2670,6 +2690,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           tradeId: act.tradeId,
+          strategy: meta.name,
           symbol: typeof currentSymbol !== 'undefined' ? currentSymbol : 'XAUUSD',
           timeframe: String(tf).toUpperCase(),
           session: sbWin.name,
@@ -2740,11 +2761,12 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       if (!act && (isMarket || touched || backendAct)) {
         const filledTag = isMarket ? e.orderType : (e.dir === 'LONG' ? 'BUY FILLED (LIMIT)' : 'SELL FILLED (LIMIT)');
-        const tid = 'SB-' + String(tf || '15M').toUpperCase() + '-' + (e.dir === 'LONG' ? 'BUY' : 'SELL') + '-' + Date.now();
+        const meta = _sheetStrategyFromRowKey(rowKey);
+        const tid = meta.prefix + '-' + String(tf || '15M').toUpperCase() + '-' + (e.dir === 'LONG' ? 'BUY' : 'SELL') + '-' + Date.now();
         act = { tradeId: tid, dir: e.dir, entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2, orderType: filledTag, at: Date.now(), sheetSentState: null };
         window.__stratActiveMap[rowKey] = act;
         if (stratName && tf) _pushStrategyActiveToTelegram(rowKey, stratName, tf, d, e, act);
-        if (String(rowKey || '').startsWith('silverbullet_') && tf) _syncSilverBulletLifecycleToSheet(rowKey, tf, e, act, 'ACTIVE', px);
+        if (_isSheetTrackedRowKey(rowKey) && tf) _syncSilverBulletLifecycleToSheet(rowKey, tf, e, act, 'ACTIVE', px);
       }
 
       if (!act) {
@@ -2760,7 +2782,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       else if (hitSl) state = 'SL_HIT';
       else if (hitTp1) state = 'TP1_HIT';
 
-      if (String(rowKey || '').startsWith('silverbullet_') && tf && (state === 'TP1_HIT' || state === 'TP2_HIT' || state === 'SL_HIT')) {
+      if (_isSheetTrackedRowKey(rowKey) && tf && (state === 'TP1_HIT' || state === 'TP2_HIT' || state === 'SL_HIT')) {
         const resLbl = state === 'TP2_HIT' ? 'TP2' : (state === 'TP1_HIT' ? 'TP1' : 'SL');
         _syncSilverBulletLifecycleToSheet(rowKey, tf, e, act, resLbl, px);
       }

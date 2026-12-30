@@ -1200,11 +1200,12 @@ app.post('/api/telegram/strategy-alert', async (c: any) => {
   }
 });
 
-// Google Sheets Silver Bullet Logger (Activation Insert + TP1/TP2/SL Outcome Update)
+// Google Sheets Trade Logger — Silver Bullet, ICT, and TBS (Activation Insert + TP1/TP2/SL Outcome Update)
 const silverBulletSheetCache = new Map<string, number>();
 const SILVER_BULLET_SHEET_COOLDOWN_MS = 30 * 60 * 1000;
 const activeSilverBulletTrades = new Map<string, {
   tradeId: string;
+  strategy: 'Silver Bullet' | 'ICT' | 'TBS';
   symbol: string;
   timeframe: string;
   session: string;
@@ -1218,6 +1219,13 @@ const activeSilverBulletTrades = new Map<string, {
   confidence: number;
   result: 'ACTIVE' | 'TP1' | 'TP2' | 'SL';
 }>();
+
+function normalizeSheetStrategy(raw: any): 'Silver Bullet' | 'ICT' | 'TBS' {
+  const s = String(raw || '').toLowerCase();
+  if (s.includes('tbs')) return 'TBS';
+  if (s.includes('ict')) return 'ICT';
+  return 'Silver Bullet';
+}
 
 function getSilverBulletSheetWebhookUrl(customUrl?: string): string {
   const fromClient = String(customUrl || '').trim();
@@ -1253,6 +1261,7 @@ function normalizeSbResult(raw: any): 'ACTIVE' | 'TP1' | 'TP2' | 'SL' {
 async function pushSilverBulletToGoogleSheet(payload: {
   rows?: any[];
   tradeId?: string;
+  strategy?: string;
   symbol?: string;
   timeframe?: string;
   session?: string;
@@ -1295,12 +1304,14 @@ async function pushSilverBulletToGoogleSheet(payload: {
     const tp2 = Number(r.tp2 || 0);
     const risk = r.risk != null ? Number(r.risk) : Math.abs(entry - sl);
     const result = normalizeSbResult(r.result || r.status || payload.result || payload.status);
-    const tradeId = String(r.tradeId || payload.tradeId || `SB-${tf}-${dir}-${now}`);
+    const strategy = normalizeSheetStrategy(r.strategy || payload.strategy || 'Silver Bullet');
+    const prefix = strategy === 'ICT' ? 'ICT' : (strategy === 'TBS' ? 'TBS' : 'SB');
+    const tradeId = String(r.tradeId || payload.tradeId || `${prefix}-${tf}-${dir}-${now}`);
     const exitPrice = Number(r.exitPrice || payload.exitPrice || 0);
 
     // Dedupe only identical (tradeId + result) pushes; allow ACTIVE -> TP1 -> TP2 / SL transitions immediately
     if (payload.auto) {
-      const dedupeKey = `SB|${tradeId}|${result}`;
+      const dedupeKey = `${prefix}|${tradeId}|${result}`;
       const last = silverBulletSheetCache.get(dedupeKey) || 0;
       if (now - last < SILVER_BULLET_SHEET_COOLDOWN_MS) continue;
       silverBulletSheetCache.set(dedupeKey, now);
@@ -1308,6 +1319,7 @@ async function pushSilverBulletToGoogleSheet(payload: {
 
     preparedRows.push({
       tradeId,
+      strategy,
       timestamp: r.timestamp || tsUtc7,
       symbol: sym,
       timeframe: tf,
@@ -1324,7 +1336,7 @@ async function pushSilverBulletToGoogleSheet(payload: {
       exitPrice: exitPrice ? Number(exitPrice.toFixed(2)) : '',
       closedAt: result !== 'ACTIVE' ? (r.closedAt || payload.closedAt || tsUtc7) : '',
       reason: String(r.reason || payload.reason || ''),
-      source: String(r.source || payload.source || 'Silver Bullet (Mano)'),
+      source: String(r.source || payload.source || strategy),
     });
   }
 
@@ -1628,42 +1640,45 @@ async function runAutonomousTelegramScanner() {
 
           // (SMC, SNR, Order Flow, Heatmap, Price Action excluded from Telegram — only Silver Bullet, ICT, and TBS push to Telegram)
 
-          // 6. Silver Bullet By Mano — Track Activated Trades & Auto-Update TP1 / TP2 / SL to Google Sheet
-          const sbTrackKey = `${symbol}|${tf.toUpperCase()}`;
-          const existingSb = activeSilverBulletTrades.get(sbTrackKey);
-          if (existingSb && existingSb.result !== 'TP2' && existingSb.result !== 'SL') {
-            const hitTp2 = (existingSb.direction === 'BUY' && px >= existingSb.tp2) || (existingSb.direction === 'SELL' && px <= existingSb.tp2);
-            const hitTp1 = (existingSb.direction === 'BUY' && px >= existingSb.tp1) || (existingSb.direction === 'SELL' && px <= existingSb.tp1);
-            const hitSl = (existingSb.direction === 'BUY' && px <= existingSb.sl) || (existingSb.direction === 'SELL' && px >= existingSb.sl);
-            let nextRes: 'ACTIVE' | 'TP1' | 'TP2' | 'SL' = existingSb.result;
-            if (hitTp2) nextRes = 'TP2';
-            else if (hitSl && existingSb.result === 'ACTIVE') nextRes = 'SL';
-            else if (hitTp1 && existingSb.result === 'ACTIVE') nextRes = 'TP1';
+          // Track & update TP1 / TP2 / SL for ALL 3 Sheet strategies (Silver Bullet, ICT, TBS)
+          for (const stratTag of ['Silver Bullet', 'ICT', 'TBS'] as const) {
+            const trackKey = `${stratTag}|${symbol}|${tf.toUpperCase()}`;
+            const existingTr = activeSilverBulletTrades.get(trackKey);
+            if (existingTr && existingTr.result !== 'TP2' && existingTr.result !== 'SL') {
+              const hitTp2 = (existingTr.direction === 'BUY' && px >= existingTr.tp2) || (existingTr.direction === 'SELL' && px <= existingTr.tp2);
+              const hitTp1 = (existingTr.direction === 'BUY' && px >= existingTr.tp1) || (existingTr.direction === 'SELL' && px <= existingTr.tp1);
+              const hitSl = (existingTr.direction === 'BUY' && px <= existingTr.sl) || (existingTr.direction === 'SELL' && px >= existingTr.sl);
+              let nextRes: 'ACTIVE' | 'TP1' | 'TP2' | 'SL' = existingTr.result;
+              if (hitTp2) nextRes = 'TP2';
+              else if (hitSl && existingTr.result === 'ACTIVE') nextRes = 'SL';
+              else if (hitTp1 && existingTr.result === 'ACTIVE') nextRes = 'TP1';
 
-            if (nextRes !== existingSb.result) {
-              existingSb.result = nextRes;
-              if (getSilverBulletSheetWebhookUrl()) {
-                pushSilverBulletToGoogleSheet({
-                  tradeId: existingSb.tradeId,
-                  symbol: existingSb.symbol,
-                  timeframe: existingSb.timeframe,
-                  session: existingSb.session,
-                  direction: existingSb.direction,
-                  orderType: existingSb.orderType,
-                  entry: existingSb.entry,
-                  stopLoss: existingSb.sl,
-                  tp1: existingSb.tp1,
-                  tp2: existingSb.tp2,
-                  risk: existingSb.risk,
-                  confidence: existingSb.confidence,
-                  result: nextRes,
-                  exitPrice: px,
-                  source: '24/7 Server Scanner',
-                  auto: true,
-                }).catch(() => {});
-              }
-              if (nextRes === 'TP2' || nextRes === 'SL') {
-                activeSilverBulletTrades.delete(sbTrackKey);
+              if (nextRes !== existingTr.result) {
+                existingTr.result = nextRes;
+                if (getSilverBulletSheetWebhookUrl()) {
+                  pushSilverBulletToGoogleSheet({
+                    tradeId: existingTr.tradeId,
+                    strategy: existingTr.strategy,
+                    symbol: existingTr.symbol,
+                    timeframe: existingTr.timeframe,
+                    session: existingTr.session,
+                    direction: existingTr.direction,
+                    orderType: existingTr.orderType,
+                    entry: existingTr.entry,
+                    stopLoss: existingTr.sl,
+                    tp1: existingTr.tp1,
+                    tp2: existingTr.tp2,
+                    risk: existingTr.risk,
+                    confidence: existingTr.confidence,
+                    result: nextRes,
+                    exitPrice: px,
+                    source: '24/7 Server Scanner',
+                    auto: true,
+                  }).catch(() => {});
+                }
+                if (nextRes === 'TP2' || nextRes === 'SL') {
+                  activeSilverBulletTrades.delete(trackKey);
+                }
               }
             }
           }
@@ -1686,9 +1701,6 @@ async function runAutonomousTelegramScanner() {
             const sbClose = Math.abs(sbEntry - px) <= Math.max(0.85, risk * 0.25);
             const sbConf = Math.min(98, (sbInWin ? 35 : 18) + (sbBos ? 25 : 0) + (sbFvg ? 22 : 0) + (c5.passedCount >= 4 ? 16 : 8));
             if (sbClose && sbConf >= 75) {
-              const sbSl = sbDir === 'LONG' ? px - risk : px + risk;
-              const sbTp1 = sbDir === 'LONG' ? px + risk * 2 : px - risk * 2;
-              const sbTp2 = sbDir === 'LONG' ? px + risk * 3 : px - risk * 3;
               const sbOrderType = sbDir === 'LONG' ? 'BUY MARKET (SB FVG/BOS)' : 'SELL MARKET (SB FVG/BOS)';
               const sbReason = `${sbSession} • ${sbBos ? sbBos.direction : 'Structure'} • ${sbFvg ? 'FVG CE' : 'Spot'}`;
               stratChecks.push({
@@ -1699,53 +1711,61 @@ async function runAutonomousTelegramScanner() {
                 conf: sbConf,
                 reason: sbReason,
               });
-              if (!activeSilverBulletTrades.has(sbTrackKey)) {
-                const dirBS: 'BUY' | 'SELL' = sbDir === 'LONG' ? 'BUY' : 'SELL';
-                const tradeId = `SB-${tf.toUpperCase()}-${dirBS}-${Date.now()}`;
-                activeSilverBulletTrades.set(sbTrackKey, {
+            }
+          }
+
+          // Auto-log ALL 3 activated strategies (Silver Bullet, ICT, TBS) to Google Sheet + Telegram (if >= 96%)
+          for (const sc of stratChecks) {
+            const sl = sc.dir === 'LONG' ? sc.entry - risk : sc.entry + risk;
+            const tp1 = sc.dir === 'LONG' ? sc.entry + risk * 2 : sc.entry - risk * 2;
+            const tp2 = sc.dir === 'LONG' ? sc.entry + risk * 3 : sc.entry - risk * 3;
+            const stratNorm = normalizeSheetStrategy(sc.strategy);
+            const trackKey = `${stratNorm}|${symbol}|${tf.toUpperCase()}`;
+
+            if (!activeSilverBulletTrades.has(trackKey)) {
+              const dirBS: 'BUY' | 'SELL' = sc.dir === 'LONG' ? 'BUY' : 'SELL';
+              const prefix = stratNorm === 'ICT' ? 'ICT' : (stratNorm === 'TBS' ? 'TBS' : 'SB');
+              const tradeId = `${prefix}-${tf.toUpperCase()}-${dirBS}-${Date.now()}`;
+              activeSilverBulletTrades.set(trackKey, {
+                tradeId,
+                strategy: stratNorm,
+                symbol,
+                timeframe: tf.toUpperCase(),
+                session: sbSession,
+                direction: dirBS,
+                orderType: sc.orderType,
+                entry: sc.entry,
+                sl,
+                tp1,
+                tp2,
+                risk,
+                confidence: Math.min(98, Math.round(sc.conf)),
+                result: 'ACTIVE',
+              });
+              if (getSilverBulletSheetWebhookUrl()) {
+                pushSilverBulletToGoogleSheet({
                   tradeId,
+                  strategy: stratNorm,
                   symbol,
                   timeframe: tf.toUpperCase(),
                   session: sbSession,
                   direction: dirBS,
-                  orderType: sbOrderType,
-                  entry: px,
-                  sl: sbSl,
-                  tp1: sbTp1,
-                  tp2: sbTp2,
+                  orderType: sc.orderType,
+                  entry: sc.entry,
+                  stopLoss: sl,
+                  tp1,
+                  tp2,
                   risk,
-                  confidence: sbConf,
+                  confidence: Math.min(98, Math.round(sc.conf)),
                   result: 'ACTIVE',
-                });
-                if (getSilverBulletSheetWebhookUrl()) {
-                  pushSilverBulletToGoogleSheet({
-                    tradeId,
-                    symbol,
-                    timeframe: tf.toUpperCase(),
-                    session: sbSession,
-                    direction: dirBS,
-                    orderType: sbOrderType,
-                    entry: px,
-                    stopLoss: sbSl,
-                    tp1: sbTp1,
-                    tp2: sbTp2,
-                    risk,
-                    confidence: sbConf,
-                    result: 'ACTIVE',
-                    reason: sbReason,
-                    source: '24/7 Server Scanner',
-                    auto: true,
-                  }).catch(() => {});
-                }
+                  reason: sc.reason,
+                  source: '24/7 Server Scanner',
+                  auto: true,
+                }).catch(() => {});
               }
             }
-          }
 
-          for (const sc of stratChecks) {
             if (sc.conf < 96) continue;
-            const sl = sc.dir === 'LONG' ? sc.entry - risk : sc.entry + risk;
-            const tp1 = sc.dir === 'LONG' ? sc.entry + risk * 2 : sc.entry - risk * 2;
-            const tp2 = sc.dir === 'LONG' ? sc.entry + risk * 3 : sc.entry - risk * 3;
             await pushStrategyActivatedTelegram({
               strategy: sc.strategy,
               symbol,

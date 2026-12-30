@@ -37,6 +37,7 @@ const LOG_HEADERS = [
   'Exit Price',
   'Result (R)',
   'Closed At (UTC+7)',
+  'Strategy',
 ];
 
 function getOrCreateLogSheet_() {
@@ -114,23 +115,26 @@ function styleResultCell_(cell, result) {
   }
 }
 
-function findTradeRow_(sheet, tradeId, symbol, tf, direction) {
+function findTradeRow_(sheet, tradeId, symbol, tf, direction, strategy) {
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return -1;
-  const values = sheet.getRange(2, 1, lastRow - 1, 14).getValues();
+  const cols = Math.max(18, sheet.getLastColumn());
+  const values = sheet.getRange(2, 1, lastRow - 1, cols).getValues();
   // 1. Exact Trade ID match (search newest first)
   if (tradeId) {
     for (let i = values.length - 1; i >= 0; i--) {
       if (String(values[i][0]) === String(tradeId)) return i + 2;
     }
   }
-  // 2. Fallback: latest ACTIVE or TP1 row with same Symbol + TF + Direction
+  // 2. Fallback: latest ACTIVE or TP1 row with same Symbol + TF + Direction + Strategy
   for (let i = values.length - 1; i >= 0; i--) {
     const st = String(values[i][13] || '').toUpperCase();
+    const rowStrat = String(values[i][17] || 'Silver Bullet').toUpperCase();
     if (
       String(values[i][2]).toUpperCase() === symbol &&
       String(values[i][3]).toUpperCase() === tf &&
       String(values[i][5]).toUpperCase() === direction &&
+      (!strategy || rowStrat === String(strategy).toUpperCase()) &&
       (st === 'ACTIVE' || st === 'TP1')
     ) {
       return i + 2;
@@ -157,11 +161,12 @@ function doPost(e) {
       const dirRaw = String(r.direction || 'BUY').toUpperCase();
       const direction = dirRaw === 'LONG' ? 'BUY' : (dirRaw === 'SHORT' ? 'SELL' : dirRaw);
       const result = normalizeResult_(r.result || r.status);
+      const strategy = String(r.strategy || 'Silver Bullet');
       const tradeId = String(r.tradeId || ('SB-' + tf + '-' + direction + '-' + Date.now()));
       const nowStr = r.timestamp || formatUtc7_(r.isoTime);
       const exitPrice = r.exitPrice ? Number(Number(r.exitPrice).toFixed(2)) : '';
 
-      const existingRow = findTradeRow_(sheet, tradeId, symbol, tf, direction);
+      const existingRow = findTradeRow_(sheet, tradeId, symbol, tf, direction, strategy);
 
       if (existingRow > 0) {
         // Update existing trade row when TP1 / TP2 / SL hits
@@ -205,6 +210,7 @@ function doPost(e) {
           exitPrice,
           '=IF(N' + nextRow + '="TP2",3,IF(N' + nextRow + '="TP1",2,IF(N' + nextRow + '="SL",-1,"")))',
           result !== 'ACTIVE' ? (r.closedAt || nowStr) : '',
+          strategy,
         ]);
         styleResultCell_(sheet.getRange(nextRow, 14), result);
         inserted++;
