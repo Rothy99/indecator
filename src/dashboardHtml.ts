@@ -2547,11 +2547,10 @@ TELEGRAM_MIN_SCORE=90</pre>
     }
     function _isSheetTrackedRowKey(rowKey) {
       const rk = String(rowKey || '');
-      return rk.startsWith('silverbullet_') || rk.startsWith('ict_') || rk.startsWith('tbs_');
+      return rk.startsWith('silverbullet_') || rk.startsWith('tbs_');
     }
     function _sheetStrategyFromRowKey(rowKey) {
       const rk = String(rowKey || '');
-      if (rk.startsWith('ict_')) return { name: 'ICT', prefix: 'ICT' };
       if (rk.startsWith('tbs_')) return { name: 'TBS', prefix: 'TBS' };
       return { name: 'Silver Bullet', prefix: 'SB' };
     }
@@ -2602,7 +2601,6 @@ TELEGRAM_MIN_SCORE=90</pre>
       const tfsToSave = mode === 'all' ? ['15m', '1h', '4h'] : [currentTimeframe || '15m'];
       const sheetStrats = [
         { key: 'silverbullet', label: '🔫 Silver Bullet', name: 'Silver Bullet', prefix: 'SB' },
-        { key: 'ict',          label: '🎯 ICT',           name: 'ICT',           prefix: 'ICT' },
         { key: 'tbs',          label: '📐 TBS',           name: 'TBS',           prefix: 'TBS' },
       ];
       const rows = [];
