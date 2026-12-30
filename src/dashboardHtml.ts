@@ -2535,6 +2535,45 @@ TELEGRAM_MIN_SCORE=90</pre>
       try { localStorage.setItem('sbAutoSheet', next ? '1' : '0'); } catch {}
       if (window.__lastMtfPayload) renderStrategyTabs(window.__lastMtfPayload);
     }
+    function _loadSbJournal() {
+      try {
+        const raw = localStorage.getItem('sbTradeJournal');
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr : [];
+      } catch { return []; }
+    }
+    function _saveSbJournal(arr) {
+      try { localStorage.setItem('sbTradeJournal', JSON.stringify(arr.slice(-200))); } catch {}
+    }
+    function _recordSbJournalTrade(tradeId, tf, dir, entry, sl, tp1, tp2, result) {
+      const list = _loadSbJournal();
+      const idx = list.findIndex(x => x.tradeId === tradeId);
+      if (idx >= 0) {
+        const cur = list[idx].result;
+        if (cur === 'TP2' || cur === 'SL') return;
+        if (cur === 'TP1' && result === 'ACTIVE') return;
+        list[idx].result = result;
+        list[idx].updatedAt = Date.now();
+      } else {
+        list.push({ tradeId, tf, dir, entry, sl, tp1, tp2, result, createdAt: Date.now() });
+      }
+      _saveSbJournal(list);
+    }
+    function _getSbWinRateStats() {
+      const list = _loadSbJournal();
+      let tp1 = 0, tp2 = 0, sl = 0, active = 0, netR = 0;
+      for (const t of list) {
+        if (t.result === 'TP2') { tp2++; netR += 3; }
+        else if (t.result === 'TP1') { tp1++; netR += 2; }
+        else if (t.result === 'SL') { sl++; netR -= 1; }
+        else active++;
+      }
+      const wins = tp1 + tp2;
+      const closed = wins + sl;
+      const wr = closed > 0 ? Math.round((wins / closed) * 1000) / 10 : 0;
+      return { total: list.length, active, tp1, tp2, wins, sl, closed, wr, netR };
+    }
+
     async function saveSilverBulletToSheet(mode) {
       const mtf = window.__lastMtfPayload;
       if (!mtf || !mtf.timeframes) return;
@@ -2550,8 +2589,7 @@ TELEGRAM_MIN_SCORE=90</pre>
 
       const sym = typeof currentSymbol !== 'undefined' ? currentSymbol : 'XAUUSD';
       const sbWin = _getSilverBulletWindowUtc7();
-      const activeTf = (typeof currentTimeframe !== 'undefined' && ['15m', '1h', '4h'].includes(currentTimeframe)) ? currentTimeframe : '15m';
-      const tfsToSave = mode === 'all' ? ['15m', '1h', '4h'] : [activeTf];
+      const tfsToSave = mode === 'all' ? ['15m', '1h', '4h'] : [currentTimeframe || '15m'];
       const rows = [];
 
       for (const tf of tfsToSave) {
@@ -2559,8 +2597,15 @@ TELEGRAM_MIN_SCORE=90</pre>
         if (!d) continue;
         const e = _computeStrategyEntry('silverbullet', tf, d);
         if (!e || e.dir === 'NO_TRADE') continue;
-        const act = _resolveStrategyActivation('silverbullet_' + tf, d, e, '🔫 Silver Bullet', tf);
+        const rowKey = 'silverbullet_' + tf;
+        const act = _resolveStrategyActivation(rowKey, d, e, '🔫 Silver Bullet', tf);
+        // Only insert ACTIVATED / TP1 / TP2 / SL trades (never unactivated WAITING setups)
+        if (!act || act.state === 'WAITING' || act.state === 'NO_TRADE') continue;
+        const resLabel = act.state === 'TP2_HIT' ? 'TP2' : (act.state === 'TP1_HIT' ? 'TP1' : (act.state === 'SL_HIT' ? 'SL' : 'ACTIVE'));
+        const mapEntry = window.__stratActiveMap[rowKey];
+        const tradeId = (mapEntry && mapEntry.tradeId) || ('SB-' + tf.toUpperCase() + '-' + (e.dir === 'LONG' ? 'BUY' : 'SELL') + '-' + Date.now());
         rows.push({
+          tradeId,
           symbol: sym,
           timeframe: tf.toUpperCase(),
           session: sbWin.name,
@@ -2572,15 +2617,16 @@ TELEGRAM_MIN_SCORE=90</pre>
           tp2: act.tp2 || e.tp2,
           risk: e.risk,
           confidence: Math.round(e.conf || 0),
-          status: act.state || 'MANUAL SAVE',
+          result: resLabel,
+          exitPrice: resLabel !== 'ACTIVE' ? e.px : '',
           reason: e.reason || '',
           source: 'Web Indecator (Manual)',
         });
       }
 
       if (rows.length === 0) {
-        if (msgEl) msgEl.textContent = '⚠️ No active Silver Bullet setup to save';
-        if (btnEl) { btnEl.disabled = false; btnEl.textContent = '📊 Save to Sheet'; }
+        if (msgEl) msgEl.textContent = '⏳ Waiting for Silver Bullet activation (inserts only on ACTIVE / TP1 / TP2 / SL)';
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = '📊 Sync Active'; }
         return;
       }
 
@@ -2592,37 +2638,42 @@ TELEGRAM_MIN_SCORE=90</pre>
         });
         const json = await resp.json();
         if (json && json.success) {
-          if (msgEl) msgEl.textContent = '✅ Inserted ' + (json.rowsInserted || rows.length) + ' row(s) to Google Sheet';
+          if (msgEl) msgEl.textContent = '✅ Sheet synced (+' + (json.rowsInserted || 0) + ' new / ' + (json.rowsUpdated || 0) + ' updated)';
         } else {
           if (msgEl) msgEl.textContent = '❌ ' + ((json && json.error) || 'Failed to save');
         }
       } catch (err) {
         if (msgEl) msgEl.textContent = '❌ Network error';
       } finally {
-        if (btnEl) { btnEl.disabled = false; btnEl.textContent = '📊 Save to Sheet'; }
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = '📊 Sync Active'; }
       }
     }
-    function _autoPushSilverBulletToSheet(rowKey, tf, e, act) {
-      if (!_isSbAutoSheetOn()) return;
+    function _syncSilverBulletLifecycleToSheet(rowKey, tf, e, act, resultLabel, exitPx) {
       if (!act || !e || e.dir === 'NO_TRADE') return;
       if (!['15m', '1h', '4h'].includes(String(tf || '').toLowerCase())) return;
+      const dirBS = act.dir === 'LONG' ? 'BUY' : 'SELL';
+      if (!act.tradeId) act.tradeId = 'SB-' + String(tf).toUpperCase() + '-' + dirBS + '-' + (act.at || Date.now());
+      if (act.sheetSentState === resultLabel) return;
+      if (act.sheetSentState === 'TP2' || act.sheetSentState === 'SL') return;
+      if (act.sheetSentState === 'TP1' && resultLabel === 'ACTIVE') return;
+
+      act.sheetSentState = resultLabel;
+      _recordSbJournalTrade(act.tradeId, String(tf).toUpperCase(), dirBS, act.entry, act.sl, act.tp1, act.tp2, resultLabel);
+
+      if (!_isSbAutoSheetOn()) return;
       const webhookUrl = _getSbSheetUrl();
       if (!webhookUrl && !window.__sbServerSheetConfigured) return;
-
-      const pushKey = rowKey + '_' + act.dir;
-      const last = window.__sbSheetPushed[pushKey] || 0;
-      if (Date.now() - last < 30 * 60 * 1000) return;
-      window.__sbSheetPushed[pushKey] = Date.now();
 
       const sbWin = _getSilverBulletWindowUtc7();
       fetch('/api/sheets/silver-bullet', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          tradeId: act.tradeId,
           symbol: typeof currentSymbol !== 'undefined' ? currentSymbol : 'XAUUSD',
           timeframe: String(tf).toUpperCase(),
           session: sbWin.name,
-          direction: act.dir === 'LONG' ? 'BUY' : 'SELL',
+          direction: dirBS,
           orderType: act.orderType || e.orderType,
           entry: act.entry,
           stopLoss: act.sl,
@@ -2630,7 +2681,8 @@ TELEGRAM_MIN_SCORE=90</pre>
           tp2: act.tp2,
           risk: e.risk,
           confidence: Math.round(e.conf || 0),
-          status: 'AUTO-ACTIVATED',
+          result: resultLabel,
+          exitPrice: resultLabel !== 'ACTIVE' ? exitPx : '',
           reason: e.reason || '',
           source: 'Web Indecator (Auto)',
           webhookUrl,
@@ -2685,10 +2737,11 @@ TELEGRAM_MIN_SCORE=90</pre>
       }
       if (!act && (isMarket || touched || backendAct)) {
         const filledTag = isMarket ? e.orderType : (e.dir === 'LONG' ? 'BUY FILLED (LIMIT)' : 'SELL FILLED (LIMIT)');
-        act = { dir: e.dir, entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2, orderType: filledTag, at: Date.now() };
+        const tid = 'SB-' + String(tf || '15M').toUpperCase() + '-' + (e.dir === 'LONG' ? 'BUY' : 'SELL') + '-' + Date.now();
+        act = { tradeId: tid, dir: e.dir, entry: e.entry, sl: e.sl, tp1: e.tp1, tp2: e.tp2, orderType: filledTag, at: Date.now(), sheetSentState: null };
         window.__stratActiveMap[rowKey] = act;
         if (stratName && tf) _pushStrategyActiveToTelegram(rowKey, stratName, tf, d, e, act);
-        if (String(rowKey || '').startsWith('silverbullet_') && tf) _autoPushSilverBulletToSheet(rowKey, tf, e, act);
+        if (String(rowKey || '').startsWith('silverbullet_') && tf) _syncSilverBulletLifecycleToSheet(rowKey, tf, e, act, 'ACTIVE', px);
       }
 
       if (!act) {
@@ -2703,6 +2756,11 @@ TELEGRAM_MIN_SCORE=90</pre>
       if (hitTp2) state = 'TP2_HIT';
       else if (hitSl) state = 'SL_HIT';
       else if (hitTp1) state = 'TP1_HIT';
+
+      if (String(rowKey || '').startsWith('silverbullet_') && tf && (state === 'TP1_HIT' || state === 'TP2_HIT' || state === 'SL_HIT')) {
+        const resLbl = state === 'TP2_HIT' ? 'TP2' : (state === 'TP1_HIT' ? 'TP1' : 'SL');
+        _syncSilverBulletLifecycleToSheet(rowKey, tf, e, act, resLbl, px);
+      }
 
       return { state, pnl, waitDist: 0, entry: act.entry, sl: act.sl, tp1: act.tp1, tp2: act.tp2, orderType: act.orderType || e.orderType };
     }
@@ -3267,16 +3325,18 @@ TELEGRAM_MIN_SCORE=90</pre>
           : '';
         const sbHasSheet = Boolean(_getSbSheetUrl() || window.__sbServerSheetConfigured);
         const sbAutoOn = _isSbAutoSheetOn();
+        const sbWr = _getSbWinRateStats();
+        const sbWrText = '🏆 WR ' + sbWr.wr.toFixed(1) + '% (' + sbWr.wins + 'W/' + sbWr.sl + 'L • ' + (sbWr.netR >= 0 ? '+' : '') + sbWr.netR + 'R)';
         sbEl.innerHTML = ''
           + '<div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">'
           + '<div class="flex items-center gap-2 flex-wrap">'
           + '<span class="px-2 py-0.5 rounded bg-slate-200 text-slate-950 font-black text-[10px] mono uppercase">🔫 SILVER BULLET BY MANO</span>'
           + '<span class="px-2 py-0.5 rounded border text-[10px] font-black mono ' + sbWin.cls + '">' + sbWin.name + '</span>'
-          + '<span class="text-[10px] text-slate-400 mono hidden lg:inline">Asia 08-09 • LDN 16-17 • NY AM 22-23 • NY PM 03-04</span>'
+          + '<span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-black text-[10px] mono">' + sbWrText + '</span>'
           + '</div>'
           + '<div class="flex items-center gap-1.5 flex-wrap">'
-          + '<button id="btnSbSaveSheet" onclick="saveSilverBulletToSheet(\\'all\\')" class="px-2.5 py-1 rounded text-[10px] font-black mono bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 transition-colors">📊 Save to Sheet</button>'
-          + '<button onclick="toggleSilverBulletAutoSheet()" class="px-2 py-1 rounded text-[10px] font-bold mono border transition-colors ' + (sbAutoOn ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40' : 'bg-slate-900 text-slate-400 border-slate-700') + '">' + (sbAutoOn ? '⚡ Auto-Save: ON' : 'Auto-Save: OFF') + '</button>'
+          + '<button id="btnSbSaveSheet" onclick="saveSilverBulletToSheet(\\'all\\')" class="px-2.5 py-1 rounded text-[10px] font-black mono bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 transition-colors">📊 Sync Active</button>'
+          + '<button onclick="toggleSilverBulletAutoSheet()" class="px-2 py-1 rounded text-[10px] font-bold mono border transition-colors ' + (sbAutoOn ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40' : 'bg-slate-900 text-slate-400 border-slate-700') + '">' + (sbAutoOn ? '⚡ Auto-Log: ON' : 'Auto-Log: OFF') + '</button>'
           + '<button onclick="configureSilverBulletSheetUrl()" class="px-2 py-1 rounded text-[10px] font-bold mono border transition-colors ' + (sbHasSheet ? 'bg-emerald-950/60 text-emerald-300 border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border-amber-500/40') + '">' + (sbHasSheet ? '⚙️ Sheet Connected' : '⚙️ Set Sheet URL') + '</button>'
           + '<span id="sbSheetStatusMsg" class="text-[10px] mono text-emerald-300"></span>'
           + tfBar + '</div></div>'
