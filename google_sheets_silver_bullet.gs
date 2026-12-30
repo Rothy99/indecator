@@ -99,6 +99,8 @@ function normalizeResult_(raw) {
   const s = String(raw || 'ACTIVE').toUpperCase();
   if (s.indexOf('TP2') >= 0) return 'TP2';
   if (s.indexOf('TP1') >= 0) return 'TP1';
+  if (s.indexOf('BE(HIT)') >= 0 || s === 'BE_HIT') return 'BE(HIT)';
+  if (s.indexOf('BE(SET)') >= 0 || s === 'BE_SET') return 'BE(SET)';
   if (s === 'SL' || s.indexOf('SL_') >= 0 || s.indexOf('STOP') >= 0) return 'SL';
   return 'ACTIVE';
 }
@@ -108,6 +110,10 @@ function styleResultCell_(cell, result) {
     cell.setBackground('#065f46').setFontColor('#ecfdf5').setFontWeight('bold');
   } else if (result === 'TP1') {
     cell.setBackground('#166534').setFontColor('#dcfce7').setFontWeight('bold');
+  } else if (result === 'BE(SET)') {
+    cell.setBackground('#0e7490').setFontColor('#ecfeff').setFontWeight('bold');
+  } else if (result === 'BE(HIT)') {
+    cell.setBackground('#78350f').setFontColor('#fef3c7').setFontWeight('bold');
   } else if (result === 'SL') {
     cell.setBackground('#991b1b').setFontColor('#fee2e2').setFontWeight('bold');
   } else {
@@ -135,7 +141,7 @@ function findTradeRow_(sheet, tradeId, symbol, tf, direction, strategy) {
       String(values[i][3]).toUpperCase() === tf &&
       String(values[i][5]).toUpperCase() === direction &&
       (!strategy || rowStrat === String(strategy).toUpperCase()) &&
-      (st === 'ACTIVE' || st === 'TP1')
+      (st === 'ACTIVE' || st === 'BE(SET)' || st === 'TP1')
     ) {
       return i + 2;
     }
@@ -169,17 +175,18 @@ function doPost(e) {
       const existingRow = findTradeRow_(sheet, tradeId, symbol, tf, direction, strategy);
 
       if (existingRow > 0) {
-        // Update existing trade row when TP1 / TP2 / SL hits
+        // Update existing trade row when BE(SET) / BE(HIT) / TP1 / TP2 / SL hits
         const currentResult = String(sheet.getRange(existingRow, 14).getValue() || '').toUpperCase();
-        // Do not downgrade TP2 or overwrite final SL
-        if (currentResult === 'TP2' || currentResult === 'SL') continue;
-        if (currentResult === 'TP1' && result === 'ACTIVE') continue;
+        // Do not overwrite final closed states
+        if (currentResult === 'TP2' || currentResult === 'SL' || currentResult === 'BE(HIT)') continue;
+        if (currentResult === 'TP1' && (result === 'ACTIVE' || result === 'BE(SET)')) continue;
+        if (currentResult === 'BE(SET)' && result === 'ACTIVE') continue;
 
         sheet.getRange(existingRow, 14).setValue(result);
         styleResultCell_(sheet.getRange(existingRow, 14), result);
         if (exitPrice !== '') sheet.getRange(existingRow, 15).setValue(exitPrice);
-        sheet.getRange(existingRow, 16).setFormula('=IF(N' + existingRow + '="TP2",3,IF(N' + existingRow + '="TP1",2,IF(N' + existingRow + '="SL",-1,"")))');
-        if (result !== 'ACTIVE') {
+        sheet.getRange(existingRow, 16).setFormula('=IF(N' + existingRow + '="TP2",3,IF(N' + existingRow + '="TP1",2,IF(N' + existingRow + '="BE(HIT)",0,IF(N' + existingRow + '="SL",-1,""))))');
+        if (result === 'TP1' || result === 'TP2' || result === 'SL' || result === 'BE(HIT)') {
           sheet.getRange(existingRow, 17).setValue(r.closedAt || nowStr);
         }
         updated++;
@@ -209,8 +216,8 @@ function doPost(e) {
           r.confidence != null ? Number(r.confidence) : '',
           result,
           exitPrice,
-          '=IF(N' + targetRow + '="TP2",3,IF(N' + targetRow + '="TP1",2,IF(N' + targetRow + '="SL",-1,"")))',
-          result !== 'ACTIVE' ? (r.closedAt || nowStr) : '',
+          '=IF(N' + targetRow + '="TP2",3,IF(N' + targetRow + '="TP1",2,IF(N' + targetRow + '="BE(HIT)",0,IF(N' + targetRow + '="SL",-1,""))))',
+          (result === 'TP1' || result === 'TP2' || result === 'SL' || result === 'BE(HIT)') ? (r.closedAt || nowStr) : '',
           strategy,
         ]]);
         styleResultCell_(sheet.getRange(targetRow, 14), result);

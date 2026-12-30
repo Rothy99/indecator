@@ -1133,8 +1133,8 @@ async function pushStrategyActivatedTelegram(payload: {
   if (!ALLOWED_STRATEGY_TG_TFS.has(tfLow)) {
     return { success: false, skipped: true, reason: 'Only 15M, 1H, 4H strategy alerts enabled' };
   }
-  if (Number(payload.confidence || 0) < 96) {
-    return { success: false, skipped: true, reason: 'Confidence below 96% threshold' };
+  if (Number(payload.confidence || 0) < 95) {
+    return { success: false, skipped: true, reason: 'Confidence below 95% threshold' };
   }
 
   const dirNorm = payload.direction === 'LONG' || payload.direction === 'BUY' ? 'BUY' : 'SELL';
@@ -1208,6 +1208,8 @@ const silverBulletSheetCache = new Map<string, number>();
 const SILVER_BULLET_SHEET_COOLDOWN_MS = 30 * 60 * 1000;
 const SHEET_ACTIVE_TRADES_FILE = 'data/sheet_active_trades.json';
 
+type SheetTradeResult = 'ACTIVE' | 'BE(SET)' | 'TP1' | 'TP2' | 'BE(HIT)' | 'SL';
+
 type TrackedSheetTrade = {
   tradeId: string;
   strategy: 'Silver Bullet' | 'TBS';
@@ -1222,7 +1224,8 @@ type TrackedSheetTrade = {
   tp2: number;
   risk: number;
   confidence: number;
-  result: 'ACTIVE' | 'TP1' | 'TP2' | 'SL';
+  beSet?: boolean;
+  result: SheetTradeResult;
 };
 
 const activeSilverBulletTrades = new Map<string, TrackedSheetTrade>();
@@ -1235,7 +1238,8 @@ function loadPersistedSheetTrades() {
     if (!Array.isArray(arr)) return;
     for (const item of arr) {
       if (!item || !item.tradeId || !item.trackKey) continue;
-      if (item.result === 'TP2' || item.result === 'SL') continue;
+      const res = normalizeSbResult(item.result);
+      if (res === 'TP2' || res === 'SL' || res === 'BE(HIT)') continue;
       activeSilverBulletTrades.set(String(item.trackKey), {
         tradeId: String(item.tradeId),
         strategy: item.strategy === 'TBS' ? 'TBS' : 'Silver Bullet',
@@ -1250,7 +1254,8 @@ function loadPersistedSheetTrades() {
         tp2: Number(item.tp2 || 0),
         risk: Number(item.risk || 0),
         confidence: Number(item.confidence || 0),
-        result: item.result === 'TP1' ? 'TP1' : 'ACTIVE',
+        beSet: Boolean(item.beSet || res === 'BE(SET)' || res === 'TP1'),
+        result: res,
       });
     }
   } catch { /* ignore read errors on read-only FS */ }
@@ -1300,10 +1305,12 @@ function getSilverBulletSessionUtc7(): string {
   return 'Outside SB Window';
 }
 
-function normalizeSbResult(raw: any): 'ACTIVE' | 'TP1' | 'TP2' | 'SL' {
+function normalizeSbResult(raw: any): SheetTradeResult {
   const s = String(raw || 'ACTIVE').toUpperCase();
   if (s.includes('TP2')) return 'TP2';
   if (s.includes('TP1')) return 'TP1';
+  if (s.includes('BE(HIT)') || s === 'BE_HIT') return 'BE(HIT)';
+  if (s.includes('BE(SET)') || s === 'BE_SET') return 'BE(SET)';
   if (s === 'SL' || s.includes('SL_') || s.includes('STOP')) return 'SL';
   return 'ACTIVE';
 }
@@ -1450,15 +1457,16 @@ function buildSheetSummary(trades: any[], spotPrice: number) {
     const strat = String(t.tradeId || '').startsWith('TBS-') || String(t.strategy || '').toLowerCase().includes('tbs') ? 'TBS' : 'Silver Bullet';
     const tf = String(t.timeframe || '').toUpperCase();
     const entry = Number(t.entry || 0);
-    const rVal = res === 'TP2' ? 3 : (res === 'TP1' ? 2 : (res === 'SL' ? -1 : null));
-    const floatPnl = (res === 'ACTIVE' && spotPrice > 0 && entry > 0)
+    const rVal = res === 'TP2' ? 3 : (res === 'TP1' ? 2 : (res === 'BE(HIT)' ? 0 : (res === 'SL' ? -1 : null)));
+    const isLiveOpen = res === 'ACTIVE' || res === 'BE(SET)';
+    const floatPnl = (isLiveOpen && spotPrice > 0 && entry > 0)
       ? Math.round(((String(t.direction).toUpperCase() === 'BUY' ? (spotPrice - entry) : (entry - spotPrice)) * 100)) / 100
       : null;
 
     if (res === 'TP2') { tp2++; netR += 3; }
     else if (res === 'TP1') { tp1++; netR += 2; }
     else if (res === 'SL') { sl++; netR -= 1; }
-    else active++;
+    else if (res === 'ACTIVE' || res === 'BE(SET)') active++;
 
     const sb = byStrat[strat];
     if (sb) {
@@ -1466,7 +1474,7 @@ function buildSheetSummary(trades: any[], spotPrice: number) {
       if (res === 'TP2') { sb.tp2++; sb.netR += 3; }
       else if (res === 'TP1') { sb.tp1++; sb.netR += 2; }
       else if (res === 'SL') { sb.sl++; sb.netR -= 1; }
-      else sb.active++;
+      else if (res === 'ACTIVE' || res === 'BE(SET)') sb.active++;
     }
     const tb = byTf[tf];
     if (tb) {
@@ -1474,7 +1482,7 @@ function buildSheetSummary(trades: any[], spotPrice: number) {
       if (res === 'TP2') { tb.tp2++; tb.netR += 3; }
       else if (res === 'TP1') { tb.tp1++; tb.netR += 2; }
       else if (res === 'SL') { tb.sl++; tb.netR -= 1; }
-      else tb.active++;
+      else if (res === 'ACTIVE' || res === 'BE(SET)') tb.active++;
     }
 
     return { ...t, strategy: strat, result: res, resultR: rVal, floatPnl };
@@ -1692,7 +1700,7 @@ if (!process.env.VERCEL) {
 
 // Autonomous 24/7 High-Confidence Scanner for Telegram Channel Alerts
 let isScanningTelegram = false;
-async function pushStrategyOutcomeTelegram(tr: TrackedSheetTrade, outcome: 'TP1' | 'TP2' | 'SL', exitPx: number) {
+async function pushStrategyOutcomeTelegram(tr: TrackedSheetTrade, outcome: 'BE(SET)' | 'BE(HIT)' | 'TP1' | 'TP2' | 'SL', exitPx: number) {
   const cfg = getTelegramStatus();
   if (!cfg.enabled) return;
   const key = `OUTCOME|${tr.tradeId}|${outcome}`;
@@ -1707,19 +1715,24 @@ async function pushStrategyOutcomeTelegram(tr: TrackedSheetTrade, outcome: 'TP1'
       ? `🚀 <b>TP2 FULL TARGET HIT (+3R) — ${esc(stratIcon)}</b>`
       : outcome === 'TP1'
         ? `🎯 <b>TP1 HIT (+2R) — ${esc(stratIcon)}</b>`
-        : `🛑 <b>STOP LOSS HIT (-1R) — ${esc(stratIcon)}</b>`;
+        : outcome === 'BE(SET)'
+          ? `🛡️ <b>BE(SET) — RISK FREE (+1R) — ${esc(stratIcon)}</b>`
+          : outcome === 'BE(HIT)'
+            ? `⚖️ <b>BE(HIT) — CLOSED AT BREAKEVEN (0R) — ${esc(stratIcon)}</b>`
+            : `🛑 <b>STOP LOSS HIT (-1R) — ${esc(stratIcon)}</b>`;
 
   const pnlMove = tr.direction === 'BUY' ? (exitPx - tr.entry) : (tr.entry - exitPx);
   const pnlStr = `${pnlMove >= 0 ? '+' : '-'}$${Math.abs(pnlMove).toFixed(2)}`;
-  const rStr = outcome === 'TP2' ? '+3R' : outcome === 'TP1' ? '+2R' : '-1R';
+  const rStr = outcome === 'TP2' ? '+3R' : outcome === 'TP1' ? '+2R' : outcome === 'BE(SET)' ? '+1R (SL→BE)' : outcome === 'BE(HIT)' ? '0R' : '-1R';
+  const slDisplay = (outcome === 'BE(SET)' || outcome === 'BE(HIT)') ? `$${tr.entry.toFixed(2)} (BE)` : `$${tr.sl.toFixed(2)}`;
 
   const html = [
     header,
     `━━━━━━━━━━━━━━━━━━━━`,
     `🪙 <b>${esc(tr.symbol)}</b> | ⏱ <b>${esc(tr.timeframe)}</b> | ${dirIcon}`,
-    `📍 <b>Entry:</b> <code>$${tr.entry.toFixed(2)}</code> → <b>Exit:</b> <code>$${exitPx.toFixed(2)}</code>`,
-    `🛑 <b>SL:</b> <code>$${tr.sl.toFixed(2)}</code> | 🎯 <b>TP1:</b> <code>$${tr.tp1.toFixed(2)}</code> | 🚀 <b>TP2:</b> <code>$${tr.tp2.toFixed(2)}</code>`,
-    `💰 <b>Result:</b> <b>${outcome} (${rStr} • ${pnlStr})</b>`,
+    `📍 <b>Entry:</b> <code>$${tr.entry.toFixed(2)}</code> → <b>Price:</b> <code>$${exitPx.toFixed(2)}</code>`,
+    `🛑 <b>SL:</b> <code>${slDisplay}</code> | 🎯 <b>TP1:</b> <code>$${tr.tp1.toFixed(2)}</code> | 🚀 <b>TP2:</b> <code>$${tr.tp2.toFixed(2)}</code>`,
+    `💰 <b>Action:</b> <b>${outcome} (${rStr} • ${pnlStr})</b>`,
     `🆔 <code>${esc(tr.tradeId)}</code>`,
   ].join('\n');
 
@@ -1754,76 +1767,7 @@ async function runAutonomousTelegramScanner() {
       const lc = ts?.entryTiming?.lifecycle;
       const conf5 = analysis.confirmation5;
 
-      // 1. Pre-activation generic broadcasts disabled — Telegram pushes ONLY when Silver Bullet, ICT, or TBS activates!
-
-      // 2. PUSH ACTIVATION (once when the locked entry is tapped & goes live)
-      if (lz && (lz.status === 'ACTIVE' || lz.status === 'TP1_HIT')) {
-        const dirType: 'BUY' | 'SELL' = lz.direction === 'LONG' ? 'BUY' : 'SELL';
-        const actTime = lz.activatedTime || Math.floor(Date.now() / 1000);
-        const richMeta = {
-          stopLoss: lz.stopLoss,
-          beTrigger: lz.beTrigger,
-          tp1: lz.tp1,
-          tp2: lz.tp2,
-          zoneType: lz.zoneType,
-          grade: analysis.setupGrade || 'A+',
-          conf5Passed: conf5?.passedCount,
-        };
-
-        await checkAndBroadcastMilestone({
-          symbol,
-          displayName: uInfo.displayName,
-          assetIcon: uInfo.icon,
-          timeframe: tf,
-          type: dirType,
-          stage: 'ACTIVATED',
-          entry: lz.entry,
-          targetPrice: lz.tp1,
-          ...richMeta,
-          signalTime: actTime,
-          pips: 0,
-          rrRatio: lz.rrRatio,
-          pipUnit: uInfo.unitLabel || 'pips',
-        });
-
-        // 3. PUSH BE PROTECTED (once when SL moves to Breakeven at +1R)
-        if (lz.beLocked) {
-          await checkAndBroadcastMilestone({
-            symbol,
-            displayName: uInfo.displayName,
-            assetIcon: uInfo.icon,
-            timeframe: tf,
-            type: dirType,
-            stage: 'BE_LOCKED',
-            entry: lz.entry,
-            targetPrice: lz.entry,
-            ...richMeta,
-            signalTime: actTime,
-            pips: 0,
-            rrRatio: lz.rrRatio,
-            pipUnit: uInfo.unitLabel || 'pips',
-          });
-        }
-
-        // 4. PUSH TP1 HIT (1:2 target reached)
-        if (lz.status === 'TP1_HIT') {
-          await checkAndBroadcastMilestone({
-            symbol,
-            displayName: uInfo.displayName,
-            assetIcon: uInfo.icon,
-            timeframe: tf,
-            type: dirType,
-            stage: 'TP1',
-            entry: lz.entry,
-            targetPrice: lz.tp1,
-            ...richMeta,
-            signalTime: actTime,
-            pips: Math.abs(lz.tp1 - lz.entry) * (uInfo.pipMultiplier || 10),
-            rrRatio: lz.rrRatio,
-            pipUnit: uInfo.unitLabel || 'pips',
-          });
-        }
-      }
+      // 1-4. Legacy generic lockedZone Telegram broadcasts disabled — Telegram strictly follows Sheet-activated Silver Bullet & TBS trades!
 
       // 4b. PUSH PER-STRATEGY ACTIVATED ALERTS IMMEDIATELY (15M, 1H, 4H — All 6 Strategies, >= 68% Conf)
       if (ALLOWED_STRATEGY_TG_TFS.has(tf)) try {
@@ -1872,21 +1816,46 @@ async function runAutonomousTelegramScanner() {
 
           // (SMC, SNR, Order Flow, Heatmap, Price Action excluded from Telegram — only Silver Bullet, ICT, and TBS push to Telegram)
 
-          // Real-time check & update TP1 / TP2 / SL for ALL locked/active trades in the Sheet (Silver Bullet & TBS)
+          // Real-time lifecycle monitor for ALL Sheet-activated trades (Silver Bullet & TBS):
+          // ACTIVE -> BE(SET) (+1R) -> TP1 (+2R) -> TP2 (+3R) | BE(HIT) (0R) | SL (-1R)
           const lastBar = candles[candles.length - 1];
           const barHigh = Math.max(px, Number(lastBar?.high || px));
           const barLow = Math.min(px, Number(lastBar?.low || px));
           for (const [trackKey, existingTr] of Array.from(activeSilverBulletTrades.entries())) {
             if (existingTr.symbol !== symbol) continue;
-            if (existingTr.result === 'TP2' || existingTr.result === 'SL') continue;
-            const hitTp2 = (existingTr.direction === 'BUY' && barHigh >= existingTr.tp2) || (existingTr.direction === 'SELL' && barLow <= existingTr.tp2);
-            const hitTp1 = (existingTr.direction === 'BUY' && barHigh >= existingTr.tp1) || (existingTr.direction === 'SELL' && barLow <= existingTr.tp1);
-            const hitSl = (existingTr.direction === 'BUY' && barLow <= existingTr.sl) || (existingTr.direction === 'SELL' && barHigh >= existingTr.sl);
-            let nextRes: 'ACTIVE' | 'TP1' | 'TP2' | 'SL' = existingTr.result;
+            if (existingTr.result === 'TP2' || existingTr.result === 'SL' || existingTr.result === 'BE(HIT)') continue;
+
+            const isBuy = existingTr.direction === 'BUY';
+            const rDist = Math.max(0.5, existingTr.risk || Math.abs(existingTr.entry - existingTr.sl));
+            const beTrigger = isBuy ? (existingTr.entry + rDist) : (existingTr.entry - rDist);
+
+            const hitTp2 = isBuy ? barHigh >= existingTr.tp2 : barLow <= existingTr.tp2;
+            const hitTp1 = isBuy ? barHigh >= existingTr.tp1 : barLow <= existingTr.tp1;
+            const hitBeTrigger = isBuy ? barHigh >= beTrigger : barLow <= beTrigger;
+            const hitBeStop = isBuy ? barLow <= existingTr.entry : barHigh >= existingTr.entry;
+            const hitSl = isBuy ? barLow <= existingTr.sl : barHigh >= existingTr.sl;
+
+            let nextRes: SheetTradeResult = existingTr.result;
             let exitPx = px;
-            if (hitTp2) { nextRes = 'TP2'; exitPx = existingTr.tp2; }
-            else if (hitSl && existingTr.result === 'ACTIVE') { nextRes = 'SL'; exitPx = existingTr.sl; }
-            else if (hitTp1 && existingTr.result === 'ACTIVE') { nextRes = 'TP1'; exitPx = existingTr.tp1; }
+
+            if (hitTp2) {
+              nextRes = 'TP2';
+              exitPx = existingTr.tp2;
+            } else if (existingTr.result === 'ACTIVE' && hitSl) {
+              nextRes = 'SL';
+              exitPx = existingTr.sl;
+            } else if (existingTr.result !== 'TP1' && hitTp1) {
+              nextRes = 'TP1';
+              existingTr.beSet = true;
+              exitPx = existingTr.tp1;
+            } else if (existingTr.result === 'BE(SET)' && hitBeStop) {
+              nextRes = 'BE(HIT)';
+              exitPx = existingTr.entry;
+            } else if (existingTr.result === 'ACTIVE' && !existingTr.beSet && hitBeTrigger) {
+              nextRes = 'BE(SET)';
+              existingTr.beSet = true;
+              exitPx = beTrigger;
+            }
 
             if (nextRes !== existingTr.result) {
               existingTr.result = nextRes;
@@ -1912,11 +1881,11 @@ async function runAutonomousTelegramScanner() {
                   auto: true,
                 }).catch(() => {});
               }
-              // 2. Push SL / TP1 / TP2 outcome update to Telegram immediately
-              if (nextRes === 'TP1' || nextRes === 'TP2' || nextRes === 'SL') {
+              // 2. Push BE(SET) / BE(HIT) / TP1 / TP2 / SL action to Telegram immediately
+              if (nextRes !== 'ACTIVE') {
                 pushStrategyOutcomeTelegram(existingTr, nextRes, exitPx).catch(() => {});
               }
-              if (nextRes === 'TP2' || nextRes === 'SL') {
+              if (nextRes === 'TP2' || nextRes === 'SL' || nextRes === 'BE(HIT)') {
                 activeSilverBulletTrades.delete(trackKey);
               }
               savePersistedSheetTrades();
@@ -1955,7 +1924,7 @@ async function runAutonomousTelegramScanner() {
             }
           }
 
-          // Auto-log Silver Bullet & TBS to Google Sheet on activation + push Silver Bullet / ICT / TBS to Telegram (if >= 96%)
+          // Single Source of Truth: Activate in Sheet AND push that exact Activation to Telegram!
           for (const sc of stratChecks) {
             const sl = sc.dir === 'LONG' ? sc.entry - risk : sc.entry + risk;
             const tp1 = sc.dir === 'LONG' ? sc.entry + risk * 2 : sc.entry - risk * 2;
@@ -1983,6 +1952,7 @@ async function runAutonomousTelegramScanner() {
                   tp2,
                   risk,
                   confidence: Math.min(98, Math.round(sc.conf)),
+                  beSet: false,
                   result: 'ACTIVE',
                 });
                 savePersistedSheetTrades();
@@ -2007,108 +1977,30 @@ async function runAutonomousTelegramScanner() {
                     auto: true,
                   }).catch(() => {});
                 }
+                // Push exact same Sheet activation to Telegram immediately!
+                await pushStrategyActivatedTelegram({
+                  strategy: sc.strategy,
+                  symbol,
+                  timeframe: tf,
+                  direction: sc.dir,
+                  orderType: sc.orderType,
+                  entry: sc.entry,
+                  stopLoss: sl,
+                  tp1,
+                  tp2,
+                  confidence: Math.min(98, Math.round(sc.conf)),
+                  reason: `${sc.reason} • ID: ${tradeId}`,
+                  confirmed100: true,
+                });
               }
             }
-
-            if (sc.conf < 96) continue;
-            await pushStrategyActivatedTelegram({
-              strategy: sc.strategy,
-              symbol,
-              timeframe: tf,
-              direction: sc.dir,
-              orderType: sc.orderType,
-              entry: sc.entry,
-              stopLoss: sl,
-              tp1,
-              tp2,
-              confidence: Math.min(98, Math.round(sc.conf)),
-              reason: sc.reason,
-              confirmed100: true,
-            });
           }
         }
       } catch (stratErr) {
         console.warn('[Telegram Strategy Scanner] warning:', stratErr);
       }
 
-      // 5. PUSH CLOSED RESOLUTION (FULL TP / SL / BE_EXIT) once archived right upon resolving!
-      const closedHistory = getLockedClosedHistory(symbol, tf);
-      const lastClosed = closedHistory && closedHistory.length > 0 ? closedHistory[0] : null;
-      if (lastClosed && lastClosed.time && (Date.now() / 1000 - lastClosed.time) < 3600) {
-        const closedRisk = Math.max(0.01, Math.abs(lastClosed.entry - lastClosed.stopLoss));
-        const closedRr = Math.max(2.0, Math.min(10.0, Math.round((Math.abs(lastClosed.tp2 - lastClosed.entry) / closedRisk) * 10) / 10));
-        const closedMeta = {
-          stopLoss: lastClosed.stopLoss,
-          tp1: lastClosed.tp1,
-          tp2: lastClosed.tp2,
-          grade: lastClosed.grade,
-        };
-        if (lastClosed.outcome === 'TP2_HIT') {
-          await checkAndBroadcastMilestone({
-            symbol,
-            displayName: uInfo.displayName,
-            assetIcon: uInfo.icon,
-            timeframe: tf,
-            type: lastClosed.type as 'BUY' | 'SELL',
-            stage: 'TP2',
-            entry: lastClosed.entry,
-            targetPrice: lastClosed.tp2,
-            ...closedMeta,
-            signalTime: lastClosed.time,
-            pips: Math.abs(lastClosed.tp2 - lastClosed.entry) * (uInfo.pipMultiplier || 10),
-            rrRatio: closedRr,
-            pipUnit: uInfo.unitLabel || 'pips',
-          });
-        } else if (lastClosed.outcome === 'TP1_HIT') {
-          await checkAndBroadcastMilestone({
-            symbol,
-            displayName: uInfo.displayName,
-            assetIcon: uInfo.icon,
-            timeframe: tf,
-            type: lastClosed.type as 'BUY' | 'SELL',
-            stage: 'TP1',
-            entry: lastClosed.entry,
-            targetPrice: lastClosed.tp1,
-            ...closedMeta,
-            signalTime: lastClosed.time,
-            pips: Math.abs(lastClosed.tp1 - lastClosed.entry) * (uInfo.pipMultiplier || 10),
-            rrRatio: closedRr,
-            pipUnit: uInfo.unitLabel || 'pips',
-          });
-        } else if (lastClosed.outcome === 'SL_HIT') {
-          await checkAndBroadcastMilestone({
-            symbol,
-            displayName: uInfo.displayName,
-            assetIcon: uInfo.icon,
-            timeframe: tf,
-            type: lastClosed.type as 'BUY' | 'SELL',
-            stage: 'SL',
-            entry: lastClosed.entry,
-            targetPrice: lastClosed.stopLoss,
-            ...closedMeta,
-            signalTime: lastClosed.time,
-            pips: Math.abs(lastClosed.entry - lastClosed.stopLoss) * (uInfo.pipMultiplier || 10),
-            rrRatio: closedRr,
-            pipUnit: uInfo.unitLabel || 'pips',
-          });
-        } else if (lastClosed.outcome === 'BE_EXIT') {
-          await checkAndBroadcastMilestone({
-            symbol,
-            displayName: uInfo.displayName,
-            assetIcon: uInfo.icon,
-            timeframe: tf,
-            type: lastClosed.type as 'BUY' | 'SELL',
-            stage: 'BE_EXIT',
-            entry: lastClosed.entry,
-            targetPrice: lastClosed.entry,
-            ...closedMeta,
-            signalTime: lastClosed.time,
-            pips: 0,
-            rrRatio: closedRr,
-            pipUnit: uInfo.unitLabel || 'pips',
-          });
-        }
-      }
+      // 5. Closed outcomes (BE(SET), BE(HIT), TP1, TP2, SL) are pushed directly by the Sheet-synced monitor above!
     }
   } catch (err: any) {
     // Non-blocking background catch

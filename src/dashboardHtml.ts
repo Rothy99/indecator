@@ -2847,7 +2847,7 @@ TELEGRAM_MIN_SCORE=90</pre>
         if (filter === 'ALL') return true;
         if (filter === 'SB') return t.strategy === 'Silver Bullet';
         if (filter === 'TBS') return t.strategy === 'TBS';
-        if (filter === 'ACTIVE') return t.result === 'ACTIVE';
+        if (filter === 'ACTIVE') return t.result === 'ACTIVE' || t.result === 'BE(SET)';
         if (filter === 'WIN') return t.result === 'TP1' || t.result === 'TP2';
         if (filter === 'SL') return t.result === 'SL';
         return true;
@@ -2897,9 +2897,11 @@ TELEGRAM_MIN_SCORE=90</pre>
             let resBadge = '<span class="px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/40 font-black text-[10px]">⚡ ACTIVE</span>';
             if (t.result === 'TP2') resBadge = '<span class="px-2 py-0.5 rounded bg-emerald-500/30 text-emerald-200 border border-emerald-400/60 font-black text-[10px]">🚀 TP2 (+3R)</span>';
             else if (t.result === 'TP1') resBadge = '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black text-[10px]">🎯 TP1 (+2R)</span>';
+            else if (t.result === 'BE(SET)') resBadge = '<span class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 font-black text-[10px]">🛡️ BE(SET)</span>';
+            else if (t.result === 'BE(HIT)') resBadge = '<span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/50 font-black text-[10px]">⚖️ BE(HIT) 0R</span>';
             else if (t.result === 'SL') resBadge = '<span class="px-2 py-0.5 rounded bg-rose-500/25 text-rose-300 border border-rose-500/50 font-black text-[10px]">🛑 SL (-1R)</span>';
 
-            const pnlCell = t.result === 'ACTIVE' && t.floatPnl != null
+            const pnlCell = (t.result === 'ACTIVE' || t.result === 'BE(SET)') && t.floatPnl != null
               ? '<span class="font-black ' + (t.floatPnl >= 0 ? 'text-emerald-300' : 'text-rose-400') + '">' + (t.floatPnl >= 0 ? '+' : '') + '$' + Number(t.floatPnl).toFixed(2) + '</span>'
               : (t.exitPrice ? '<span class="text-slate-300">$' + Number(t.exitPrice).toFixed(2) + '</span>' : '<span class="text-slate-500">--</span>');
 
@@ -2936,9 +2938,11 @@ TELEGRAM_MIN_SCORE=90</pre>
             let resBadge = '<span class="px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/40 font-black text-[10px]">⚡ ACTIVE</span>';
             if (t.result === 'TP2') resBadge = '<span class="px-2 py-0.5 rounded bg-emerald-500/30 text-emerald-200 border border-emerald-400/60 font-black text-[10px]">🚀 TP2 (+3R)</span>';
             else if (t.result === 'TP1') resBadge = '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-black text-[10px]">🎯 TP1 (+2R)</span>';
+            else if (t.result === 'BE(SET)') resBadge = '<span class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 font-black text-[10px]">🛡️ BE(SET)</span>';
+            else if (t.result === 'BE(HIT)') resBadge = '<span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/50 font-black text-[10px]">⚖️ BE(HIT) 0R</span>';
             else if (t.result === 'SL') resBadge = '<span class="px-2 py-0.5 rounded bg-rose-500/25 text-rose-300 border border-rose-500/50 font-black text-[10px]">🛑 SL (-1R)</span>';
 
-            const pnlStr = t.result === 'ACTIVE' && t.floatPnl != null
+            const pnlStr = (t.result === 'ACTIVE' || t.result === 'BE(SET)') && t.floatPnl != null
               ? '<span class="font-black ' + (t.floatPnl >= 0 ? 'text-emerald-300' : 'text-rose-400') + '">' + (t.floatPnl >= 0 ? '+' : '') + '$' + Number(t.floatPnl).toFixed(2) + '</span>'
               : (t.exitPrice ? '<span class="text-slate-300">Exit $' + Number(t.exitPrice).toFixed(2) + '</span>' : '');
 
