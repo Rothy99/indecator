@@ -2151,13 +2151,22 @@ TELEGRAM_MIN_SCORE=90</pre>
       return px > 50000 ? base * 15 : (px < 100 ? base * 0.05 : base);
     }
 
+    function _calcRecLot(acctUsd, riskDist) {
+      if (!riskDist || riskDist <= 0) return '0.01';
+      const raw = (acctUsd * 0.01) / (riskDist * 100);
+      return Math.max(0.01, Math.floor(raw * 100) / 100).toFixed(2);
+    }
+
     function _buildStrategyEntryCard(key, stratName, tf, px, dir, orderType, entry, sl, tp1, tp2, confPct, reason) {
       const isLong = dir === 'LONG';
       const isShort = dir === 'SHORT';
       const isWait = !isLong && !isShort;
       const risk = (entry && sl) ? Math.abs(entry - sl) : 0;
       const dist = (entry && px) ? (entry - px) : 0;
-      window.__stratEntries[key] = { strat: stratName, tf, dir, orderType, entry, sl, tp1, tp2, reason };
+      const lot500 = _calcRecLot(500, risk);
+      const lot1k = _calcRecLot(1000, risk);
+      const lot5k = _calcRecLot(5000, risk);
+      window.__stratEntries[key] = { strat: stratName, tf, dir, orderType, entry, sl, tp1, tp2, reason, recLot1k: lot1k };
 
       const borderCls = isLong ? 'border-emerald-500/45 bg-emerald-950/25' : (isShort ? 'border-rose-500/45 bg-rose-950/25' : 'border-amber-500/35 bg-slate-950/90');
       const dirBadgeCls = isLong ? 'bg-emerald-400 text-slate-950' : (isShort ? 'bg-rose-400 text-slate-950' : 'bg-amber-400 text-slate-950');
@@ -2181,7 +2190,10 @@ TELEGRAM_MIN_SCORE=90</pre>
             + '<div class="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30"><div class="text-[9px] text-emerald-300 font-bold">🎯 TP1 (1:2 • +$' + (risk * 2).toFixed(2) + ')</div><div class="text-sm font-black text-emerald-200">' + _fmtPx(tp1) + '</div></div>'
             + '<div class="p-2 rounded-lg bg-sky-500/10 border border-sky-500/30"><div class="text-[9px] text-sky-300 font-bold">🚀 TP2 (1:3 • +$' + (risk * 3).toFixed(2) + ')</div><div class="text-sm font-black text-sky-200">' + _fmtPx(tp2) + '</div></div>'
             + '</div>'
-            + '<div class="text-[10px] text-slate-400 mono">💡 ' + reason + '</div>')
+            + '<div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">'
+            + '<span class="px-2 py-0.5 rounded bg-amber-400/10 border border-amber-400/30 text-[10px] font-black mono text-amber-200">⚖️ Rec. Lot (1% Risk): $500→' + lot500 + 'L • $1K→' + lot1k + 'L • $5K→' + lot5k + 'L</span>'
+            + '<span class="text-[10px] text-slate-400 mono">💡 ' + reason + '</span>'
+            + '</div>')
         + '</div>';
     }
 
@@ -2946,6 +2958,11 @@ TELEGRAM_MIN_SCORE=90</pre>
               ? '<span class="font-black ' + (t.floatPnl >= 0 ? 'text-emerald-300' : 'text-rose-400') + '">' + (t.floatPnl >= 0 ? '+' : '') + '$' + Number(t.floatPnl).toFixed(2) + '</span>'
               : (t.exitPrice ? '<span class="text-slate-300">Exit $' + Number(t.exitPrice).toFixed(2) + '</span>' : '');
 
+            const rDist = Number(t.risk || Math.abs(Number(t.entry || 0) - Number(t.sl || 0)));
+            const lotBadge = (t.result === 'ACTIVE' || t.result === 'BE(SET)')
+              ? '<div class="px-2 py-1 rounded bg-amber-400/10 border border-amber-400/30 text-[10px] font-black text-amber-200">⚖️ Rec. Lot (1%): $500→' + _calcRecLot(500, rDist) + 'L • $1K→' + _calcRecLot(1000, rDist) + 'L • $5K→' + _calcRecLot(5000, rDist) + 'L</div>'
+              : '';
+
             return '<div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800/90 space-y-2 mono">'
               + '<div class="flex items-center justify-between gap-1.5">'
               + '<div class="flex items-center gap-1.5">' + stratBadge + '<span class="text-xs font-black text-amber-300">' + t.timeframe + '</span>' + dirBadge + '</div>'
@@ -2956,6 +2973,7 @@ TELEGRAM_MIN_SCORE=90</pre>
               + '<div class="p-1.5 rounded bg-slate-900/90 flex justify-between"><span class="text-slate-400">TP1</span><span class="font-bold text-emerald-300">$' + Number(t.tp1 || 0).toFixed(2) + '</span></div>'
               + '<div class="p-1.5 rounded bg-slate-900/90 flex justify-between"><span class="text-slate-400">TP2</span><span class="font-black text-emerald-400">$' + Number(t.tp2 || 0).toFixed(2) + '</span></div>'
               + '</div>'
+              + lotBadge
               + '<div class="flex items-center justify-between text-[10px] text-slate-400 pt-0.5 border-t border-slate-800/60">'
               + '<span>' + (t.activatedAt || '--') + '</span>' + pnlStr + '</div></div>';
           }).join('');

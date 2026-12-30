@@ -1154,6 +1154,14 @@ async function pushStrategyActivatedTelegram(payload: {
   if (!entry || !sl || !tp1) return { success: false, skipped: true, reason: 'Invalid levels' };
 
   const risk = Math.abs(entry - sl);
+  const calcRecLot = (acctUsd: number) => {
+    if (risk <= 0) return '0.01';
+    const raw = (acctUsd * 0.01) / (risk * 100);
+    return Math.max(0.01, Math.floor(raw * 100) / 100).toFixed(2);
+  };
+  const lot500 = calcRecLot(500);
+  const lot1k = calcRecLot(1000);
+  const lot5k = calcRecLot(5000);
   const dirIcon = dirNorm === 'BUY' ? '🟢 BUY / LONG' : '🔴 SELL / SHORT';
   const esc = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -1168,6 +1176,7 @@ async function pushStrategyActivatedTelegram(payload: {
     `🛑 <b>SL:</b> <code>$${sl.toFixed(2)}</code> (-$${risk.toFixed(2)})`,
     `🎯 <b>TP1 (1:2):</b> <code>$${tp1.toFixed(2)}</code> (+$${(risk * 2).toFixed(2)})`,
     `🚀 <b>TP2 (1:3):</b> <code>$${tp2.toFixed(2)}</code> (+$${(risk * 3).toFixed(2)})`,
+    `⚖️ <b>Rec. Lot (1% Risk):</b> <code>$500→${lot500}L | $1K→${lot1k}L | $5K→${lot5k}L</code>`,
     ``,
     `💡 <i>${esc(payload.reason || 'Live strategy activation')}</i>`,
   ].join('\n');
