@@ -2693,6 +2693,9 @@ TELEGRAM_MIN_SCORE=90</pre>
 
     function _pushStrategyActiveToTelegram(rowKey, stratName, tf, d, e, act) {
       if (!act || !d || !e || e.dir === 'NO_TRADE') return;
+      // Push to Telegram ONLY for Silver Bullet, ICT, and TBS when activated!
+      const rk = String(rowKey || '');
+      if (!rk.startsWith('silverbullet_') && !rk.startsWith('ict_') && !rk.startsWith('tbs_')) return;
       if (!['15m', '1h', '4h'].includes(String(tf || '').toLowerCase())) return;
       if (Number(e.conf || 0) < 96) return;
 

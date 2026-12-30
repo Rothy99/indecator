@@ -1091,9 +1091,19 @@ app.post('/api/telegram/broadcast', async (c: any) => {
 });
 
 // Per-Strategy Activated Telegram Alert Helper + Deduplication (30-min cooldown per strategy+tf+dir)
+// ONLY allow Silver Bullet, ICT, and TBS when activated!
 const strategyAlertSentCache = new Map<string, number>();
 const STRATEGY_ALERT_COOLDOWN_MS = 30 * 60 * 1000;
-const ALLOWED_STRATEGY_TG_TFS = new Set(['15m', '1h', '4h', '1d']);
+const ALLOWED_STRATEGY_TG_TFS = new Set(['15m', '1h', '4h']);
+
+function isAllowedTelegramStrategy(name: string): boolean {
+  const s = String(name || '').toLowerCase();
+  if (s.includes('silver bullet') || s.includes('silverbullet') || s.includes('silver_bullet')) return true;
+  if (s.includes('tbs')) return true;
+  if (s.includes('ict') && !s.includes('snr')) return true;
+  if (s === '🎯 ict' || s === 'ict') return true;
+  return false;
+}
 
 async function pushStrategyActivatedTelegram(payload: {
   strategy: string;
@@ -1113,9 +1123,13 @@ async function pushStrategyActivatedTelegram(payload: {
   const cfg = getTelegramStatus();
   if (!cfg.enabled) return { success: false, skipped: true, reason: 'Telegram disabled' };
 
+  if (!isAllowedTelegramStrategy(payload.strategy)) {
+    return { success: false, skipped: true, reason: 'Telegram push restricted to Silver Bullet, ICT, and TBS only' };
+  }
+
   const tfLow = String(payload.timeframe || '').toLowerCase();
   if (!ALLOWED_STRATEGY_TG_TFS.has(tfLow)) {
-    return { success: false, skipped: true, reason: 'Only 15M, 1H, 4H, 1D strategy alerts enabled' };
+    return { success: false, skipped: true, reason: 'Only 15M, 1H, 4H strategy alerts enabled' };
   }
   if (Number(payload.confidence || 0) < 96) {
     return { success: false, skipped: true, reason: 'Confidence below 96% threshold' };
@@ -1477,44 +1491,7 @@ async function runAutonomousTelegramScanner() {
       const lc = ts?.entryTiming?.lifecycle;
       const conf5 = analysis.confirmation5;
 
-      // 1. PUSH ENTRY GIVEN (Strict Stand-Aside Mode: ONLY qualified locked entries — 4/5+ & Grade A/A+ & Valid POI & >= 1:2 R:R)
-      if (lz && analysis.standAside?.canTrade) {
-        const dirType: 'BUY' | 'SELL' = lz.direction === 'LONG' ? 'BUY' : 'SELL';
-        const orderType =
-          lz.status === 'ACTIVE' || lz.status === 'TP1_HIT'
-            ? (dirType === 'BUY' ? 'BUY MARKET' : 'SELL MARKET')
-            : (dirType === 'BUY' ? 'BUY LIMIT' : 'SELL LIMIT');
-
-        await checkAndBroadcastSetup({
-          symbol,
-          displayName: uInfo.displayName,
-          assetIcon: uInfo.icon,
-          timeframe: tf,
-          type: dirType,
-          orderType,
-          grade: analysis.setupGrade || 'A+',
-          probability: analysis.probability,
-          score: qm?.totalScore || analysis.score || 90,
-          allMandatoryPassed: Boolean(conf5?.isHighProbability || qm?.allMandatoryConfluencesPassed),
-          entry: lz.entry,
-          stopLoss: lz.stopLoss,
-          tp1: lz.tp1,
-          tp2: lz.tp2,
-          riskPips: ts.riskPips,
-          rewardTp1Pips: ts.rewardTp1Pips,
-          rewardTp2Pips: ts.rewardTp2Pips,
-          pipUnit: uInfo.unitLabel || 'pips',
-          reason: lz.reason || analysis.summaryReason || `${tf.toUpperCase()} Locked Institutional Setup`,
-          plannedRiskUsd: ts.v3Config?.plannedRiskUsd,
-          positionSize: ts.v3Config?.positionSize,
-          positionUnit: ts.v3Config?.positionUnit,
-          smcSuite: analysis.smartMoney?.smcSuite,
-          time: lz.anchorTime || Math.floor(Date.now() / 1000),
-          isActivated: lz.status === 'ACTIVE' || lz.status === 'TP1_HIT',
-          entryConfirmedBy5m: Boolean(conf5?.isHighProbability),
-          forceLockedPush: true,
-        });
-      }
+      // 1. Pre-activation generic broadcasts disabled — Telegram pushes ONLY when Silver Bullet, ICT, or TBS activates!
 
       // 2. PUSH ACTIVATION (once when the locked entry is tapped & goes live)
       if (lz && (lz.status === 'ACTIVE' || lz.status === 'TP1_HIT')) {
@@ -1608,7 +1585,7 @@ async function runAutonomousTelegramScanner() {
             reason: string;
           }> = [];
 
-          // 1. ICT + SNR
+          // 1. 🎯 ICT (Institutional ICT — ONLY on activation)
           const hi = Number(ict?.lastSwingHigh || liq?.majorResistance || 0);
           const lo = Number(ict?.lastSwingLow || liq?.majorSupport || 0);
           const pdPct = hi > lo ? Math.max(0, Math.min(100, ((px - lo) / (hi - lo)) * 100)) : 50;
@@ -1619,16 +1596,16 @@ async function runAutonomousTelegramScanner() {
           const ictConf = Math.min(96, Math.max(55, Math.round((c7.passedCount / 7) * 100)));
           if (Math.abs(ictEntry - px) <= 0.45 && ictConf >= 65) {
             stratChecks.push({
-              strategy: '🎯 ICT + SNR',
+              strategy: '🎯 ICT',
               dir: ictDir,
-              orderType: ictDir === 'LONG' ? 'BUY MARKET (ICT+SNR)' : 'SELL MARKET (ICT+SNR)',
+              orderType: ictDir === 'LONG' ? 'BUY MARKET (ICT)' : 'SELL MARKET (ICT)',
               entry: ictEntry,
               conf: ictConf,
               reason: `${c7.passedCount}/7 ICT • ${pdPct >= 55 ? 'PREMIUM' : pdPct <= 45 ? 'DISCOUNT' : 'EQ'} (${pdPct.toFixed(0)}%) • S:$${Number(liq?.majorSupport || 0).toFixed(2)} / R:$${Number(liq?.majorResistance || 0).toFixed(2)}`,
             });
           }
 
-          // 1b. GOLD PRECISION TBS (Trend + BOS + Supply/Demand)
+          // 2. 📐 GOLD PRECISION TBS (Trend + BOS + Supply/Demand — ONLY on activation)
           const tbsE50 = Number(analysis.indicators?.ema50 || 0);
           const tbsE200 = Number(analysis.indicators?.ema200 || 0);
           const tbsBull = (px > tbsE200 && tbsE50 > tbsE200 && tbsE200 > 0) || (ict?.marketStructure || '').includes('UPTREND');
@@ -1649,76 +1626,7 @@ async function runAutonomousTelegramScanner() {
             });
           }
 
-          // 2. SMC
-          const bos = sm?.activeBos;
-          const obCount = (sm?.orderBlocks || []).length;
-          const fvgCount = (sm?.fvgs || []).length;
-          const smcDir: 'LONG' | 'SHORT' = (ict?.marketStructure || '').includes('UPTREND') ? 'LONG' : 'SHORT';
-          let smcEntry = px;
-          if (smcDir === 'LONG' && ict?.activeOrderBlock?.type === 'BULLISH OB') smcEntry = (ict.activeOrderBlock.top + ict.activeOrderBlock.bottom) / 2;
-          else if (smcDir === 'SHORT' && ict?.activeOrderBlock?.type === 'BEARISH OB') smcEntry = (ict.activeOrderBlock.top + ict.activeOrderBlock.bottom) / 2;
-          const smcConf = Math.min(95, 58 + (bos?.confirmed ? 14 : 0) + (obCount > 0 ? 10 : 0) + (fvgCount > 0 ? 8 : 0));
-          if (Math.abs(smcEntry - px) <= 0.45 && smcConf >= 68) {
-            stratChecks.push({
-              strategy: '🏛️ SMC (Smart Money)',
-              dir: smcDir,
-              orderType: smcDir === 'LONG' ? 'BUY MARKET (SMC BOS)' : 'SELL MARKET (SMC BOS)',
-              entry: smcEntry,
-              conf: smcConf,
-              reason: `${ict?.marketStructure || 'SMC'} • OB:${obCount} • FVG:${fvgCount} • ${liq?.sweptLevel || 'BSL/SSL Liquidity'}`,
-            });
-          }
-
-          // 3. Order Flow
-          const buyPct = Number(hm.buyerPressurePct ?? 50);
-          const sellPct = Number(hm.sellerPressurePct ?? (100 - buyPct));
-          const ofDir: 'LONG' | 'SHORT' = (pred.bias === 'BULLISH' || (pred.bias !== 'BEARISH' && buyPct >= 54)) ? 'LONG' : 'SHORT';
-          const ofConf = Math.min(95, Math.max(55, Number(pred.confidencePct || Math.round(Math.max(buyPct, sellPct)))));
-          if ((buyPct >= 55 || sellPct >= 55) && ofConf >= 65) {
-            stratChecks.push({
-              strategy: '🌊 Order Flow',
-              dir: ofDir,
-              orderType: ofDir === 'LONG' ? 'BUY MARKET (DELTA SURGE)' : 'SELL MARKET (DELTA SURGE)',
-              entry: px,
-              conf: ofConf,
-              reason: `Buy ${buyPct.toFixed(0)}% vs Sell ${sellPct.toFixed(0)}% • POC $${Number(hm.poc || 0).toFixed(2)} • Target $${Number(pred.targetPrice || 0).toFixed(2)}`,
-            });
-          }
-
-          // 4. Liquidity Heatmap
-          const bw = hm.nearestBuyWall;
-          const sw = hm.nearestSellWall;
-          const hmDir: 'LONG' | 'SHORT' = pred.bias === 'BULLISH' ? 'LONG' : (pred.bias === 'BEARISH' ? 'SHORT' : (buyPct >= 50 ? 'LONG' : 'SHORT'));
-          const hmWall = hmDir === 'LONG' ? Number(bw?.price || 0) : Number(sw?.price || 0);
-          const hmConf = Number(pred.confidencePct || 60);
-          if (hmWall > 0 && Math.abs(hmWall - px) <= 0.60 && hmConf >= 65) {
-            stratChecks.push({
-              strategy: '🔥 Liquidity Heatmap',
-              dir: hmDir,
-              orderType: hmDir === 'LONG' ? 'BUY MARKET (BUY WALL)' : 'SELL MARKET (SELL WALL)',
-              entry: px,
-              conf: hmConf,
-              reason: `${pred.headline || 'Thermal Wall Magnet'} • Wall $${hmWall.toFixed(2)} • Target $${Number(pred.targetPrice || 0).toFixed(2)}`,
-            });
-          }
-
-          // 5. Price Action & EMA
-          const ema50 = Number(analysis.indicators?.ema50 || 0);
-          const ema200 = Number(analysis.indicators?.ema200 || 0);
-          const paBull = px > ema50 && ema50 > ema200;
-          const paBear = px < ema50 && ema50 < ema200;
-          const paConf = Math.min(95, Math.round((c5.passedCount / 5) * 90));
-          if ((paBull || paBear) && Math.abs(px - ema50) <= risk * 0.65 && paConf >= 65) {
-            const paDir: 'LONG' | 'SHORT' = paBull ? 'LONG' : 'SHORT';
-            stratChecks.push({
-              strategy: '📈 Price Action & EMA',
-              dir: paDir,
-              orderType: paDir === 'LONG' ? 'BUY MARKET (EMA 50)' : 'SELL MARKET (EMA 50)',
-              entry: px,
-              conf: paConf,
-              reason: `${paBull ? 'Price > 50 > 200 EMA' : 'Price < 50 < 200 EMA'} • RSI ${Number(analysis.indicators?.rsi14 || 50).toFixed(1)} • ${analysis.currentCandlePattern?.name || 'Candle'}`,
-            });
-          }
+          // (SMC, SNR, Order Flow, Heatmap, Price Action excluded from Telegram — only Silver Bullet, ICT, and TBS push to Telegram)
 
           // 6. Silver Bullet By Mano — Track Activated Trades & Auto-Update TP1 / TP2 / SL to Google Sheet
           const sbTrackKey = `${symbol}|${tf.toUpperCase()}`;
