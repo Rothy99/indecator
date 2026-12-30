@@ -1104,8 +1104,6 @@ function isAllowedTelegramStrategy(name: string): boolean {
   const s = String(name || '').toLowerCase();
   if (s.includes('silver bullet') || s.includes('silverbullet') || s.includes('silver_bullet')) return true;
   if (s.includes('tbs')) return true;
-  if (s.includes('ict') && !s.includes('snr')) return true;
-  if (s === '🎯 ict' || s === 'ict') return true;
   return false;
 }
 
@@ -1128,7 +1126,7 @@ async function pushStrategyActivatedTelegram(payload: {
   if (!cfg.enabled) return { success: false, skipped: true, reason: 'Telegram disabled' };
 
   if (!isAllowedTelegramStrategy(payload.strategy)) {
-    return { success: false, skipped: true, reason: 'Telegram push restricted to Silver Bullet, ICT, and TBS only' };
+    return { success: false, skipped: true, reason: 'Telegram push restricted to Silver Bullet and TBS only' };
   }
 
   const tfLow = String(payload.timeframe || '').toLowerCase();
@@ -1850,27 +1848,8 @@ async function runAutonomousTelegramScanner() {
             reason: string;
           }> = [];
 
-          // 1. 🎯 ICT (Institutional ICT — ONLY on activation)
-          const hi = Number(ict?.lastSwingHigh || liq?.majorResistance || 0);
-          const lo = Number(ict?.lastSwingLow || liq?.majorSupport || 0);
-          const pdPct = hi > lo ? Math.max(0, Math.min(100, ((px - lo) / (hi - lo)) * 100)) : 50;
-          const ictDir: 'LONG' | 'SHORT' = (ts.direction === 'LONG' || pdPct <= 48) ? 'LONG' : 'SHORT';
-          let ictEntry = px;
-          if (ictDir === 'LONG' && ict?.activeFvgZone?.type === 'BULLISH FVG') ictEntry = (ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2;
-          else if (ictDir === 'SHORT' && ict?.activeFvgZone?.type === 'BEARISH FVG') ictEntry = (ict.activeFvgZone.top + ict.activeFvgZone.bottom) / 2;
-          const ictConf = Math.min(96, Math.max(55, Math.round((c7.passedCount / 7) * 100)));
-          if (Math.abs(ictEntry - px) <= 0.45 && ictConf >= 65) {
-            stratChecks.push({
-              strategy: '🎯 ICT',
-              dir: ictDir,
-              orderType: ictDir === 'LONG' ? 'BUY MARKET (ICT)' : 'SELL MARKET (ICT)',
-              entry: ictEntry,
-              conf: ictConf,
-              reason: `${c7.passedCount}/7 ICT • ${pdPct >= 55 ? 'PREMIUM' : pdPct <= 45 ? 'DISCOUNT' : 'EQ'} (${pdPct.toFixed(0)}%) • S:$${Number(liq?.majorSupport || 0).toFixed(2)} / R:$${Number(liq?.majorResistance || 0).toFixed(2)}`,
-            });
-          }
-
-          // 2. 📐 GOLD PRECISION TBS (Trend + BOS + Supply/Demand — ONLY on activation)
+          // 1. 📐 GOLD PRECISION TBS (Trend + BOS + Supply/Demand — ONLY on activation)
+          // (ICT, SNR, SMC, Order Flow, Heatmap, Price Action excluded from Telegram & Sheet — ONLY Silver Bullet & TBS!)
           const tbsE50 = Number(analysis.indicators?.ema50 || 0);
           const tbsE200 = Number(analysis.indicators?.ema200 || 0);
           const tbsBull = (px > tbsE200 && tbsE50 > tbsE200 && tbsE200 > 0) || (ict?.marketStructure || '').includes('UPTREND');
