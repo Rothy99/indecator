@@ -190,9 +190,10 @@ function doPost(e) {
         const tp1 = Number(r.tp1 || 0);
         const tp2 = Number(r.tp2 || 0);
         const risk = r.risk != null ? Number(r.risk) : Math.abs(entry - sl);
-        const nextRow = sheet.getLastRow() + 1;
-
-        sheet.appendRow([
+        // Insert new activated trade at Row 2 (DESC — newest on top!)
+        sheet.insertRowBefore(2);
+        const targetRow = 2;
+        sheet.getRange(targetRow, 1, 1, 18).setValues([[
           tradeId,
           nowStr,
           symbol,
@@ -208,11 +209,11 @@ function doPost(e) {
           r.confidence != null ? Number(r.confidence) : '',
           result,
           exitPrice,
-          '=IF(N' + nextRow + '="TP2",3,IF(N' + nextRow + '="TP1",2,IF(N' + nextRow + '="SL",-1,"")))',
+          '=IF(N' + targetRow + '="TP2",3,IF(N' + targetRow + '="TP1",2,IF(N' + targetRow + '="SL",-1,"")))',
           result !== 'ACTIVE' ? (r.closedAt || nowStr) : '',
           strategy,
-        ]);
-        styleResultCell_(sheet.getRange(nextRow, 14), result);
+        ]]);
+        styleResultCell_(sheet.getRange(targetRow, 14), result);
         inserted++;
       }
     }

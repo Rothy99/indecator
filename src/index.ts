@@ -1497,11 +1497,22 @@ function buildSheetSummary(trades: any[], spotPrice: number) {
     b.winRate = c > 0 ? Math.round(((b.tp1 + b.tp2) / c) * 1000) / 10 : 0;
   }
 
+  // Strict DESC ordering: newest Activated At first (tie-break by latest Trade ID / sheet row)
+  const sortedDesc = enriched
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => {
+      const ta = String(a.item.activatedAt || '');
+      const tb = String(b.item.activatedAt || '');
+      if (tb !== ta) return tb.localeCompare(ta);
+      return b.idx - a.idx;
+    })
+    .map((x) => x.item);
+
   return {
-    summary: { total: enriched.length, active, closed, tp1, tp2, wins, sl, winRate, netR },
+    summary: { total: sortedDesc.length, active, closed, tp1, tp2, wins, sl, winRate, netR },
     byStrategy: Object.values(byStrat),
     byTimeframe: Object.values(byTf),
-    trades: enriched.reverse(), // newest first
+    trades: sortedDesc,
   };
 }
 
@@ -1683,6 +1694,40 @@ if (!process.env.VERCEL) {
 
 // Autonomous 24/7 High-Confidence Scanner for Telegram Channel Alerts
 let isScanningTelegram = false;
+async function pushStrategyOutcomeTelegram(tr: TrackedSheetTrade, outcome: 'TP1' | 'TP2' | 'SL', exitPx: number) {
+  const cfg = getTelegramStatus();
+  if (!cfg.enabled) return;
+  const key = `OUTCOME|${tr.tradeId}|${outcome}`;
+  if (strategyAlertSentCache.has(key)) return;
+  strategyAlertSentCache.set(key, Date.now());
+
+  const esc = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const stratIcon = tr.strategy === 'TBS' ? '📐 TBS' : '🔫 Silver Bullet';
+  const dirIcon = tr.direction === 'BUY' ? '🟢 BUY' : '🔴 SELL';
+  const header =
+    outcome === 'TP2'
+      ? `🚀 <b>TP2 FULL TARGET HIT (+3R) — ${esc(stratIcon)}</b>`
+      : outcome === 'TP1'
+        ? `🎯 <b>TP1 HIT (+2R) — ${esc(stratIcon)}</b>`
+        : `🛑 <b>STOP LOSS HIT (-1R) — ${esc(stratIcon)}</b>`;
+
+  const pnlMove = tr.direction === 'BUY' ? (exitPx - tr.entry) : (tr.entry - exitPx);
+  const pnlStr = `${pnlMove >= 0 ? '+' : '-'}$${Math.abs(pnlMove).toFixed(2)}`;
+  const rStr = outcome === 'TP2' ? '+3R' : outcome === 'TP1' ? '+2R' : '-1R';
+
+  const html = [
+    header,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    `🪙 <b>${esc(tr.symbol)}</b> | ⏱ <b>${esc(tr.timeframe)}</b> | ${dirIcon}`,
+    `📍 <b>Entry:</b> <code>$${tr.entry.toFixed(2)}</code> → <b>Exit:</b> <code>$${exitPx.toFixed(2)}</code>`,
+    `🛑 <b>SL:</b> <code>$${tr.sl.toFixed(2)}</code> | 🎯 <b>TP1:</b> <code>$${tr.tp1.toFixed(2)}</code> | 🚀 <b>TP2:</b> <code>$${tr.tp2.toFixed(2)}</code>`,
+    `💰 <b>Result:</b> <b>${outcome} (${rStr} • ${pnlStr})</b>`,
+    `🆔 <code>${esc(tr.tradeId)}</code>`,
+  ].join('\n');
+
+  await sendTelegramMessage(html).catch(() => {});
+}
+
 async function runAutonomousTelegramScanner() {
   if (isScanningTelegram) return;
   const cfg = getTelegramStatus();
@@ -1866,6 +1911,7 @@ async function runAutonomousTelegramScanner() {
 
             if (nextRes !== existingTr.result) {
               existingTr.result = nextRes;
+              // 1. Update Google Sheet row in real time
               if (getSilverBulletSheetWebhookUrl()) {
                 pushSilverBulletToGoogleSheet({
                   tradeId: existingTr.tradeId,
@@ -1886,6 +1932,10 @@ async function runAutonomousTelegramScanner() {
                   source: '24/7 Real-Time Monitor',
                   auto: true,
                 }).catch(() => {});
+              }
+              // 2. Push SL / TP1 / TP2 outcome update to Telegram immediately
+              if (nextRes === 'TP1' || nextRes === 'TP2' || nextRes === 'SL') {
+                pushStrategyOutcomeTelegram(existingTr, nextRes, exitPx).catch(() => {});
               }
               if (nextRes === 'TP2' || nextRes === 'SL') {
                 activeSilverBulletTrades.delete(trackKey);
