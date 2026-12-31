@@ -2830,8 +2830,8 @@ TELEGRAM_MIN_SCORE=90</pre>
       const el = document.getElementById('tabSheetLogContainer');
       try {
         const wh = _getSbSheetUrl();
-        const qs = '?refresh=' + (forceRefresh ? '1' : '0') + (wh ? '&webhookUrl=' + encodeURIComponent(wh) : '');
-        const resp = await fetch('/api/sheets/live' + qs);
+        const qs = '?refresh=' + (forceRefresh ? '1' : '0') + '&_t=' + Date.now() + (wh ? '&webhookUrl=' + encodeURIComponent(wh) : '');
+        const resp = await fetch('/api/sheets/live' + qs, { cache: 'no-store' });
         const data = await resp.json();
         if (data && data.ok) {
           window.__sheetLogData = data;
@@ -3023,9 +3023,22 @@ TELEGRAM_MIN_SCORE=90</pre>
         + '</tr></thead><tbody>' + tradeRows + '</tbody></table></div>';
     }
 
-    // Auto-refresh Google Sheet Live UI every 15s (and fetch once on load for tab badge)
-    setTimeout(() => { fetchLiveSheetLog(false); }, 1500);
-    setInterval(() => { if (mtfViewMode === 'sheetlog') fetchLiveSheetLog(false); }, 15000);
+    // Auto-refresh Google Sheet Live UI every 5s with cache-busting (works on Vercel & local!)
+    // + Live 1s floating P&L re-render from latest chart spot price
+    setTimeout(() => { fetchLiveSheetLog(true); }, 1200);
+    setInterval(() => { if (mtfViewMode === 'sheetlog') fetchLiveSheetLog(true); }, 5000);
+    setInterval(() => {
+      if (mtfViewMode !== 'sheetlog' || !window.__sheetLogData || !Array.isArray(window.__sheetLogData.trades)) return;
+      const livePx = Number((window.__lastMtfPayload && window.__lastMtfPayload.spotQuote && (window.__lastMtfPayload.spotQuote.bid || window.__lastMtfPayload.spotQuote.price)) || (typeof currentLivePrice !== 'undefined' ? currentLivePrice : 0) || 0);
+      if (!livePx || livePx === window.__sheetLogData.spotPrice) return;
+      window.__sheetLogData.spotPrice = livePx;
+      window.__sheetLogData.trades.forEach((t) => {
+        if ((t.result === 'ACTIVE' || t.result === 'BE(SET)') && t.entry) {
+          t.floatPnl = Math.round(((String(t.direction).toUpperCase() === 'BUY' ? (livePx - t.entry) : (t.entry - livePx)) * 100)) / 100;
+        }
+      });
+      renderSheetLogTab(window.__sheetLogData);
+    }, 1000);
 
     window.__activatedFilter = 'ALL';
 

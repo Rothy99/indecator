@@ -1539,13 +1539,20 @@ function buildSheetSummary(trades: any[], spotPrice: number) {
 
 app.get('/api/sheets/live', async (c: any) => {
   try {
+    c.header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     const force = c.req.query('refresh') === '1';
-    if (!force && liveSheetCache && Date.now() - liveSheetCache.ts < 10000) {
+    if (!force && liveSheetCache && Date.now() - liveSheetCache.ts < 4000) {
       return c.json(liveSheetCache.data);
     }
 
     const sq: any = getLatestSpotQuote('XAUUSD');
-    const spot = Number(sq?.bid ?? sq?.mid ?? sq?.price ?? 0);
+    let spot = Number(sq?.bid ?? sq?.mid ?? sq?.price ?? 0);
+    if (!spot) {
+      try {
+        const { candles } = await getMarketCandles('XAUUSD', '15m');
+        if (candles && candles.length > 0) spot = Number(candles[candles.length - 1].close || 0);
+      } catch { /* ignore */ }
+    }
     let rawTrades: any[] = [];
     let readSource = 'Apps Script';
 
