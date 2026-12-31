@@ -1625,6 +1625,63 @@ app.post('/api/sheets/silver-bullet', async (c: any) => {
   try {
     const body = await c.req.json();
     const res = await pushSilverBulletToGoogleSheet(body || {});
+    // Guarantee: whenever a new ACTIVE row is inserted into the Sheet, also register it for 15s monitoring & push to Telegram!
+    if (res && res.success && Number((res as any).rowsInserted || 0) > 0) {
+      const items = Array.isArray(body?.rows) ? body.rows : [body];
+      for (const r of items) {
+        if (!r) continue;
+        const resultNorm = normalizeSbResult(r.result || r.status);
+        const rawStrat = r.strategy || body?.strategy || 'Silver Bullet';
+        if (resultNorm !== 'ACTIVE' || !isAllowedSheetStrategy(rawStrat)) continue;
+        const confNum = Math.round(Number(r.confidence ?? body?.confidence ?? 0));
+        if (confNum < 95) continue;
+        const stratNorm = normalizeSheetStrategy(rawStrat);
+        const sym = String(r.symbol || body?.symbol || 'XAUUSD').toUpperCase();
+        const tfUp = String(r.timeframe || body?.timeframe || '15M').toUpperCase();
+        const dirBS: 'BUY' | 'SELL' = (String(r.direction || body?.direction || '').toUpperCase() === 'LONG' || String(r.direction || body?.direction || '').toUpperCase() === 'BUY') ? 'BUY' : 'SELL';
+        const entry = Number(r.entry || body?.entry || 0);
+        const sl = Number(r.stopLoss || r.sl || body?.stopLoss || 0);
+        const tp1 = Number(r.tp1 || body?.tp1 || 0);
+        const tp2 = Number(r.tp2 || body?.tp2 || 0);
+        const tradeId = String(r.tradeId || body?.tradeId || `${stratNorm === 'TBS' ? 'TBS' : 'SB'}-${tfUp}-${dirBS}-${Date.now()}`);
+        const trackKey = `${stratNorm}|${sym}|${tfUp}`;
+        if (!activeSilverBulletTrades.has(trackKey) && entry > 0 && sl > 0) {
+          activeSilverBulletTrades.set(trackKey, {
+            tradeId,
+            strategy: stratNorm,
+            symbol: sym,
+            timeframe: tfUp,
+            session: String(r.session || body?.session || getSilverBulletSessionUtc7()),
+            direction: dirBS,
+            orderType: String(r.orderType || body?.orderType || 'MARKET'),
+            entry,
+            sl,
+            tp1,
+            tp2,
+            risk: Math.abs(entry - sl),
+            confidence: confNum,
+            beSet: false,
+            openedAt: Date.now(),
+            result: 'ACTIVE',
+          });
+          savePersistedSheetTrades();
+        }
+        pushStrategyActivatedTelegram({
+          strategy: stratNorm === 'TBS' ? '📐 GOLD PRECISION TBS' : '🔫 Silver Bullet',
+          symbol: sym,
+          timeframe: tfUp.toLowerCase(),
+          direction: dirBS,
+          orderType: String(r.orderType || body?.orderType || 'ACTIVE'),
+          entry,
+          stopLoss: sl,
+          tp1,
+          tp2,
+          confidence: confNum,
+          confirmed100: true,
+          reason: `${String(r.reason || body?.reason || 'Live Sheet Activation')} • ID: ${tradeId}`,
+        }).catch(() => {});
+      }
+    }
     return c.json(res, res.success || res.skipped ? 200 : 400);
   } catch (err: any) {
     return c.json({ success: false, error: err?.message || 'Failed to save to Google Sheet' }, 500);

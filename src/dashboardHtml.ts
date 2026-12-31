@@ -2746,7 +2746,7 @@ TELEGRAM_MIN_SCORE=90</pre>
       const rk = String(rowKey || '');
       if (!rk.startsWith('silverbullet_') && !rk.startsWith('tbs_')) return;
       if (!['15m', '1h', '4h'].includes(String(tf || '').toLowerCase())) return;
-      if (Number(e.conf || 0) < 96) return;
+      if (Number(e.conf || 0) < 95) return;
 
       const pushKey = rowKey + '_' + act.dir;
       const last = window.__stratTgPushed[pushKey] || 0;
